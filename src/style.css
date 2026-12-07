@@ -1,0 +1,148 @@
+/* 조용한 관찰 노트: 종이색 바탕, 이끼 초록. 프로토타입(terrarium-cube.html) 기준 */
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#ecebe3, #121411);
+  --ink: light-dark(#1d201a, #e6e6dc);
+  --mute: light-dark(#5b6054, #a0a697);
+  --card: light-dark(#f8f7f1, #1b1e19);
+  --line: light-dark(#d6d4c8, #2e3329);
+  --moss: light-dark(#4c7d2c, #8cc06a);
+  --serif: 'Gowun Batang', 'Noto Serif KR', serif;
+  --sans: 'IBM Plex Sans KR', system-ui, sans-serif;
+}
+* {
+  box-sizing: border-box;
+  min-width: 0;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 16px/1.55 var(--sans);
+  overflow-x: clip;
+}
+h1 {
+  font-family: var(--serif);
+  line-height: 1.1;
+  margin: 0;
+  font-size: clamp(26px, 3.6vw, 36px);
+  text-wrap: balance;
+}
+.band {
+  padding: clamp(18px, 3vw, 36px) max(4vw, 16px);
+  max-width: 1240px;
+  margin: 0 auto;
+}
+.hd {
+  padding-bottom: 6px;
+}
+.hd p {
+  margin: 0.45em 0 0;
+  color: var(--mute);
+  max-width: 66ch;
+}
+main.band {
+  padding-top: 10px;
+}
+button {
+  font: inherit;
+  font-size: 15px;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+  cursor: pointer;
+}
+button:focus-visible {
+  outline: 2px solid var(--moss);
+  outline-offset: 2px;
+}
+button[aria-pressed='true'] {
+  background: var(--moss);
+  color: var(--bg);
+  border-color: var(--moss);
+}
+.stage {
+  position: relative;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  overflow: hidden;
+  height: min(68vh, 640px);
+  min-height: 360px;
+}
+#view {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+  touch-action: none;
+  display: block;
+}
+.hud {
+  position: absolute;
+  left: 12px;
+  top: 10px;
+  font-size: 14px;
+  background: color-mix(in srgb, var(--card) 80%, transparent);
+  padding: 6px 10px;
+  border-radius: 8px;
+  pointer-events: none;
+}
+.hud b {
+  font-family: var(--serif);
+  font-size: 20px;
+  margin-right: 8px;
+}
+#msg {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--mute);
+  text-align: center;
+  padding: 20px;
+}
+#msg[hidden] {
+  display: none;
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+  align-items: center;
+}
+.seg {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.lab {
+  font-size: 13px;
+  color: var(--mute);
+  margin: 0 2px 0 6px;
+}
+.lab:first-child {
+  margin-left: 0;
+}
+.note {
+  font-size: 14px;
+  color: var(--mute);
+  margin-top: 14px;
+  max-width: 70ch;
+}
+.dev {
+  font-variant-numeric: tabular-nums;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

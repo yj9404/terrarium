@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>유리병 생태계 프로토타입</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@700&family=IBM+Plex+Sans+KR:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 조용한 관찰 노트, 연구실 수첩 톤
+   IDEA: 유리병 테라리움과 옆에 붙여 둔 관찰 일지
+   PICTURE: 픽셀로 살아 움직이는 유리병 자체
+   COLOUR and TYPE: 종이색 바탕, 이끼 초록과 흙 갈색 / Gowun Batang + IBM Plex Sans KR
+   LAYOUT: 병이 왼쪽 크게, 관찰 일지 오른쪽, 좁으면 위아래 */
+:root{color-scheme:light dark;--bg:light-dark(#ecebe3,#121411);--ink:light-dark(#1d201a,#e6e6dc);--mute:light-dark(#5b6054,#a0a697);--card:light-dark(#f8f7f1,#1b1e19);--line:light-dark(#d6d4c8,#2e3329);--moss:light-dark(#4c7d2c,#8cc06a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans KR",system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:"Gowun Batang",serif;line-height:1.1;text-wrap:balance;margin:0}
+.band{padding:clamp(20px,3vw,40px) max(4vw,16px);max-width:1240px;margin:0 auto}
+button{font:inherit;font-size:15px;min-height:44px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+button:focus-visible{outline:2px solid var(--moss);outline-offset:2px}
+button[aria-pressed=true]{background:var(--moss);color:var(--bg);border-color:var(--moss)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+
+<header class="band" style="padding-bottom:4px">
+<style>.hd p{margin:.5em 0 0;color:var(--mute);max-width:64ch}.hd h1{font-size:clamp(28px,4vw,40px)}</style>
+<div class="hd"><h1>유리병 속 작은 생태계</h1>
+<p>물은 낮에 증발했다가 밤에 맺혀 떨어지고, 이끼와 풀은 빛과 흙의 수분으로 자랍니다. 버섯과 지렁이가 낙엽을 흙으로 돌려보내고, 쥐며느리와 달팽이가 풀을 먹고, 거미가 쥐며느리를 잡습니다. 규칙이 굴러가는지 확인하는 2D 픽셀 프로토타입입니다.</p></div>
+</header>
+
+<main class="band" style="padding-top:12px">
+<style>
+.grid{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:24px;align-items:start}
+@media(max-width:860px){.grid{grid-template-columns:minmax(0,1fr)}}
+.jar{position:relative;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:12px}
+#cv{display:block;width:100%;aspect-ratio:4/3;image-rendering:pixelated;cursor:crosshair;touch-action:none}
+.over{position:absolute;inset:12px;display:none;place-items:center;text-align:center;padding:16px;background:color-mix(in srgb,var(--bg) 72%,transparent);border-radius:10px;font-weight:600}
+.info{font-size:14px;color:var(--mute);min-height:1.6em;margin:8px 4px 0}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;align-items:center}
+.seg{display:flex;flex-wrap:wrap;gap:6px}
+.lab{font-size:13px;color:var(--mute);width:100%}
+</style>
+<div class="grid">
+<section>
+ <div class="jar"><canvas id="cv" width="96" height="72" aria-label="테라리움 시뮬레이션 화면"></canvas><div class="over" id="over"></div></div>
+ <p class="info" id="info">병 위에 손가락이나 마우스를 올리면 그 칸의 상태가 보입니다.</p>
+ <div class="row"><button id="play" aria-pressed="false">일시정지</button><div class="seg" id="speed"></div><button id="lid" aria-pressed="false">뚜껑 열기</button><button id="reset">처음부터</button></div>
+ <div class="row"><span class="lab">병을 눌러서 넣기</span><div class="seg" id="tools"></div></div>
+</section>
+
+<aside>
+<style>
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px}
+.day{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}.day b{font-family:"Gowun Batang",serif;font-size:40px;line-height:1}.day span{color:var(--mute)}
+.pop{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:6px 10px;margin:16px 0 6px;align-items:center;font-size:15px}
+.sw{width:12px;height:12px;border-radius:3px}
+.pop .n{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}.pop .n small{color:var(--mute);font-size:13px;margin-left:6px}
+.fig{position:relative;height:140px;margin-top:8px}.fig canvas{position:absolute;inset:0;width:100%;height:100%}
+.cap{font-size:13px;color:var(--mute);margin:4px 0 0}
+.meta{font-size:14px;color:var(--mute);margin:10px 0 0}
+.card h2{font-size:20px;margin-top:20px}
+#log{list-style:none;padding:0;margin:8px 0 0;font-size:14px}#log li{padding:7px 0;border-top:1px solid var(--line)}#log b{font-weight:600;margin-right:6px}
+</style>
+<div class="card">
+ <div class="day"><b id="dayn">1일차</b><span id="tod">낮</span></div>
+ <div class="pop" id="pop"></div>
+ <div class="fig"><canvas id="ch"></canvas></div>
+ <p class="cap">최근 약 12일 추이 · 각 선은 자기 최댓값 기준</p>
+ <p class="meta" id="meta"></p>
+ <h2>관찰 일지</h2>
+ <ul id="log"></ul>
+</div>
+</aside>
+</div>
+</main>
+
+<section class="band">
+<style>
+.rules{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:4px 32px;margin-top:14px}
+.rules p{margin:0;padding:12px 0;border-top:1px solid var(--line);max-width:62ch}.rules b{display:block;font-weight:600}
+.foot{font-size:14px;color:var(--mute);margin-top:18px}
+</style>
+<h2 style="font-size:28px">돌아가는 규칙</h2>
+<div class="rules">
+ <p><b>물의 순환</b>낮에 데워지면 물웅덩이와 흙 표면에서 증발해 공기 중 습도가 됩니다. 밤에 공기가 식으면 뚜껑 아래에 맺혀 떨어집니다. 뚜껑이 닫혀 있으면 총량이 보존되고, 열면 조금씩 빠져나갑니다.</p>
+ <p><b>흙</b>수분은 옆과 아래로 퍼지고 아래로 천천히 가라앉습니다. 이끼가 덮인 흙은 덜 마릅니다. 젖을수록 진한 색입니다.</p>
+ <p><b>식물</b>받은 빛 × 뿌리 쪽 흙의 수분 × 양분만큼 에너지를 얻고, 늘 조금씩 씁니다. 위쪽 잎이 아래를 가립니다. 에너지가 바닥나면 갈색 낙엽이 됩니다.</p>
+ <p><b>이끼와 풀</b>이끼는 흙과 돌 위로 옆으로 번지고 가끔 멀리 포자를 날립니다. 풀은 줄기가 위로 자라며 잎을 내고, 잎이 떨군 씨앗은 젖은 흙에서 싹을 틔웁니다.</p>
+ <p><b>분해</b>낙엽과 사체는 젖은 흙 위에서 빨리 썩어 흙의 양분이 됩니다. 마른 곳에서는 오래 남습니다.</p>
+ <p><b>버섯</b>습한 날 젖은 흙 위 낙엽에서 돋아나 주변 낙엽을 빠르게 분해합니다. 마르면 금방 시들고, 가끔 포자로 다른 낙엽 더미에 옮겨 갑니다.</p>
+ <p><b>지렁이와 달팽이</b>지렁이는 흙 속을 돌아다니며 양분을 섞고, 표면의 낙엽을 끌어내려 흙을 기름지게 합니다. 달팽이는 밤이나 습할 때만 움직이며 버섯과 이끼, 잎을 갉고, 껍데기 덕에 거미에게 먹히지 않습니다.</p>
+ <p><b>쥐며느리와 거미</b>쥐며느리는 낙엽을 먼저 먹고, 배고프면 이끼와 잎을 갉습니다. 흙이 마르면 빨리 지칩니다. 거미는 가까운 쥐며느리를 쫓아가 잡아먹고 벽에 매달릴 수 있습니다. 둘 다 배부르면 번식하고 수명이 다하면 사체가 됩니다.</p>
+</div>
+<p class="foot">탭을 닫았다 다시 열면 자리를 비운 1분을 하루로 쳐서 최대 20일까지 따라잡습니다. 상태는 이 브라우저에만 저장됩니다.</p>
+</section>
+
+<script>
+{
+const W=96,H=72,DAY=720,NC=W*H;
+const AIR=0,WALL=1,SOIL=2,WATER=3,MOSS=4,STEM=5,LEAF=6,DEAD=7,ROCK=8,SEED=9,FUNG=10;
+const T=new Uint8Array(NC),M=new Float32Array(NC),Nu=new Float32Array(NC),E=new Float32Array(NC);
+const U=new Uint32Array(NC),L=new Float32Array(NC),S=new Int16Array(W),IN=new Uint8Array(NC),RIM=new Uint8Array(NC),NZ=new Float32Array(NC);
+let bugs=[],sps=[],worms=[],snails=[],hum=0,tick=0,lid=false,hist=[],log=[],st={sp:0,bn:0,dd:0,hu:0,fu:0};
+let running=true,speed=1,tool='look',hover=null,catching=false;
+const I=(x,y)=>y*W+x,R=Math.random,cl=(v,a,b)=>v<a?a:v>b?b:v,lerp=(a,b,t)=>a+(b-a)*t;
+const walk=t=>t===AIR||t===MOSS||t===SEED||t===DEAD||t===LEAF;
+const daylight=k=>{const ph=(k%DAY)/DAY;return cl((Math.sin(ph*6.2832)+0.3)*1.2,0,1)};
+const MD=[[1,0],[-1,0],[1,-1],[-1,-1],[1,1],[-1,1]];
+
+function inside(x,y){if(x<2||x>W-3||y<4||y>H-2)return false;const r=10,cy=H-2-r;let cx=-1;if(y>cy){if(x<2+r)cx=2+r;else if(x>W-3-r)cx=W-3-r}return cx<0||(x-cx)**2+(y-cy)**2<=r*r+r}
+for(let y=0;y<H;y++)for(let x=0;x<W;x++){const i=I(x,y);IN[i]=inside(x,y)?1:0;NZ[i]=((Math.sin(x*12.9898+y*78.233)*43758.5453)%1+1)%1}
+for(let y=0;y<H;y++)for(let x=0;x<W;x++){const i=I(x,y);if(IN[i])continue;for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const a=x+dx,b=y+dy;if(a>=0&&a<W&&b>=0&&b<H&&IN[I(a,b)])RIM[i]=1}}
+
+function surf(){for(let x=0;x<W;x++){let y=4;while(y<H-1){const t=T[I(x,y)];if(t===SOIL||t===ROCK)break;y++}S[x]=y}}
+function note(msg){log.push({d:Math.floor(tick/DAY)+1,m:msg});if(log.length>40)log.shift()}
+function addBug(x,sp,y){x=cl(x,3,W-4);if(y==null)y=S[x]-1;if(!walk(T[I(x,y)]))return false;(sp?sps:bugs).push({x,y,e:sp?1.1:0.9,a:0,d:R()<.5?1:-1,max:sp?14000+R()*6000:5000+R()*3000});return true}
+
+function addWorm(x,y){x=cl(x,3,W-4);if(y==null)y=S[x]+2+Math.floor(R()*6);if(T[I(x,y)]!==SOIL)return false;worms.push({x,y,px:x,py:y,e:0.9,a:0,max:15000+R()*8000});return true}
+function addSnail(x,y){x=cl(x,3,W-4);if(y==null)y=S[x]-1;if(!walk(T[I(x,y)]))return false;snails.push({x,y,e:1,a:0,d:R()<.5?1:-1,max:12000+R()*6000});return true}
+function init(){
+ T.fill(WALL);M.fill(0);Nu.fill(0);E.fill(0);U.fill(0);
+ for(let i=0;i<NC;i++)if(IN[i])T[i]=AIR;
+ const base=H-21;
+ for(let x=0;x<W;x++){let s=base+Math.round(2.5*Math.sin(x/8)+1.5*Math.sin(x/3.7+1));if(x>=56&&x<=72)s+=Math.round(5*Math.sin((x-56)/16*Math.PI));
+  for(let y=s;y<H;y++){const i=I(x,y);if(!IN[i])continue;T[i]=SOIL;M[i]=0.55;Nu[i]=0.25+R()*0.15}}
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++){const i=I(x,y);if(IN[i]&&((x-20)**2+((y-base-2)*1.3)**2<14||(x-84)**2+((y-base-4)*1.2)**2<8))T[i]=ROCK}
+ for(let x=57;x<=71;x++)for(let y=base+1;y<H;y++){const i=I(x,y);if(T[i]===AIR)T[i]=WATER}
+ surf();
+ for(let x=3;x<W-3;x++){if(x>55&&x<73)continue;const i=I(x,S[x]-1);if(T[i]===AIR&&R()<0.4){T[i]=MOSS;E[i]=0.6}}
+ for(let k=0;k<30;k++){const x=4+Math.floor(R()*(W-8)),i=I(x,S[x]-1);if(T[i]===AIR){T[i]=DEAD;E[i]=0}}
+ for(const x of[12,31,44,80,88]){const i=I(x,S[x]-1);T[i]=STEM;E[i]=0.7}
+ bugs=[];sps=[];for(let k=0;k<12;k++)addBug(4+Math.floor(R()*(W-8)),false);addBug(40,true);
+ worms=[];snails=[];for(let k=0;k<6;k++)addWorm(5+Math.floor(R()*(W-10)));for(let k=0;k<3;k++)addSnail(5+Math.floor(R()*(W-10)));
+ hum=4;tick=0;hist=[];log=[];st={sp:0,bn:0,dd:0,hu:0,fu:0};lid=false;note('유리병을 닫았습니다');
+}
+
+function mv(i,j){T[j]=T[i];E[j]=E[i];T[i]=AIR;E[i]=0;U[j]=tick}
+function sw(i,j){const t=T[j],e=E[j];T[j]=T[i];E[j]=E[i];T[i]=t;E[i]=e;U[i]=U[j]=tick}
+function water(x,y,i,dl){
+ const b=i+W,tb=T[b];
+ if(tb===AIR){mv(i,b);return}
+ if(tb===SOIL&&M[b]<=0.5){M[b]+=0.5;T[i]=AIR;return}
+ if(tb===MOSS){const s=b+W;if(T[s]===SOIL&&M[s]<=0.5){M[s]+=0.5;T[i]=AIR;return}}
+ for(const j of[i-1,i+1])if(T[j]===SOIL&&M[j]<=0.5){M[j]+=0.5;T[i]=AIR;return}
+ if(T[i-W]===AIR&&R()<0.0015*(0.2+dl)){T[i]=AIR;hum+=0.5;return}
+ const d=R()<.5?1:-1;
+ for(const j of[b+d,b-d])if(T[j]===AIR){mv(i,j);return}
+ for(const j of[i+d,i-d])if(T[j]===AIR){mv(i,j);return}
+}
+function grain(x,y,i,t){
+ const b=i+W,tb=T[b];
+ if(tb===AIR){mv(i,b);return}
+ if(tb===WATER){sw(i,b);return}
+ const d=R()<.5?1:-1;if(T[b+d]===AIR&&T[i+d]===AIR){mv(i,b+d);return}
+ let s=-1;if(tb===SOIL)s=b;else if(tb===MOSS&&T[b+W]===SOIL)s=b+W;
+ if(t===DEAD){if(s>=0&&M[s]>0.4&&hum>4&&T[i-W]===AIR&&R()<0.004){T[i-W]=FUNG;E[i-W]=0.5;U[i-W]=tick;st.fu++}
+  E[i]+=s>=0?0.3+M[s]*2:0.12;if(E[i]>450){T[i]=AIR;E[i]=0;if(s>=0)Nu[s]=Math.min(1,Nu[s]+0.35)}}
+ else{E[i]+=1;if(s>=0&&M[s]>0.2&&R()<0.006){T[i]=STEM;E[i]=0.5;st.sp++}else if(E[i]>1200){T[i]=AIR;E[i]=0}}
+}
+function fung(i){const x=i%W,y=(i-x)/W,b=T[i+W];
+ if(!(b===SOIL||b===DEAD||b===MOSS||b===ROCK||b===FUNG)){T[i]=DEAD;E[i]=0;return}
+ const s=I(x,S[x]),ok=T[s]===SOIL,wet=ok?M[s]:0;
+ E[i]-=wet<0.3?0.004:0.0012;if(ok&&Nu[s]>0.2){E[i]+=0.0009;Nu[s]-=0.0009}
+ if(R()<0.03)for(const j of[i-1,i+1,i+W,i+W-1,i+W+1,i-W-1,i-W+1])if(T[j]===DEAD){T[j]=AIR;E[j]=0;E[i]=Math.min(1,E[i]+0.3);if(ok)Nu[s]=Math.min(1,Nu[s]+0.3);break}
+ if(E[i]<=0){T[i]=AIR;E[i]=0;if(ok)Nu[s]=Math.min(1,Nu[s]+0.1);return}
+ if(E[i]>0.7&&R()<0.01){const x2=cl(x+Math.round((R()-0.5)*16),3,W-4);let y2=S[x2]-1;while(y2>4&&(T[I(x2,y2)]===DEAD||T[I(x2,y2)]===MOSS))y2--;const k=I(x2,y2);
+  if(T[k]===AIR&&T[k+W]===DEAD&&M[I(x2,S[x2])]>0.35){T[k]=FUNG;E[k]=0.5;U[k]=tick;E[i]-=0.3;st.fu++}}
+}
+function nearStem(x,y){for(let dy=-1;dy<=1;dy++)for(let dx=-2;dx<=2;dx++)if(T[I(x+dx,y+dy)]===STEM)return true;return false}
+function mossOK(x,y){const b=T[I(x,y+1)];return b===SOIL||b===ROCK||(b===MOSS&&T[I(x,y+2)]===SOIL&&R()<0.15)}
+function grow(t,x,y,i){
+ if(t===MOSS){const d=MD[Math.floor(R()*6)],j=I(x+d[0],y+d[1]);
+  if(T[j]===AIR&&mossOK(x+d[0],y+d[1])){T[j]=MOSS;E[j]=0.45;U[j]=tick;E[i]-=0.45}
+  else if(R()<0.05){const x2=cl(x+Math.round((R()-0.5)*24),3,W-4),k=I(x2,S[x2]-1),s=I(x2,S[x2]);if(T[k]===AIR&&T[s]===SOIL&&M[s]>0.25){T[k]=MOSS;E[k]=0.3;U[k]=tick;E[i]-=0.4}}
+ }else if(t===STEM){const up=i-W,h=S[x]-y,r=R();
+  if(r<0.4){if(T[up]===AIR&&y>8&&h<14+(x*37)%13){T[up]=STEM;E[up]=0.35;U[up]=tick;E[i]-=0.45}}
+  else if(h>1){const j=I(x+(R()<.5?1:-1),y-(R()<.5?1:0));if(T[j]===AIR){T[j]=LEAF;E[j]=0.4;U[j]=tick;E[i]-=0.35}}
+ }else{
+  const sl=T[i-1]===STEM?1:T[i+1]===STEM?-1:0;
+  if(sl&&R()<0.3&&T[i+sl]===AIR){T[i+sl]=LEAF;E[i+sl]=0.35;U[i+sl]=tick;E[i]-=0.35;return}
+  if(R()<0.04&&T[i+W]===AIR){T[i+W]=SEED;E[i+W]=0;U[i+W]=tick;E[i]-=0.5;return}
+  for(const j of[i-1,i+1,i+W])if(T[j]===STEM&&E[j]<0.8){E[j]+=0.2;E[i]-=0.2;break}
+ }
+}
+
+function step(){
+ tick++;const dl=daylight(tick);surf();
+ for(let x=2;x<W-2;x++){let sh=0;for(let y=4;y<H-1;y++){const i=I(x,y),t=T[i];L[i]=dl*Math.exp(-0.45*sh);if(t===LEAF)sh+=1;else if(t===STEM)sh+=0.35;else if(t===MOSS)sh+=0.2;else if(t===SOIL||t===ROCK)break}}
+ const fl=tick&1;
+ for(let y=H-2;y>=4;y--)for(let k=2;k<W-2;k++){const x=fl?k:W-1-k,i=I(x,y);if(U[i]===tick)continue;const t=T[i];if(t===WATER)water(x,y,i,dl);else if(t===DEAD||t===SEED)grain(x,y,i,t)}
+ for(let y=4;y<H-1;y++)for(let x=2;x<W-2;x++){const i=I(x,y);if(T[i]!==SOIL)continue;
+  const r=R(),j=r<0.5?i+W:r<0.75?i-1:i+1;
+  if(T[j]===SOIL){let f=(M[i]-M[j])*0.25;if(j===i+W)f+=0.006*M[i]*(1-M[j]);f=cl(f,-M[j],M[i]);if(f>0&&M[j]+f>1)f=1-M[j];if(f<0&&M[i]-f>1)f=M[i]-1;M[i]-=f;M[j]+=f;const g=(Nu[i]-Nu[j])*0.05;Nu[i]-=g;Nu[j]+=g}
+  const a=T[i-W];if(a===AIR&&dl<0.1&&Nu[i]>0.35&&M[i]>0.45&&R()<0.0001){T[i-W]=FUNG;E[i-W]=0.5;U[i-W]=tick;st.fu++}
+  if(a===AIR||a===MOSS){const e=M[i]*(a===MOSS?0.00015:0.0005)*(0.15+dl);M[i]-=e;hum+=e}}
+ if(lid)hum*=0.996;
+ if(hum>5+9*dl&&R()<0.5){const x=3+Math.floor(R()*(W-6)),i=I(x,4);if(T[i]===AIR){T[i]=WATER;U[i]=tick;hum-=0.5}}
+ for(let i=W*4;i<NC-W;i++){const t=T[i];if(U[i]===tick)continue;if(t===FUNG){fung(i);continue}if(t<MOSS||t>LEAF)continue;
+  const x=i%W,y=(i-x)/W,b=T[i+W];
+  if(t===MOSS&&!(b===SOIL||b===ROCK||b===MOSS||b===STEM)||t===STEM&&!(b===SOIL||b===ROCK||b===STEM||b===MOSS)||t===LEAF&&!nearStem(x,y)){T[i]=DEAD;E[i]=0;continue}
+  const s=I(x,S[x]),ok=T[s]===SOIL,w=ok?M[s]:0,nu=ok?Nu[s]:0;
+  const gain=L[i]*(t===LEAF?1:t===MOSS?0.6:0.3)*0.03*Math.min(1,w/0.2)*(0.6+nu);
+  if(gain>0&&ok){const use=Math.min(M[s],gain*0.05);M[s]-=use;hum+=use;Nu[s]=Math.max(0,Nu[s]-gain*0.003)}
+  E[i]=Math.min(1,E[i]+gain-(t===LEAF?0.0025:t===MOSS?0.002:0.0015)*(0.4+0.6*dl));
+  if(E[i]<=0){T[i]=DEAD;E[i]=0;continue}
+  if(E[i]>0.75&&R()<0.03)grow(t,x,y,i)}
+}
+
+function move(b,dir,climb){const nx=b.x+dir;if(nx<2||nx>W-3)return false;
+ if(walk(T[I(nx,b.y)])){b.x=nx;return true}
+ if(walk(T[I(nx,b.y-1)])&&walk(T[I(b.x,b.y-1)])){b.x=nx;b.y--;return true}
+ if(climb&&walk(T[I(b.x,b.y-1)])){b.y--;return true}
+ return false}
+function eat(b){const c=[I(b.x,b.y),I(b.x,b.y+1),I(b.x-1,b.y),I(b.x+1,b.y)];
+ for(const j of c)if(T[j]===DEAD){T[j]=AIR;E[j]=0;b.e+=0.3;const s=I(b.x,S[b.x]);if(T[s]===SOIL)Nu[s]=Math.min(1,Nu[s]+0.12);return}
+ if(b.e>1)return;
+ if(R()<0.08){for(const j of c)if(T[j]===MOSS){T[j]=AIR;E[j]=0;b.e+=0.35;return}}
+ if(R()<0.03){for(const j of c)if(T[j]===LEAF){T[j]=AIR;E[j]=0;b.e+=0.2;return}}}
+function sniff(b){for(let k=1;k<=8;k++)for(const d of[1,-1]){const x=b.x+d*k;if(x<2||x>W-3)continue;const a=T[I(x,b.y)],c=T[I(x,b.y+1)];if(a===DEAD||c===DEAD||a===MOSS||c===MOSS)return d}return 0}
+function nearest(b){let best=null,bd=15;for(const q of bugs){if(q.eaten)continue;const d=Math.abs(q.x-b.x)+Math.abs(q.y-b.y);if(d<bd){bd=d;best=q}}return best}
+function critter(b,sp){
+ const below=T[I(b.x,b.y+1)];
+ const cling=sp&&(!walk(T[I(b.x-1,b.y)])||!walk(T[I(b.x+1,b.y)]));
+ if((below===AIR||below===SEED)&&!cling)b.y++;
+ else{
+  if(!sp)eat(b);
+  if(R()<(sp?0.5:0.3)){let dir=b.d;
+   if(b.w>0)b.w--;
+   if(sp&&b.e<1.2&&!(b.w>0)){const q=nearest(b);if(q){if(Math.abs(q.x-b.x)<=1&&Math.abs(q.y-b.y)<=1){if(R()<0.15){q.eaten=1;b.e+=0.55;st.hu++}}else dir=Math.sign(q.x-b.x)||dir}}
+   if(!sp&&b.e<1.6){const f=sniff(b);if(f)dir=f}
+   if(R()<0.03)dir=-dir;
+   if(move(b,dir,sp))b.d=dir;else{b.d=-dir;if(sp)b.w=60}}
+ }
+ b.a++;b.e-=sp?0.0009:0.001;
+ if(!sp){const s=I(b.x,S[b.x]);if(T[s]===SOIL){if(M[s]<0.12)b.e-=0.0015;else if(Nu[s]>0.15&&b.e<1.2){b.e+=0.0005;Nu[s]-=0.0004}}}
+}
+const WD=[[1,0],[-1,0],[1,0],[-1,0],[0,1],[0,-1]];
+function worm(b){let i=I(b.x,b.y);if(T[i]!==SOIL){if(b.y<H-2)b.y++;else b.e=-1;return}
+ if(R()<0.15){const d=b.e<1&&R()<0.3?[0,-1]:WD[Math.floor(R()*6)],nx=b.x+d[0],ny=b.y+d[1],j=I(nx,ny);if(T[j]===SOIL){const av=(Nu[i]+Nu[j])/2;Nu[i]=Nu[j]=av;b.px=b.x;b.py=b.y;b.x=nx;b.y=ny;i=j}}
+ const up=i-W;if(T[up]===DEAD&&b.e<1.4&&R()<0.1){T[up]=AIR;E[up]=0;b.e+=0.3;Nu[i]=Math.min(1,Nu[i]+0.25)}
+ if(Nu[i]>0.1&&b.e<1.2){b.e+=0.0004;Nu[i]-=0.0003}
+ b.a++;b.e-=M[i]<0.15?0.0016:0.0006}
+function snail(b){const below=T[I(b.x,b.y+1)];
+ if(below===AIR||below===SEED)b.y++;
+ else{if(b.e<1.3&&R()<0.05){for(const j of[I(b.x,b.y),I(b.x,b.y+1),I(b.x-1,b.y),I(b.x+1,b.y),I(b.x,b.y-1)]){const t=T[j];if(t===FUNG||t===LEAF||t===DEAD||t===MOSS&&b.e<0.8){T[j]=AIR;E[j]=0;b.e+=t===FUNG?0.4:0.25;break}}}
+  if(R()<(daylight(tick)<0.15||hum>9?0.14:0.03)){let dir=b.d;if(b.e<1.3){const f=sniff(b);if(f)dir=f}if(R()<0.03)dir=-dir;if(move(b,dir,false))b.d=dir;else b.d=-dir}}
+ b.a++;b.e-=0.0005;const s=I(b.x,S[b.x]);if(T[s]===SOIL&&M[s]<0.15)b.e-=0.001}
+function corpse(b){const i=I(b.x,b.y);if(T[i]===AIR||T[i]===MOSS){T[i]=DEAD;E[i]=0}}
+function life(){
+ for(const b of bugs)critter(b,false);for(const b of sps)critter(b,true);
+ const kb=[],ks=[];
+ bugs=bugs.filter(b=>{if(b.eaten)return false;if(b.e<=0||b.a>b.max){corpse(b);st.dd++;return false}
+  if(b.e>1.3&&b.a>600&&bugs.length+kb.length<140){b.e-=0.7;kb.push({x:b.x,y:b.y,e:0.5,a:0,d:-b.d,max:5000+R()*3000});st.bn++}b.e=Math.min(b.e,2);return true});
+ sps=sps.filter(b=>{if(b.e<=0||b.a>b.max){corpse(b);return false}
+  if(b.e>1.5&&b.a>2500&&sps.length+ks.length<6&&bugs.length>10*(sps.length+ks.length)){b.e-=0.75;ks.push({x:b.x,y:b.y,e:0.7,a:0,d:-b.d,max:14000+R()*6000});note('거미가 새끼를 쳤습니다')}b.e=Math.min(b.e,2.2);return true});
+ bugs.push(...kb);sps.push(...ks);
+ for(const b of worms)worm(b);for(const b of snails)snail(b);
+ const kw=[],kn=[];
+ worms=worms.filter(b=>{if(b.e<=0||b.a>b.max){const k=I(b.x,b.y);if(T[k]===SOIL)Nu[k]=Math.min(1,Nu[k]+0.2);return false}
+  if(b.e>1.4&&b.a>1500&&worms.length+kw.length<16){b.e-=0.7;kw.push({x:b.x,y:b.y,px:b.x,py:b.y,e:0.6,a:0,max:15000+R()*8000})}b.e=Math.min(b.e,2);return true});
+ snails=snails.filter(b=>{if(b.e<=0||b.a>b.max){corpse(b);return false}
+  if(b.e>1.5&&b.a>2000&&snails.length+kn.length<20){b.e-=0.7;kn.push({x:b.x,y:b.y,e:0.6,a:0,d:-b.d,max:12000+R()*6000})}b.e=Math.min(b.e,2);return true});
+ worms.push(...kw);snails.push(...kn);
+}
+function census(){let m=0,p=0,wc=0,sw=0,f=0;for(let i=0;i<NC;i++){const t=T[i];if(t===FUNG)f++;else if(t===MOSS)m++;else if(t===STEM||t===LEAF)p++;else if(t===WATER)wc++;else if(t===SOIL)sw+=M[i]}return{m,p,f,b:bugs.length,s:sps.length,v:worms.length,n:snails.length,w:wc*0.5+sw+hum}}
+function tickAll(){
+ step();life();
+ if(tick%30===0){const c=census(),pr=hist[hist.length-1];hist.push(c);if(hist.length>300)hist.shift();
+  if(pr){if(pr.b>0&&c.b===0)note('쥐며느리가 모두 사라졌습니다');if(pr.s>0&&c.s===0)note('거미가 모두 사라졌습니다');if(pr.m>0&&c.m===0)note('이끼가 모두 말라 죽었습니다');if(pr.p>0&&c.p===0)note('풀이 모두 사라졌습니다')}}
+ if(tick%DAY===0){const p=[];if(st.sp)p.push(`새싹 ${st.sp}`);if(st.bn||st.dd)p.push(`쥐며느리 +${st.bn} −${st.dd}`);if(st.hu)p.push(`거미 사냥 ${st.hu}`);if(st.fu)p.push(`버섯 ${st.fu}곳 돋음`);
+  if(p.length){tick--;note(p.join(' · '));tick++}st={sp:0,bn:0,dd:0,hu:0,fu:0}}
+}
+
+const $=id=>document.getElementById(id);
+const cv=$('cv'),cx=cv.getContext('2d'),img=cx.createImageData(W,H),px=img.data;
+function render(){
+ const dl=daylight(tick),lt=0.42+0.58*dl,fog=cl(hum/14,0,1)*0.22,bl=0.6+0.4*lt;
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++){const i=I(x,y),o=i*4,n=NZ[i];let r=0,g=0,b=0,a=255;
+  if(!IN[i]){if(!lid&&y>=1&&y<=3&&x>=4&&x<=W-5){r=140+n*22;g=106+n*16;b=72}else if(RIM[i]&&!(lid&&y<4)){r=188;g=214;b=220;a=150}else a=0}
+  else{const t=T[i];
+   if(t===AIR){const k=y/H;r=lerp(16,212,dl)+k*8;g=lerp(22,228,dl);b=lerp(32,222,dl)-k*10;r+=(255-r)*fog;g+=(255-g)*fog;b+=(255-b)*fog}
+   else{switch(t){
+    case SOIL:{const m=M[i];r=lerp(150,56,m)+n*14;g=lerp(116,37,m)+n*10;b=lerp(80,22,m)+n*6;break}
+    case ROCK:r=g=b=118+n*40;b+=6;break;
+    case WATER:r=72;g=152;b=208;break;
+    case MOSS:{const e=E[i];r=lerp(172,62,e)+n*10;g=lerp(160,130,e)+n*16;b=lerp(80,40,e);break}
+    case STEM:r=64;g=102;b=44;break;
+    case LEAF:{const e=E[i];r=lerp(188,80,e);g=lerp(170,170,e)+n*12;b=lerp(80,58,e);break}
+    case DEAD:r=124+n*12;g=104+n*8;b=84;break;
+    case SEED:r=214;g=172;b=110;break;
+    case FUNG:r=232;g=204+n*20;b=166;break}
+    r*=lt;g*=lt;b*=lt}}
+  px[o]=r;px[o+1]=g;px[o+2]=b;px[o+3]=a}
+ for(const q of bugs){const o=I(q.x,q.y)*4;px[o]=178*bl;px[o+1]=182*bl;px[o+2]=200*bl;px[o+3]=255}
+ for(const q of worms){const o=I(q.x,q.y)*4,o2=I(q.px,q.py)*4;px[o]=222*bl;px[o+1]=120*bl;px[o+2]=136*bl;if(o2!==o&&T[I(q.px,q.py)]===SOIL){px[o2]=170*bl;px[o2+1]=96*bl;px[o2+2]=106*bl}}
+ for(const q of snails){const o=I(q.x,q.y)*4;px[o]=200*bl;px[o+1]=142*bl;px[o+2]=78*bl;px[o+3]=255}
+ for(const q of sps){const o=I(q.x,q.y)*4;px[o]=205;px[o+1]=38;px[o+2]=52;px[o+3]=255}
+ cx.putImageData(img,0,0);
+}
+
+const POP=[['m','이끼','#7aa83f'],['p','풀 (줄기·잎)','#2f7a3e'],['f','버섯','#d2ad74'],['b','쥐며느리','#8d92a8'],['n','달팽이','#a8743c'],['v','지렁이','#d77d8f'],['s','거미','#c0303f']];
+const ch=$('ch'),cc=ch.getContext('2d');
+function chart(){const w=ch.clientWidth,h=ch.clientHeight,dp=window.devicePixelRatio||1;if(!w)return;
+ if(ch.width!==Math.round(w*dp)||ch.height!==Math.round(h*dp)){ch.width=Math.round(w*dp);ch.height=Math.round(h*dp)}
+ cc.setTransform(dp,0,0,dp,0,0);cc.clearRect(0,0,w,h);const n=hist.length,sx=w/299;
+ cc.strokeStyle='rgba(128,128,128,.22)';cc.lineWidth=1;
+ for(let j=0;j<n;j++){if((tick-(n-1-j)*30)%DAY<30){const X=w-(n-1-j)*sx;cc.beginPath();cc.moveTo(X,0);cc.lineTo(X,h);cc.stroke()}}
+ if(n<2)return;
+ for(const[k,,col]of POP){let mx=1;for(const e of hist)mx=Math.max(mx,e[k]);cc.strokeStyle=col;cc.lineWidth=2;cc.beginPath();
+  hist.forEach((e,j)=>{const X=w-(n-1-j)*sx,Y=h-3-(e[k]/mx)*(h-6);j?cc.lineTo(X,Y):cc.moveTo(X,Y)});cc.stroke()}}
+const NAME={[AIR]:'공기',[SOIL]:'흙',[WATER]:'물',[MOSS]:'이끼',[STEM]:'줄기',[LEAF]:'잎',[DEAD]:'낙엽·사체',[ROCK]:'돌',[SEED]:'씨앗',[FUNG]:'버섯'};
+function info(){if(!hover){return}const[x,y]=hover;if(x<0||y<0||x>=W||y>=H)return;const i=I(x,y);let s;
+ const q=bugs.find(b=>b.x===x&&b.y===y),z=sps.find(b=>b.x===x&&b.y===y);
+ const v=worms.find(b=>b.x===x&&b.y===y),sn=snails.find(b=>b.x===x&&b.y===y);
+ if(v)s=`지렁이 · 배부름 ${Math.round(v.e/2*100)}% · ${Math.floor(v.a/DAY)}일 삶`;
+ else if(sn)s=`달팽이 · 배부름 ${Math.round(sn.e/2*100)}% · ${Math.floor(sn.a/DAY)}일 삶`;
+ else if(z)s=`거미 · 배부름 ${Math.round(z.e/2.2*100)}% · ${Math.floor(z.a/DAY)}일 삶`;
+ else if(q)s=`쥐며느리 · 배부름 ${Math.round(q.e/2*100)}% · ${Math.floor(q.a/DAY)}일 삶`;
+ else if(!IN[i])s='유리병 밖';
+ else{const t=T[i];s=NAME[t];
+  if(t===SOIL)s+=` · 수분 ${Math.round(M[i]*100)}% · 양분 ${Math.round(Nu[i]*100)}%`;
+  else if(t>=MOSS&&t<=LEAF||t===FUNG)s+=` · 에너지 ${Math.round(E[i]*100)}% · 받는 빛 ${Math.round(L[i]*100)}%`;
+  else if(t===AIR)s+=` · 빛 ${Math.round(L[i]*100)}%`}
+ $('info').textContent=s}
+function ui(){
+ const dl=daylight(tick);$('dayn').textContent=(Math.floor(tick/DAY)+1)+'일차';
+ $('tod').textContent=(dl>0?`낮 · 햇빛 ${Math.round(dl*100)}%`:'밤')+(lid?' · 뚜껑 열림':'');
+ const c=census(),old=hist[hist.length-25];
+ $('pop').innerHTML=POP.map(([k,nm,col])=>{const d=old?c[k]-old[k]:null;return`<span class="sw" style="background:${col}"></span><span>${nm}</span><span class="n">${c[k]}${d===null?'':`<small>${d>=0?'+':'−'}${Math.abs(d)}</small>`}</span>`}).join('');
+ $('meta').textContent=`수분 총량 ${c.w.toFixed(0)} · 공기 중 ${hum.toFixed(1)} — 뚜껑이 닫혀 있으면 총량은 거의 그대로입니다. 개체 수 옆 작은 숫자는 하루 전 대비 변화입니다.`;
+ const ul=$('log');ul.textContent='';for(const e of log.slice(-8).reverse()){const li=document.createElement('li'),b=document.createElement('b');b.textContent=e.d+'일차';li.append(b,document.createTextNode(String(e.m)));ul.append(li)}
+ chart();info();
+}
+
+const KEY='terrarium-proto-v1';
+function b64(u){let s='';for(let i=0;i<u.length;i+=8192)s+=String.fromCharCode.apply(null,u.subarray(i,i+8192));return btoa(s)}
+function ub64(s){const b=atob(s),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u}
+function save(){try{const q8=a=>{const u=new Uint8Array(NC);for(let i=0;i<NC;i++)u[i]=Math.round(cl(a[i],0,1)*255);return b64(u)};
+ const e16=new Uint16Array(NC);for(let i=0;i<NC;i++)e16[i]=Math.min(65535,Math.round(Math.max(0,E[i])*50));
+ localStorage.setItem(KEY,JSON.stringify({v:1,t:Date.now(),tick,hum,lid,T:b64(T),M:q8(M),N:q8(Nu),E:b64(new Uint8Array(e16.buffer)),bugs,sps,worms,snails,hist,log,st}))}catch(e){}}
+function load(){const o=JSON.parse(localStorage.getItem(KEY)||'null');if(!o||o.v!==1)return null;
+ T.set(ub64(o.T));const m=ub64(o.M),n=ub64(o.N),e=new Uint16Array(ub64(o.E).buffer);for(let i=0;i<NC;i++){M[i]=m[i]/255;Nu[i]=n[i]/255;E[i]=e[i]/50}
+ tick=o.tick;hum=o.hum;lid=!!o.lid;bugs=o.bugs;sps=o.sps;worms=o.worms||[];snails=o.snails||[];hist=o.hist||[];log=o.log||[];st=o.st||st;U.fill(0);return o.t}
+function catchUp(ms){const n=Math.min(Math.floor(ms/1000*12),DAY*20);if(n<=0)return;
+ if(n<240){for(let k=0;k<n;k++)tickAll();return}
+ catching=true;const ov=$('over'),days=n/DAY;let done=0;ov.style.display='grid';
+ const run=()=>{const end=Math.min(n,done+360);for(;done<end;done++)tickAll();ov.textContent=`자리를 비운 사이 ${days.toFixed(1)}일이 흘렀어요 · 따라잡는 중 ${Math.round(done/n*100)}%`;
+  if(done<n)requestAnimationFrame(run);else{ov.style.display='none';catching=false;note(`자리를 비운 동안 ${days.toFixed(1)}일이 지났습니다`);ui()}};run()}
+
+const TOOLS=[['look','관찰'],['water','물방울'],['seed','씨앗'],['moss','이끼'],['bug','쥐며느리'],['snail','달팽이'],['worm','지렁이'],['spider','거미']];
+$('tools').innerHTML=TOOLS.map(([k,n])=>`<button data-t="${k}" aria-pressed="${k===tool}">${n}</button>`).join('');
+$('speed').innerHTML=[1,5,20].map(v=>`<button data-s="${v}" aria-pressed="${v===speed}">${v}×</button>`).join('');
+$('tools').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;tool=b.dataset.t;for(const x of $('tools').children)x.setAttribute('aria-pressed',x===b)});
+$('speed').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;speed=+b.dataset.s;for(const x of $('speed').children)x.setAttribute('aria-pressed',x===b)});
+$('play').addEventListener('click',()=>{running=!running;$('play').textContent=running?'일시정지':'재생';$('play').setAttribute('aria-pressed',!running)});
+function lidUI(){$('lid').textContent=lid?'뚜껑 닫기':'뚜껑 열기';$('lid').setAttribute('aria-pressed',lid)}
+$('lid').addEventListener('click',()=>{lid=!lid;note(lid?'뚜껑을 열었습니다':'뚜껑을 닫았습니다');lidUI();ui()});
+let armed=0;$('reset').addEventListener('click',()=>{if(Date.now()-armed<3000){init();lidUI();ui();$('reset').textContent='처음부터';armed=0;save()}else{armed=Date.now();$('reset').textContent='한 번 더 누르면 초기화';setTimeout(()=>{$('reset').textContent='처음부터'},3000)}});
+function cellAt(ev){const r=cv.getBoundingClientRect();return[Math.floor((ev.clientX-r.left)/r.width*W),Math.floor((ev.clientY-r.top)/r.height*H)]}
+cv.addEventListener('pointermove',ev=>{hover=cellAt(ev);info()});
+cv.addEventListener('pointerdown',ev=>{const[x,y]=cellAt(ev);hover=[x,y];if(x<3||x>W-4||y<4||y>H-2)return;
+ if(tool==='water'){for(let k=0;k<8;k++){const a=x+Math.round((R()-0.5)*4),b=y+Math.round((R()-0.5)*3),i=I(a,b);if(IN[i]&&T[i]===AIR)T[i]=WATER}note('물을 조금 부었습니다')}
+ else if(tool==='seed'){for(let k=0;k<3;k++){const i=I(x+k-1,y);if(IN[i]&&T[i]===AIR){T[i]=SEED;E[i]=0}}}
+ else if(tool==='moss'){surf();for(let k=-1;k<=1;k++){const a=cl(x+k,3,W-4),i=I(a,S[a]-1);if(T[i]===AIR&&T[I(a,S[a])]===SOIL){T[i]=MOSS;E[i]=0.6}}}
+ else if(tool==='worm'){surf();if(!addWorm(x,T[I(x,y)]===SOIL?y:undefined))addWorm(x);note('지렁이를 넣었습니다')}
+ else if(tool==='snail'){surf();if(!addSnail(x,walk(T[I(x,y)])?y:undefined))addSnail(x);note('달팽이를 넣었습니다')}
+ else if(tool==='bug'||tool==='spider'){surf();const sp=tool==='spider';if(!addBug(x,sp,walk(T[I(x,y)])?y:undefined))addBug(x,sp);note(sp?'거미를 넣었습니다':'쥐며느리를 넣었습니다')}
+ render();ui()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){save()}else{try{const o=JSON.parse(localStorage.getItem(KEY)||'null');if(o&&running)catchUp(Date.now()-o.t)}catch(e){}}});
+window.addEventListener('pagehide',save);setInterval(save,10000);
+new ResizeObserver(chart).observe(ch);
+
+let t0=null;try{t0=load()}catch(e){t0=null}
+surf();if(t0==null)init();lidUI();
+let fc=0;function frame(){if(running&&!catching)for(let k=0;k<speed;k++)tickAll();render();if(++fc%10===0)ui();requestAnimationFrame(frame)}
+ui();if(t0!=null)catchUp(Date.now()-t0);requestAnimationFrame(frame);
+window.__sim={tickAll,census,get fu(){return st.fu},get tick(){return tick},get hum(){return hum}};
+}
+</script>
+</body></html>

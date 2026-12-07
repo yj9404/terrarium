@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>정육면체 유리 생태계</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@700&family=IBM+Plex+Sans+KR:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 조용한 관찰 노트
+   IDEA: 책상 위 정육면체 유리 테라리움 디오라마
+   PICTURE: 돌리고 확대할 수 있는 복셀 유리 상자
+   COLOUR and TYPE: 종이색 바탕, 이끼 초록 / Gowun Batang + IBM Plex Sans KR
+   LAYOUT: 병이 화면 대부분, 아래에 조작 버튼과 현황 */
+:root{color-scheme:light dark;--bg:light-dark(#ecebe3,#121411);--ink:light-dark(#1d201a,#e6e6dc);--mute:light-dark(#5b6054,#a0a697);--card:light-dark(#f8f7f1,#1b1e19);--line:light-dark(#d6d4c8,#2e3329);--moss:light-dark(#4c7d2c,#8cc06a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans KR",system-ui,sans-serif;overflow-x:clip}
+h1{font-family:"Gowun Batang",serif;line-height:1.1;margin:0;font-size:clamp(26px,3.6vw,36px);text-wrap:balance}
+.band{padding:clamp(18px,3vw,36px) max(4vw,16px);max-width:1240px;margin:0 auto}
+button{font:inherit;font-size:15px;min-height:44px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+button:focus-visible{outline:2px solid var(--moss);outline-offset:2px}
+button[aria-pressed=true]{background:var(--moss);color:var(--bg);border-color:var(--moss)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+<header class="band" style="padding-bottom:6px">
+<style>.hd p{margin:.45em 0 0;color:var(--mute);max-width:66ch}</style>
+<div class="hd"><h1>정육면체 유리 생태계</h1><p>끌어서 돌리고, 휠이나 두 손가락으로 확대합니다. 오른쪽 버튼이나 세 손가락으로 끌면 화면이 옮겨집니다. 64×64 바닥에 높이 30칸, 지난 버전보다 바닥이 약 2.6배 넓습니다. 계산은 백그라운드(Web Worker)에서 돌려서 화면은 끊기지 않게 했습니다.</p></div>
+</header>
+<main class="band" style="padding-top:10px">
+<style>
+.stage{position:relative;background:var(--card);border:1px solid var(--line);border-radius:18px;overflow:hidden;height:min(68vh,640px);min-height:360px}
+#view{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated;touch-action:none;display:block}
+.hud{position:absolute;left:12px;top:10px;font-size:14px;background:color-mix(in srgb,var(--card) 80%,transparent);padding:6px 10px;border-radius:8px;pointer-events:none}
+.hud b{font-family:"Gowun Batang",serif;font-size:20px;margin-right:8px}
+#msg{position:absolute;inset:0;display:grid;place-items:center;color:var(--mute);text-align:center;padding:20px}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;align-items:center}
+.seg{display:flex;flex-wrap:wrap;gap:6px}
+.lab{font-size:13px;color:var(--mute);margin-right:2px}
+.stats{display:flex;flex-wrap:wrap;gap:6px 22px;margin-top:14px;font-size:15px}
+.stats span{white-space:nowrap}.stats i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.stats b{font-variant-numeric:tabular-nums;font-weight:600;margin-left:4px}
+.note{font-size:14px;color:var(--mute);margin-top:14px;max-width:70ch}
+</style>
+<div class="stage" id="stage"><canvas id="view"></canvas><div class="hud" id="hud"><b>1일차</b>낮</div><div id="msg">3D 화면을 불러오는 중…</div></div>
+<div class="row">
+ <button id="play" aria-pressed="false">일시정지</button>
+ <div class="seg" id="speed"></div>
+ <button id="cut" aria-pressed="false">단면 보기</button>
+ <button id="rl" aria-label="왼쪽으로 90도 돌리기">↺ 90°</button><button id="rr" aria-label="오른쪽으로 90도 돌리기">↻ 90°</button>
+</div>
+<div class="row"><span class="lab">시점</span><div class="seg" id="cam"></div><span class="lab" style="margin-left:10px">도트 크기</span><div class="seg" id="px"></div></div>
+<div class="stats" id="stats"></div>
+<p class="note" id="perf"></p>
+<p class="note">물은 낮에 증발했다가 밤에 윗면 유리에 맺혀 떨어집니다. 이끼는 젖은 흙 위로 번지고, 풀은 위로 자라며 씨앗을 떨굽니다. 쥐며느리는 낙엽과 이끼를 먹습니다. 버섯·지렁이·달팽이·거미는 2D 버전에만 있고, 여기서는 3D로 옮겼을 때 느낌만 봅니다.</p>
+</main>
+
+<script id="simsrc" type="text/plain">
+// ---------- 시뮬레이션 ----------
+const X=64,Y=34,Z=64,XZ=X*Z,N=X*Y*Z,DAY=600,TOP=30,CX=31.5;
+const AIR=0,OUT=1,SOIL=2,ROCK=3,WATER=4,MOSS=5,STEM=6,LEAF=7,DEAD=8,SEED=9;
+const id=(x,y,z)=>(y*Z+z)*X+x,R=Math.random,cl=(v,a,b)=>v<a?a:v>b?b:v;
+const T=new Uint8Array(N),M=new Float32Array(N),E=new Float32Array(N),U=new Uint32Array(N),L=new Float32Array(N),IN=new Uint8Array(N),NZ=new Float32Array(N),S=new Int16Array(XZ);
+const H4=[1,-1,X,-X];
+const walk=t=>t===AIR||t===MOSS||t===DEAD||t===SEED||t===LEAF;
+let tick=0,hum=0,bugs=[];
+const daylight=k=>cl((Math.sin((k%DAY)/DAY*6.2832)+0.3)*1.2,0,1);
+for(let y=0;y<Y;y++)for(let z=0;z<Z;z++)for(let x=0;x<X;x++){const i=id(x,y,z);IN[i]=y>=1&&y<=TOP&&x>=1&&x<=X-2&&z>=1&&z<=Z-2?1:0;NZ[i]=((Math.sin(x*12.99+y*78.23+z*37.71)*43758.5)%1+1)%1}
+function surf(){for(let z=0;z<Z;z++)for(let x=0;x<X;x++){let y=TOP;while(y>0){const t=T[id(x,y,z)];if(t===SOIL||t===ROCK)break;y--}S[z*X+x]=y}}
+function init(){
+ T.fill(OUT);M.fill(0);E.fill(0);U.fill(0);for(let i=0;i<N;i++)if(IN[i])T[i]=AIR;
+ for(let z=0;z<Z;z++)for(let x=0;x<X;x++){let h=8+Math.round(2*Math.sin(x/6)+1.5*Math.cos(z/5)+1.2*Math.sin((x+z)/9)+(z>40?2:0)*Math.min(1,(z-40)/10));const d=Math.hypot(x-44,z-20);if(d<9.5)h-=Math.round(5*(1-d/9.5));
+  for(let y=1;y<=h;y++){const i=id(x,y,z);if(IN[i]){T[i]=SOIL;M[i]=0.55}}
+  if(d<9.5)for(let y=h+1;y<=8;y++){const i=id(x,y,z);if(IN[i])T[i]=WATER}}
+ for(let y=1;y<Y;y++)for(let z=0;z<Z;z++)for(let x=0;x<X;x++){const i=id(x,y,z);if(IN[i]&&((x-16)**2+((y-10)*1.3)**2+(z-44)**2<26||(x-50)**2+((y-11)*1.4)**2+(z-50)**2<12))T[i]=ROCK}
+ surf();
+ for(let z=0;z<Z;z++)for(let x=0;x<X;x++){if(Math.hypot(x-44,z-20)<10.5)continue;const s=S[z*X+x],i=id(x,s+1,z);if(IN[i]&&T[i]===AIR&&T[id(x,s,z)]===SOIL&&R()<0.3){T[i]=MOSS;E[i]=0.6}}
+ for(let k=0;k<14;k++){const x=4+(R()*56|0),z=4+(R()*56|0);if(Math.hypot(x-44,z-20)<11)continue;const i=id(x,S[z*X+x]+1,z);if(T[i]===AIR||T[i]===MOSS){T[i]=STEM;E[i]=0.7}}
+ for(let k=0;k<120;k++){const x=3+(R()*58|0),z=3+(R()*58|0),i=id(x,S[z*X+x]+1,z);if(IN[i]&&T[i]===AIR){T[i]=DEAD}}
+ bugs=[];for(let k=0;k<30;k++)addBug(4+(R()*56|0),4+(R()*56|0));
+ hum=20;tick=0;
+}
+function addBug(x,z){const y=S[z*X+x]+1,i=id(x,y,z);if(!IN[i]||!walk(T[i]))return;bugs.push({x,y,z,e:1,a:0,dx:1,dz:0})}
+function mv(i,j){T[j]=T[i];E[j]=E[i];T[i]=AIR;E[i]=0;U[j]=tick}
+function sw(i,j){const t=T[j],e=E[j];T[j]=T[i];E[j]=E[i];T[i]=t;E[i]=e;U[i]=U[j]=tick}
+function absorb(i,j){if(T[j]===SOIL&&M[j]<=0.5){M[j]+=0.5;T[i]=AIR;return true}return false}
+function water(i,dl){
+ const b=i-XZ,tb=T[b];
+ if(tb===AIR){mv(i,b);return}
+ if(absorb(i,b))return;
+ if(tb===MOSS&&absorb(i,b-XZ))return;
+ if(T[i+XZ]===AIR&&R()<0.0012*(0.2+dl)){T[i]=AIR;hum+=0.5;return}
+ const s=R()*4|0;
+ for(let k=0;k<4;k++){const j=b+H4[(s+k)&3];if(T[j]===AIR&&T[i+H4[(s+k)&3]]!==OUT){mv(i,j);return}}
+ for(let k=0;k<4;k++){const j=i+H4[(s+k)&3];if(absorb(i,j))return;if(T[j]===AIR){mv(i,j);return}}
+}
+function grain(i,t){
+ const b=i-XZ,tb=T[b];
+ if(tb===AIR){mv(i,b);return}
+ if(tb===WATER){sw(i,b);return}
+ const o=H4[R()*4|0];if(T[b+o]===AIR&&T[i+o]===AIR){mv(i,b+o);return}
+ const s=tb===SOIL?b:tb===MOSS&&T[b-XZ]===SOIL?b-XZ:-1;
+ if(t===DEAD){E[i]+=s>=0?0.3+M[s]*2:0.12;if(E[i]>500){T[i]=AIR;E[i]=0}}
+ else{E[i]+=1;if(s>=0&&M[s]>0.2&&R()<0.002){T[i]=STEM;E[i]=0.5}else if(E[i]>1000){T[i]=AIR;E[i]=0}}
+}
+function nearStem(i){for(let dy=-1;dy<=1;dy++)for(let dz=-2;dz<=2;dz++)for(let dx=-2;dx<=2;dx++)if(T[i+dy*XZ+dz*X+dx]===STEM)return true;return false}
+const MD=[];for(const dy of[-1,0,1])for(const o of[1,-1,X,-X])MD.push(dy*XZ+o);
+function grow(t,i,x,y,z){
+ if(t===MOSS){const j=i+MD[R()*12|0],b=T[j-XZ];
+  if(T[j]===AIR&&(b===SOIL||b===ROCK)){T[j]=MOSS;E[j]=0.45;U[j]=tick;E[i]-=0.45}
+  else if(R()<0.05){const x2=cl(x+Math.round((R()-0.5)*20),1,X-2),z2=cl(z+Math.round((R()-0.5)*20),1,Z-2),s=id(x2,S[z2*X+x2],z2),k=s+XZ;if(IN[k]&&T[k]===AIR&&T[s]===SOIL&&M[s]>0.25){T[k]=MOSS;E[k]=0.4;U[k]=tick;E[i]-=0.4}}
+ }else if(t===STEM){const up=i+XZ,h=y-S[z*X+x],r=R();
+  if(r<0.4){if(T[up]===AIR&&y<TOP-3&&h<9+((x*7+z*13)%8)){T[up]=STEM;E[up]=0.35;U[up]=tick;E[i]-=0.45}}
+  else if(h>1){const j=i+H4[R()*4|0]+(R()<0.5?XZ:0);if(T[j]===AIR){T[j]=LEAF;E[j]=0.4;U[j]=tick;E[i]-=0.35}}
+ }else{
+  for(const o of H4)if(T[i-o]===STEM){if(R()<0.3&&T[i+o]===AIR){T[i+o]=LEAF;E[i+o]=0.35;U[i+o]=tick;E[i]-=0.35;return}if(E[i-o]<0.8){E[i-o]+=0.2;E[i]-=0.2}break}
+  if(R()<0.04&&T[i-XZ]===AIR){T[i-XZ]=SEED;E[i-XZ]=0;U[i-XZ]=tick;E[i]-=0.5}
+ }
+}
+function bugTick(b){
+ const i=id(b.x,b.y,b.z),below=T[i-XZ];
+ if(below===AIR||below===SEED){b.y--}
+ else{
+  for(const j of[i,i-XZ,i+1,i-1,i+X,i-X])if(T[j]===DEAD){T[j]=AIR;E[j]=0;b.e+=0.3;break}else if(T[j]===MOSS&&b.e<1&&R()<0.08){T[j]=AIR;E[j]=0;b.e+=0.3;break}
+  if(R()<0.3){if(R()<0.06){const o=[[1,0],[-1,0],[0,1],[0,-1]][R()*4|0];b.dx=o[0];b.dz=o[1]}
+   const nx=b.x+b.dx,nz=b.z+b.dz,j=id(nx,b.y,nz);
+   if(IN[j]&&walk(T[j])){b.x=nx;b.z=nz}
+   else if(IN[j+XZ]&&walk(T[j+XZ])&&walk(T[i+XZ])){b.x=nx;b.z=nz;b.y++}
+   else{const o=[[1,0],[-1,0],[0,1],[0,-1]][R()*4|0];b.dx=o[0];b.dz=o[1]}}
+  const s=id(b.x,S[b.z*X+b.x],b.z);if(T[s]===SOIL&&M[s]>0.2&&b.e<1.1)b.e+=0.0005;
+ }
+ b.a++;b.e-=0.001;
+}
+function step(){
+ tick++;const dl=daylight(tick);surf();
+ for(let z=0;z<Z;z++)for(let x=0;x<X;x++){let sh=0;for(let y=TOP;y>0;y--){const i=id(x,y,z),t=T[i];if(t===OUT)break;L[i]=dl*Math.exp(-0.45*sh);if(t===LEAF)sh+=1;else if(t===STEM)sh+=0.35;else if(t===MOSS)sh+=0.2;else if(t===SOIL||t===ROCK)break}}
+ for(let y=1;y<=TOP;y++)for(let i=y*XZ,e=i+XZ;i<e;i++){if(U[i]===tick)continue;const t=T[i];if(t===WATER)water(i,dl);else if(t===DEAD||t===SEED)grain(i,t)}
+ for(let i=XZ;i<N-XZ;i++){if(T[i]!==SOIL)continue;const r=R(),j=r<0.5?i-XZ:i+H4[(r*8|0)&3];
+  if(T[j]===SOIL){let f=(M[i]-M[j])*0.25;if(j===i-XZ)f+=0.006*M[i]*(1-M[j]);f=cl(f,-M[j],M[i]);if(f>0&&M[j]+f>1)f=1-M[j];if(f<0&&M[i]-f>1)f=M[i]-1;M[i]-=f;M[j]+=f}
+  const a=T[i+XZ];if(a===AIR||a===MOSS){const e=M[i]*(a===MOSS?0.00015:0.0005)*(0.15+dl);M[i]-=e;hum+=e}}
+ const cap=160+280*dl;
+ for(let k=0;k<6&&hum>cap;k++){const x=1+(R()*62|0),z=1+(R()*62|0),i=id(x,TOP,z);if(IN[i]&&T[i]===AIR){T[i]=WATER;U[i]=tick;hum-=0.5}}
+ for(let i=XZ;i<N-XZ;i++){const t=T[i];if(t<MOSS||t>LEAF||U[i]===tick)continue;
+  const b=T[i-XZ];
+  if(t===MOSS&&!(b===SOIL||b===ROCK||b===MOSS||b===STEM)||t===STEM&&!(b===SOIL||b===ROCK||b===STEM||b===MOSS)||t===LEAF&&!nearStem(i)){T[i]=DEAD;E[i]=0;continue}
+  const x=i%X,z=((i/X)|0)%Z,y=(i/XZ)|0,s=id(x,S[z*X+x],z),ok=T[s]===SOIL,w=ok?M[s]:0;
+  const gain=L[i]*(t===LEAF?1:t===MOSS?0.6:0.3)*0.03*Math.min(1,w/0.2)*0.9;
+  if(gain>0&&ok){const use=Math.min(M[s],gain*0.05);M[s]-=use;hum+=use}
+  E[i]=Math.min(1,E[i]+gain-(t===LEAF?0.0035:t===MOSS?0.002:0.0015)*(0.4+0.6*dl));
+  if(E[i]<=0){T[i]=DEAD;E[i]=0;continue}
+  if(E[i]>0.75&&R()<0.03)grow(t,i,x,y,z)}
+ for(const b of bugs)bugTick(b);
+ const kids=[];bugs=bugs.filter(b=>{if(b.e<=0||b.a>6000){const i=id(b.x,b.y,b.z);if(T[i]===AIR||T[i]===MOSS)T[i]=DEAD;return false}
+  if(b.e>1.3&&b.a>500&&bugs.length+kids.length<150){b.e-=0.7;kids.push({x:b.x,y:b.y,z:b.z,e:0.6,a:0,dx:-b.dx,dz:-b.dz})}b.e=Math.min(b.e,2);return true});
+ bugs.push(...kids);
+}
+function census(){let m=0,p=0,w=0,d=0,sw=0;for(let i=0;i<N;i++){const t=T[i];if(t===MOSS)m++;else if(t===STEM||t===LEAF)p++;else if(t===WATER)w++;else if(t===DEAD)d++;else if(t===SOIL)sw+=M[i]}return{m,p,b:bugs.length,w,d,tot:w*0.5+sw+hum}}
+
+init();
+let running=true,speed=1,acc=0,last=performance.now(),lastPost=0,tps=0,tcount=0,tstart=performance.now();
+onmessage=e=>{const d=e.data;if('running' in d)running=d.running;if('speed' in d)speed=d.speed};
+function post(){const t=new Uint8Array(T),c=new Uint8Array(N);let m=0,p=0,w=0,dd=0,sw=0;
+ for(let i=0;i<N;i++){const k=T[i];if(k===SOIL){c[i]=M[i]*255;sw+=M[i]}else if(k>=MOSS&&k<=LEAF){c[i]=cl(E[i],0,1)*255;if(k===MOSS)m++;else p++}else if(k===WATER)w++;else if(k===DEAD)dd++}
+ const b=new Int16Array(bugs.length*3);bugs.forEach((q,j)=>{b[j*3]=q.x;b[j*3+1]=q.y;b[j*3+2]=q.z});
+ postMessage({t,c,b,tick,tps,stats:{m,p,b:bugs.length,w,d:dd,tot:w*0.5+sw+hum}},[t.buffer,c.buffer,b.buffer])}
+let ms=0;
+function loop(){const now=performance.now(),dt=Math.min(250,now-last);last=now;
+ if(running){acc+=dt*speed*15/1000;const t0=performance.now();while(acc>=1&&performance.now()-t0<35){step();acc--;tcount++}ms=performance.now()-t0;if(acc>30)acc=30}
+ if(now-tstart>1000){tps=tcount*1000/(now-tstart);tcount=0;tstart=now}
+ if(now-lastPost>140){post();lastPost=now}
+ setTimeout(loop,8)}
+self.__sim={step,census,get hum(){return hum}};
+if(typeof self.__noLoop==='undefined')loop();
+</script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+{
+const X=64,Y=34,Z=64,XZ=X*Z,N=X*Y*Z,DAY=600,TOP=30,CX=31.5;
+const AIR=0,OUT=1,SOIL=2,ROCK=3,WATER=4,MOSS=5,STEM=6,LEAF=7,DEAD=8,SEED=9;
+const id=(x,y,z)=>(y*Z+z)*X+x,cl=(v,a,b)=>v<a?a:v>b?b:v;
+const daylight=k=>cl((Math.sin((k%DAY)/DAY*6.2832)+0.3)*1.2,0,1);
+const NZ=new Float32Array(N);let MAXS=0;
+for(let y=0;y<Y;y++)for(let z=0;z<Z;z++)for(let x=0;x<X;x++){const i=id(x,y,z);NZ[i]=((Math.sin(x*12.99+y*78.23+z*37.71)*43758.5)%1+1)%1;if(y>=1&&y<=TOP&&x>=1&&x<=X-2&&z>=1&&z<=Z-2)MAXS++}
+const $=q=>document.getElementById(q);
+let worker=null;
+try{worker=new Worker(URL.createObjectURL(new Blob([$('simsrc').textContent],{type:'text/javascript'})))}catch(e){}
+if(!window.THREE||!THREE.OrbitControls||!worker){$('msg').textContent=worker?'3D 라이브러리를 불러오지 못했습니다. 새로고침해 보세요.':'이 환경에서는 백그라운드 계산(Web Worker)을 쓸 수 없습니다.'}
+else{
+ $('msg').remove();
+ const stage=$('stage'),cv=$('view');
+ const rd=new THREE.WebGLRenderer({canvas:cv,antialias:false});rd.setPixelRatio(1);rd.localClippingEnabled=true;
+ const scene=new THREE.Scene();
+ const hemi=new THREE.HemisphereLight(0xeaf3ff,0x6b5236,0.7),sun=new THREE.DirectionalLight(0xfff3dc,0.9);sun.position.set(40,70,25);scene.add(hemi,sun);
+ const clip=new THREE.Plane(new THREE.Vector3(1,0,0),0),planes=[];
+ const geo=new THREE.BoxGeometry(1,1,1);
+ const solid=new THREE.InstancedMesh(geo,new THREE.MeshLambertMaterial({clippingPlanes:planes}),MAXS);
+ const wet=new THREE.InstancedMesh(geo,new THREE.MeshLambertMaterial({color:0x50a0d7,transparent:true,opacity:0.6,clippingPlanes:planes,depthWrite:false}),20000);
+ const bugM=new THREE.InstancedMesh(new THREE.BoxGeometry(0.8,0.6,0.8),new THREE.MeshLambertMaterial({color:0x9aa0b8,clippingPlanes:planes}),160);
+ for(const m of[solid,wet,bugM]){m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);m.frustumCulled=false;m.count=0;scene.add(m)}
+ const gw=X-1.8,gh=TOP+0.4,glassGeo=new THREE.BoxGeometry(gw,gh,gw);
+ const glassMat=new THREE.MeshPhongMaterial({color:0xcfe8ee,transparent:true,opacity:0.12,side:THREE.DoubleSide,depthWrite:false,shininess:90,clippingPlanes:planes});
+ const glass=new THREE.Mesh(glassGeo,glassMat);glass.position.y=0.5+gh/2;
+ const edgeMat=new THREE.LineBasicMaterial({color:0x7f9a9f,transparent:true,opacity:0.7,clippingPlanes:planes});
+ const edges=new THREE.LineSegments(new THREE.EdgesGeometry(glassGeo),edgeMat);edges.position.copy(glass.position);
+ scene.add(glass,edges);
+ const mtx=new THREE.Matrix4(),col=new THREE.Color();
+ const C=(r,g,b)=>col.setRGB(r/255,g/255,b/255);
+ let snap=null,cut=false,dirty=false,lastBuild=0;
+ function cellColor(i,t,v){const n=NZ[i];switch(t){
+  case SOIL:return C(150-94*v+n*14,116-79*v+n*10,80-58*v+n*6);
+  case ROCK:{const g=120+n*40;return C(g,g,g+6)}
+  case MOSS:return C(172-110*v+n*10,160-30*v+n*16,80-40*v);
+  case STEM:return C(64,102,44);
+  case LEAF:return C(188-108*v,170+n*12,80-22*v);
+  case DEAD:return C(124+n*12,104+n*8,84);
+  case SEED:return C(214,172,110)}return C(255,0,255)}
+ const vis=t=>t===AIR||t===WATER||t===OUT||t>=MOSS;
+ function rebuild(){
+  if(!snap)return;const T=snap.t,V=snap.c;let ns=0,nw=0;const nx=clip.normal.x,nz=clip.normal.z;
+  for(let y=1;y<=TOP;y++)for(let z=1;z<Z-1;z++)for(let x=1;x<X-1;x++){const i=id(x,y,z),t=T[i];if(t===AIR)continue;
+   if(t===WATER){if(nw<20000){mtx.makeTranslation(x-CX,y,z-CX);wet.setMatrixAt(nw++,mtx)}continue}
+   let show=t>=MOSS||vis(T[i+1])||vis(T[i-1])||vis(T[i+X])||vis(T[i-X])||vis(T[i+XZ])||vis(T[i-XZ]);
+   if(!show&&cut){const d=nx*(x-CX)+nz*(z-CX);show=d>-0.2&&d<1.2}
+   if(!show)continue;mtx.makeTranslation(x-CX,y,z-CX);solid.setMatrixAt(ns,mtx);solid.setColorAt(ns,cellColor(i,t,V[i]/255));ns++}
+  solid.count=ns;wet.count=nw;solid.instanceMatrix.needsUpdate=wet.instanceMatrix.needsUpdate=true;if(solid.instanceColor)solid.instanceColor.needsUpdate=true;
+  const B=snap.b,nb=Math.min(160,B.length/3);for(let j=0;j<nb;j++){mtx.makeTranslation(B[j*3]-CX,B[j*3+1]-0.2,B[j*3+2]-CX);bugM.setMatrixAt(j,mtx)}bugM.count=nb;bugM.instanceMatrix.needsUpdate=true;
+  dirty=false;lastBuild=performance.now()}
+
+ const target=new THREE.Vector3(0,8,0);
+ const ortho=new THREE.OrthographicCamera(-1,1,1,-1,-600,600),persp=new THREE.PerspectiveCamera(32,1,1,800);
+ ortho.position.set(100,82,100).add(target);persp.position.copy(ortho.position);
+ let cam=ortho,ctl,ps=2;
+ function makeCtl(){if(ctl)ctl.dispose();ctl=new THREE.OrbitControls(cam,cv);ctl.target.copy(target);ctl.enableDamping=true;ctl.dampingFactor=0.12;ctl.minPolarAngle=0.15;ctl.maxPolarAngle=Math.PI/2+0.2;ctl.minDistance=30;ctl.maxDistance=320;ctl.minZoom=0.6;ctl.maxZoom=8;ctl.addEventListener('change',()=>{if(cut)dirty=true});ctl.update()}
+ function size(){const w=stage.clientWidth,h=stage.clientHeight;if(!w||!h)return;rd.setSize(Math.max(1,Math.floor(w/ps)),Math.max(1,Math.floor(h/ps)),false);const a=w/h,hh=a<1?40/a:40;
+  ortho.left=-hh*a;ortho.right=hh*a;ortho.top=hh;ortho.bottom=-hh;ortho.updateProjectionMatrix();persp.aspect=a;persp.updateProjectionMatrix()}
+ makeCtl();new ResizeObserver(size).observe(stage);size();
+ let spin=0;
+ function updateClip(){const v=cam.position.clone().sub(ctl.target);v.y=0;if(v.lengthSq()<1e-6)v.set(1,0,0);v.normalize().negate();clip.setFromNormalAndCoplanarPoint(new THREE.Vector3(v.x,0,v.z),new THREE.Vector3(0,0,0))}
+
+ let running=true;
+ const segs=(el,items,cur,fn)=>{el.innerHTML=items.map(([v,l])=>`<button data-v="${v}" aria-pressed="${v==cur}">${l}</button>`).join('');el.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;for(const c of el.children)c.setAttribute('aria-pressed',c===b);fn(b.dataset.v)})};
+ segs($('speed'),[[1,'1×'],[3,'3×'],[6,'6×']],1,v=>worker.postMessage({speed:+v}));
+ segs($('px'),[[1,'끄기'],[2,'2'],[3,'3'],[4,'4']],2,v=>{ps=+v;size()});
+ segs($('cam'),[['o','아이소메트릭'],['p','원근']],'o',v=>{const nc=v==='o'?ortho:persp;if(nc===cam)return;nc.position.copy(cam.position);cam=nc;makeCtl();dirty=true});
+ $('play').onclick=()=>{running=!running;worker.postMessage({running});$('play').textContent=running?'일시정지':'재생';$('play').setAttribute('aria-pressed',!running)};
+ $('cut').onclick=()=>{cut=!cut;$('cut').setAttribute('aria-pressed',cut);planes.length=0;if(cut)planes.push(clip);for(const m of[solid.material,wet.material,bugM.material,glassMat,edgeMat])m.needsUpdate=true;dirty=true};
+ $('rl').onclick=()=>spin+=Math.PI/2;$('rr').onclick=()=>spin-=Math.PI/2;
+
+ const SC=[['m','이끼','#7aa83f'],['p','풀 (줄기·잎)','#2f7a3e'],['b','쥐며느리','#8d92a8'],['d','낙엽','#8a7458'],['w','물 칸','#4f97c9']];
+ worker.onmessage=e=>{snap=e.data;dirty=true;const c=snap.stats,dl=daylight(snap.tick);
+  $('hud').innerHTML=`<b>${Math.floor(snap.tick/DAY)+1}일차</b>${dl>0?'낮':'밤'}`;
+  $('stats').innerHTML=SC.map(([k,nm,co])=>`<span><i style="background:${co}"></i>${nm}<b>${c[k]}</b></span>`).join('')+`<span>수분 총량<b>${c.tot.toFixed(0)}</b></span>`};
+ const bgDay=new THREE.Color(0xdfe9e4),bgNight=new THREE.Color(0x10161c),bg=new THREE.Color();
+ let last=performance.now(),fps=0,fc=0,ft=performance.now();
+ function frame(now){
+  if(Math.abs(spin)>0.001){const a=spin*0.15;spin-=a;const off=cam.position.clone().sub(ctl.target);off.applyAxisAngle(new THREE.Vector3(0,1,0),a);cam.position.copy(ctl.target).add(off);if(cut)dirty=true}
+  ctl.update();if(cut)updateClip();
+  if(dirty&&now-lastBuild>100)rebuild();
+  const dl=snap?daylight(snap.tick):1;hemi.intensity=0.32+0.6*dl;sun.intensity=0.12+0.9*dl;bg.copy(bgNight).lerp(bgDay,dl);scene.background=bg;
+  rd.render(scene,cam);
+  fc++;if(now-ft>1000){fps=fc*1000/(now-ft);fc=0;ft=now;if(snap)$('perf').textContent=`성능: 화면 ${fps.toFixed(0)} fps · 시뮬레이션 초당 ${snap.tps.toFixed(1)}틱 (목표 15틱 × 속도) · 칸 ${(62*62*TOP/1000).toFixed(0)}k개`}
+  requestAnimationFrame(frame)}
+ requestAnimationFrame(frame);
+}
+}
+</script>
+</body></html>

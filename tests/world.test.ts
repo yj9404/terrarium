@@ -1,0 +1,70 @@
+import { describe, expect, it } from 'vitest';
+import { INITIAL } from '../src/sim/params';
+import { Cell, N, TOP, X, Y, Z, createWorld, daylight, idx, isInside, xOf, yOf, zOf } from '../src/sim/world';
+
+const count = (t: Uint8Array, c: number) => t.reduce((n, v) => (v === c ? n + 1 : n), 0);
+
+describe('world', () => {
+  it('인덱스 계산이 SPEC과 같다', () => {
+    expect(idx(1, 2, 3)).toBe((2 * Z + 3) * X + 1);
+    const i = idx(17, 9, 40);
+    expect([xOf(i), yOf(i), zOf(i)]).toEqual([17, 9, 40]);
+  });
+
+  it('바깥 한 겹은 유리벽이고 내부에는 유리벽이 없다', () => {
+    const w = createWorld(1);
+    for (let y = 0; y < Y; y++)
+      for (let z = 0; z < Z; z++)
+        for (let x = 0; x < X; x++)
+          expect(w.type[idx(x, y, z)] === Cell.OUT).toBe(!isInside(x, y, z));
+  });
+
+  it('초기 지형에 흙·돌·물·이끼·줄기·낙엽이 있다', () => {
+    const w = createWorld(1);
+    expect(count(w.type, Cell.SOIL)).toBeGreaterThan(20000);
+    expect(count(w.type, Cell.ROCK)).toBeGreaterThan(50);
+    expect(count(w.type, Cell.WATER)).toBeGreaterThan(200);
+    expect(count(w.type, Cell.MOSS)).toBeGreaterThan(500);
+    expect(count(w.type, Cell.STEM)).toBe(INITIAL.stemCount);
+    expect(count(w.type, Cell.DEAD)).toBe(INITIAL.litterCount);
+  });
+
+  it('흙에는 수분과 양분이 범위 안에 있다', () => {
+    const w = createWorld(2);
+    for (let i = 0; i < N; i++) {
+      if (w.type[i] !== Cell.SOIL) continue;
+      expect(w.moist[i]).toBeCloseTo(INITIAL.soilMoisture, 5);
+      expect(w.nutr[i]).toBeGreaterThanOrEqual(INITIAL.soilNutrientMin);
+      expect(w.nutr[i]).toBeLessThan(INITIAL.soilNutrientMax);
+    }
+  });
+
+  it('물 칸은 흙이나 다른 물 위에 떠 있지 않다 (공중에 뜬 물 없음)', () => {
+    const w = createWorld(3);
+    for (let y = 2; y <= TOP; y++)
+      for (let z = 1; z < Z - 1; z++)
+        for (let x = 1; x < X - 1; x++)
+          if (w.type[idx(x, y, z)] === Cell.WATER) expect(w.type[idx(x, y - 1, z)]).not.toBe(Cell.AIR);
+  });
+
+  it('같은 시드면 같은 세계, 다른 시드면 다른 배치', () => {
+    const a = createWorld(42);
+    const b = createWorld(42);
+    const c = createWorld(43);
+    expect(a.type).toEqual(b.type);
+    expect(a.nutr).toEqual(b.nutr);
+    expect(a.type).not.toEqual(c.type);
+  });
+
+  it('햇빛은 0~1이고 하루의 약 60%가 낮이다', () => {
+    let day = 0;
+    for (let t = 0; t < 600; t++) {
+      const d = daylight(t);
+      expect(d).toBeGreaterThanOrEqual(0);
+      expect(d).toBeLessThanOrEqual(1);
+      if (d > 0) day++;
+    }
+    expect(day / 600).toBeGreaterThan(0.55);
+    expect(day / 600).toBeLessThan(0.65);
+  });
+});

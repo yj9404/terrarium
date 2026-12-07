@@ -1,0 +1,190 @@
+/**
+ * 카메라와 조작 (SPEC 8절): 회전·확대(OrbitControls), 90° 스냅, 아이소메트릭/원근 전환,
+ * 도트 배율, 단면 보기.
+ */
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+export type Projection = 'iso' | 'persp';
+/** 0 = 도트 효과 끄기 (기기 해상도로 그림) */
+export type PixelScale = 0 | 2 | 3 | 4;
+
+/** 직교 카메라가 줌 1일 때 화면 세로로 담는 칸 수의 절반 */
+const ORTHO_HALF = 40;
+const FOV = 32;
+const TAN_HALF_FOV = Math.tan(THREE.MathUtils.degToRad(FOV / 2));
+/** 아이소메트릭처럼 보이도록 대각선(45° + k·90°)에 스냅한다 */
+const SNAP_BASE = Math.PI / 4;
+const QUARTER = Math.PI / 2;
+/** 스냅 회전: 프레임마다 남은 각도의 이만큼 돈다 */
+const SNAP_EASE = 0.18;
+const SNAP_DONE = 0.0015;
+const MAX_DEVICE_RATIO = 2;
+/** 단면 축을 바꾸기 전에 두 축 성분이 이만큼은 벌어져야 한다 */
+const CUT_HYSTERESIS = 0.08;
+const UP = new THREE.Vector3(0, 1, 0);
+
+export interface CutPlane {
+  nx: number;
+  nz: number;
+}
+
+export interface ViewControls {
+  readonly camera: THREE.Camera;
+  setProjection(p: Projection): void;
+  setPixelScale(s: PixelScale): void;
+  /** dir 1 = 왼쪽(반시계), -1 = 오른쪽(시계) */
+  snap(dir: 1 | -1): void;
+  setCut(on: boolean): void;
+  /** 단면이 켜져 있으면 자르는 면의 수평 법선 */
+  cutPlane(): CutPlane | null;
+  /** 매 프레임 호출. 단면이 움직여 복셀을 다시 만들어야 하면 true */
+  update(): boolean;
+}
+
+export function createControls(
+  renderer: THREE.WebGLRenderer,
+  container: HTMLElement,
+  clipPlanes: THREE.Plane[],
+  materials: THREE.Material[],
+  target = new THREE.Vector3(0, 8, 0),
+): ViewControls {
+  const canvas = renderer.domElement;
+  const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, -600, 600);
+  const persp = new THREE.PerspectiveCamera(FOV, 1, 1, 800);
+  ortho.position.set(100, 82, 100).add(target);
+  persp.position.copy(ortho.position);
+
+  let camera: THREE.OrthographicCamera | THREE.PerspectiveCamera = ortho;
+  let orbit = makeOrbit();
+  let pixelScale: PixelScale = 2;
+  let snapTarget: number | null = null;
+
+  const clip = new THREE.Plane(new THREE.Vector3(1, 0, 0), 0);
+  let cutOn = false;
+  const lastNormal = new THREE.Vector2(NaN, NaN);
+
+  function makeOrbit(): OrbitControls {
+    const c = new OrbitControls(camera, canvas);
+    c.target.copy(target);
+    c.enableDamping = true;
+    c.dampingFactor = 0.12;
+    c.minPolarAngle = 0.15;
+    c.maxPolarAngle = Math.PI / 2 + 0.2;
+    c.minDistance = 30;
+    c.maxDistance = 320;
+    c.minZoom = 0.6;
+    c.maxZoom = 8;
+    // 사용자가 직접 끌면 진행 중인 스냅은 멈춘다
+    c.addEventListener('start', () => (snapTarget = null));
+    c.update();
+    return c;
+  }
+
+  function resize(): void {
+    const w = container.clientWidth;
+    const h = container.clientHeight;
+    if (!w || !h) return;
+    if (pixelScale === 0) {
+      renderer.setPixelRatio(Math.min(MAX_DEVICE_RATIO, window.devicePixelRatio || 1));
+      renderer.setSize(w, h, false);
+    } else {
+      renderer.setPixelRatio(1);
+      renderer.setSize(Math.max(1, Math.floor(w / pixelScale)), Math.max(1, Math.floor(h / pixelScale)), false);
+    }
+    canvas.style.imageRendering = pixelScale === 0 ? 'auto' : 'pixelated';
+    const aspect = w / h;
+    // 세로 화면에서도 상자 폭이 잘리지 않게 좁은 쪽 기준으로 맞춘다
+    const half = aspect < 1 ? ORTHO_HALF / aspect : ORTHO_HALF;
+    ortho.left = -half * aspect;
+    ortho.right = half * aspect;
+    ortho.top = half;
+    ortho.bottom = -half;
+    ortho.updateProjectionMatrix();
+    persp.aspect = aspect;
+    persp.updateProjectionMatrix();
+  }
+  new ResizeObserver(resize).observe(container);
+  resize();
+
+  function updateClip(): boolean {
+    const v = camera.position.clone().sub(orbit.target);
+    v.y = 0;
+    if (v.lengthSq() < 1e-6) v.set(1, 0, 0);
+    // 면을 가장 가까운 축 방향으로 맞춘다. 대각선으로 자르면 칸이 계단식으로 잘려 줄무늬가 생기고,
+    // 축에 맞추면 칸 경계(원점)에서 깔끔하게 잘린다. 두 축이 비슷할 땐 이전 축을 유지해 깜빡임을 막는다
+    const ax = Math.abs(v.x);
+    const az = Math.abs(v.z);
+    const wasX = lastNormal.x !== 0 && !Number.isNaN(lastNormal.x);
+    const useX = Math.abs(ax - az) < CUT_HYSTERESIS ? wasX : ax > az;
+    // 카메라 쪽 절반을 자른다: 법선을 카메라 반대쪽으로 두면 카메라 쪽이 음수가 되어 잘린다
+    const nx = useX ? -Math.sign(v.x) : 0;
+    const nz = useX ? 0 : -Math.sign(v.z);
+    clip.normal.set(nx, 0, nz);
+    clip.constant = 0;
+    const moved = nx !== lastNormal.x || nz !== lastNormal.y;
+    if (moved) lastNormal.set(nx, nz);
+    return moved;
+  }
+
+  const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+
+  function stepSnap(): void {
+    if (snapTarget === null) return;
+    const delta = wrap(snapTarget - orbit.getAzimuthalAngle());
+    const a = Math.abs(delta) < SNAP_DONE ? delta : delta * SNAP_EASE;
+    const offset = camera.position.clone().sub(orbit.target).applyAxisAngle(UP, a);
+    camera.position.copy(orbit.target).add(offset);
+    if (Math.abs(delta) < SNAP_DONE) snapTarget = null;
+  }
+
+  return {
+    get camera() {
+      return camera;
+    },
+    setProjection(p) {
+      const next = p === 'iso' ? ortho : persp;
+      if (next === camera) return;
+      // 화면에 보이는 크기가 비슷하게 유지되도록 줌 ↔ 거리를 환산한다
+      const offset = camera.position.clone().sub(orbit.target);
+      if (next === persp) {
+        const dist = (ORTHO_HALF / ortho.zoom) / TAN_HALF_FOV;
+        offset.setLength(THREE.MathUtils.clamp(dist, orbit.minDistance, orbit.maxDistance));
+      } else {
+        ortho.zoom = THREE.MathUtils.clamp(ORTHO_HALF / (offset.length() * TAN_HALF_FOV), orbit.minZoom, orbit.maxZoom);
+        ortho.updateProjectionMatrix();
+      }
+      next.position.copy(orbit.target).add(offset);
+      target.copy(orbit.target);
+      orbit.dispose();
+      camera = next;
+      orbit = makeOrbit();
+      lastNormal.set(NaN, NaN);
+    },
+    setPixelScale(s) {
+      pixelScale = s;
+      resize();
+    },
+    snap(dir) {
+      // 연속으로 누르면 진행 중인 목표에서 이어서 돈다
+      const from = snapTarget ?? SNAP_BASE + Math.round((orbit.getAzimuthalAngle() - SNAP_BASE) / QUARTER) * QUARTER;
+      snapTarget = wrap(from + dir * QUARTER);
+    },
+    setCut(on) {
+      cutOn = on;
+      clipPlanes.length = 0;
+      if (on) clipPlanes.push(clip);
+      // 자르는 면 개수가 바뀌면 셰이더를 다시 만들어야 한다
+      for (const m of materials) m.needsUpdate = true;
+      lastNormal.set(NaN, NaN);
+    },
+    cutPlane() {
+      return cutOn ? { nx: clip.normal.x, nz: clip.normal.z } : null;
+    },
+    update() {
+      stepSnap();
+      orbit.update();
+      return cutOn ? updateClip() : false;
+    },
+  };
+}

@@ -1,0 +1,10 @@
+{
+  // src/sim은 Node와 Worker 양쪽에서 돌아야 하므로 DOM·Node 타입 없이 검사한다.
+  // 여기서 document, window, three 등을 쓰면 타입 오류로 바로 드러난다.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2022"],
+    "types": []
+  },
+  "include": ["src/sim"]
+}

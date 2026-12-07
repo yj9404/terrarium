@@ -1,0 +1,205 @@
+/**
+ * 격자, 셀 타입, 인덱스 계산, 초기 지형 생성 (SPEC 1절).
+ * DOM·Three.js를 쓰지 않는다. Node와 Worker에서 그대로 돈다.
+ */
+import { INITIAL, TERRAIN, TIME } from './params';
+import { Rng } from './rng';
+
+// ---------- 격자 크기 ----------
+export const X = 64;
+export const Z = 64;
+export const Y = 34;
+/** 내부 최고 높이. 내부는 x,z ∈ [1, X-2], y ∈ [1, TOP] */
+export const TOP = 30;
+export const XZ = X * Z;
+export const N = X * Y * Z;
+
+// ---------- 셀 타입 ----------
+export const Cell = {
+  AIR: 0,
+  OUT: 1,
+  SOIL: 2,
+  ROCK: 3,
+  WATER: 4,
+  MOSS: 5,
+  STEM: 6,
+  LEAF: 7,
+  DEAD: 8,
+  SEED: 9,
+  FUNG: 10,
+} as const;
+export type CellType = (typeof Cell)[keyof typeof Cell];
+
+/** 식물(광합성하는 칸)인가. MOSS·STEM·LEAF가 연속된 값이라는 점에 기대고 있다. */
+export const isPlant = (t: number): boolean => t >= Cell.MOSS && t <= Cell.LEAF;
+
+// ---------- 인덱스 ----------
+/** i = (y*Z + z)*X + x */
+export const idx = (x: number, y: number, z: number): number => (y * Z + z) * X + x;
+export const xOf = (i: number): number => i % X;
+export const zOf = (i: number): number => ((i / X) | 0) % Z;
+export const yOf = (i: number): number => (i / XZ) | 0;
+
+export const isInside = (x: number, y: number, z: number): boolean =>
+  x >= 1 && x <= X - 2 && z >= 1 && z <= Z - 2 && y >= 1 && y <= TOP;
+
+/** 수평 4방향 이웃 오프셋 */
+export const H4 = [1, -1, X, -X] as const;
+
+// ---------- 상태 ----------
+export interface World {
+  /** 셀 타입 (Cell) */
+  type: Uint8Array;
+  /** 흙 수분 M (0~1) */
+  moist: Float32Array;
+  /** 흙 양분 Nu (0~1) */
+  nutr: Float32Array;
+  /** 식물·버섯 에너지 E. 낙엽·씨앗은 같은 칸을 타이머로 쓴다 */
+  energy: Float32Array;
+  /** 열마다 가장 위의 SOIL/ROCK 높이 (없으면 0). 인덱스 z*X + x */
+  surface: Int16Array;
+  /** 공기 습도 (물 칸 0.5 단위와 같은 척도) */
+  humidity: number;
+  tick: number;
+  rng: Rng;
+}
+
+export function daylight(tick: number): number {
+  const phase = (tick % TIME.dayTicks) / TIME.dayTicks;
+  const v = (Math.sin(phase * Math.PI * 2) + TIME.daylightOffset) * TIME.daylightGain;
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+export function updateSurface(w: World): void {
+  const { type, surface } = w;
+  for (let z = 0; z < Z; z++) {
+    for (let x = 0; x < X; x++) {
+      let y = TOP;
+      while (y > 0) {
+        const t = type[idx(x, y, z)];
+        if (t === Cell.SOIL || t === Cell.ROCK) break;
+        y--;
+      }
+      surface[z * X + x] = y;
+    }
+  }
+}
+
+function terrainHeight(x: number, z: number): number {
+  const T = TERRAIN;
+  const hill = z > T.hillStartZ ? T.hillHeight * Math.min(1, (z - T.hillStartZ) / T.hillRampZ) : 0;
+  let h =
+    T.baseHeight +
+    Math.round(
+      T.waveX.amp * Math.sin(x / T.waveX.period) +
+        T.waveZ.amp * Math.cos(z / T.waveZ.period) +
+        T.waveXZ.amp * Math.sin((x + z) / T.waveXZ.period) +
+        hill,
+    );
+  const d = pondDistance(x, z);
+  if (d < T.pond.radius) h -= Math.round(T.pond.depth * (1 - d / T.pond.radius));
+  return h;
+}
+
+const pondDistance = (x: number, z: number): number =>
+  Math.hypot(x - TERRAIN.pond.x, z - TERRAIN.pond.z);
+
+/** 지표 바로 위 칸 인덱스 */
+const aboveSurface = (w: World, x: number, z: number): number => idx(x, w.surface[z * X + x] + 1, z);
+
+export function createWorld(seed: number): World {
+  const w: World = {
+    type: new Uint8Array(N),
+    moist: new Float32Array(N),
+    nutr: new Float32Array(N),
+    energy: new Float32Array(N),
+    surface: new Int16Array(XZ),
+    humidity: INITIAL.humidity,
+    tick: 0,
+    rng: new Rng(seed),
+  };
+  const { type, moist, nutr, energy, rng } = w;
+
+  // 유리벽과 빈 공간
+  for (let y = 0; y < Y; y++)
+    for (let z = 0; z < Z; z++)
+      for (let x = 0; x < X; x++) type[idx(x, y, z)] = isInside(x, y, z) ? Cell.AIR : Cell.OUT;
+
+  // 흙과 웅덩이 물
+  for (let z = 1; z <= Z - 2; z++) {
+    for (let x = 1; x <= X - 2; x++) {
+      const h = terrainHeight(x, z);
+      for (let y = 1; y <= Math.min(h, TOP); y++) {
+        const i = idx(x, y, z);
+        type[i] = Cell.SOIL;
+        moist[i] = INITIAL.soilMoisture;
+        nutr[i] = rng.range(INITIAL.soilNutrientMin, INITIAL.soilNutrientMax);
+      }
+      if (pondDistance(x, z) < TERRAIN.pond.radius)
+        for (let y = h + 1; y <= TERRAIN.pond.waterLevel; y++) type[idx(x, y, z)] = Cell.WATER;
+    }
+  }
+
+  // 돌 덩어리 (흙·물 위에 덮어씀)
+  for (let y = 1; y <= TOP; y++)
+    for (let z = 1; z <= Z - 2; z++)
+      for (let x = 1; x <= X - 2; x++) {
+        for (const r of TERRAIN.rocks) {
+          const dy = (y - r.y) * r.ySquash;
+          if ((x - r.x) ** 2 + dy * dy + (z - r.z) ** 2 < r.r2) {
+            const i = idx(x, y, z);
+            type[i] = Cell.ROCK;
+            moist[i] = 0;
+            nutr[i] = 0;
+            break;
+          }
+        }
+      }
+
+  updateSurface(w);
+
+  // 이끼: 웅덩이 밖 흙 지표의 일부
+  for (let z = 1; z <= Z - 2; z++)
+    for (let x = 1; x <= X - 2; x++) {
+      if (pondDistance(x, z) < TERRAIN.pondMossClear) continue;
+      const s = w.surface[z * X + x];
+      const i = idx(x, s + 1, z);
+      if (s + 1 <= TOP && type[i] === Cell.AIR && type[idx(x, s, z)] === Cell.SOIL && rng.chance(INITIAL.mossCover)) {
+        type[i] = Cell.MOSS;
+        energy[i] = INITIAL.mossEnergy;
+      }
+    }
+
+  // 줄기와 낙엽은 정해진 개수가 될 때까지 무작위 지점에 둔다 (무한 루프 방지용 시도 상한)
+  scatter(w, INITIAL.stemCount, INITIAL.stemMargin, (i, x, z) => {
+    if (pondDistance(x, z) < TERRAIN.pondStemClear) return false;
+    if (type[i] !== Cell.AIR && type[i] !== Cell.MOSS) return false;
+    type[i] = Cell.STEM;
+    energy[i] = INITIAL.stemEnergy;
+    return true;
+  });
+  scatter(w, INITIAL.litterCount, INITIAL.litterMargin, (i) => {
+    if (type[i] !== Cell.AIR) return false;
+    type[i] = Cell.DEAD;
+    energy[i] = 0;
+    return true;
+  });
+
+  return w;
+}
+
+function scatter(
+  w: World,
+  count: number,
+  margin: number,
+  place: (i: number, x: number, z: number) => boolean,
+): void {
+  const span = X - 2 * margin;
+  let placed = 0;
+  for (let attempt = 0; placed < count && attempt < count * 50; attempt++) {
+    const x = margin + w.rng.int(span);
+    const z = margin + w.rng.int(span);
+    if (w.surface[z * X + x] + 1 > TOP) continue;
+    if (place(aboveSurface(w, x, z), x, z)) placed++;
+  }
+}
