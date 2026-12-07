@@ -80,6 +80,50 @@ export interface World {
   counters: Counters;
   /** 생물은 격자 칸이 아니라 별도 배열의 개체다 (SPEC 6절) */
   critters: Critters;
+  /** 30틱마다의 개체 수 기록과 관찰 일지 (journal.ts) */
+  journal: Journal;
+}
+
+export type Species = 'bugs' | 'spiders' | 'snails' | 'worms';
+
+/** 30틱마다 남기는 집계. 화면의 현황·추이 그래프가 쓴다 */
+export interface Sample {
+  tick: number;
+  moss: number;
+  /** 줄기 + 잎 */
+  plants: number;
+  fungi: number;
+  bugs: number;
+  spiders: number;
+  snails: number;
+  worms: number;
+  /** 물 총량 (물 칸 × 0.5 + 흙 수분 + 습도) */
+  water: number;
+}
+
+export type Tool = 'water' | 'seed' | 'moss' | 'bug' | 'snail' | 'worm' | 'spider';
+
+/** 관찰 일지 사건. 문장은 화면 쪽에서 만든다 (시뮬레이션은 사실만 남긴다) */
+export type LogEvent =
+  | { day: number; kind: 'start' }
+  | {
+      day: number;
+      kind: 'summary';
+      sprouts: number;
+      bugsBorn: number;
+      bugsDied: number;
+      hunts: number;
+      fungi: number;
+    }
+  | { day: number; kind: 'extinct'; what: Species | 'moss' | 'plants' }
+  | { day: number; kind: 'tool'; tool: Tool }
+  | { day: number; kind: 'lid'; open: boolean };
+
+export interface Journal {
+  samples: Sample[];
+  events: LogEvent[];
+  /** 하루 요약을 내려고 하루 시작 때 기억해 둔 누적 사건 수 */
+  dayStart: { sprouts: number; fungi: number; hunts: number; bugsBorn: number; bugsDied: number };
 }
 
 export interface Counters {
@@ -89,8 +133,9 @@ export interface Counters {
   fungi: number;
   /** 거미가 쥐며느리를 잡은 수 */
   hunts: number;
-  /** 종별로 태어난 새끼 수 */
-  births: { bugs: number; spiders: number; snails: number; worms: number };
+  /** 종별로 태어난 새끼 수와 죽은 수 (잡아먹힘 포함) */
+  births: Record<Species, number>;
+  deaths: Record<Species, number>;
 }
 
 export const Kind = { BUG: 0, SPIDER: 1, SNAIL: 2, WORM: 3 } as const;
@@ -223,8 +268,19 @@ export function createWorld(seed: number): World {
     lidOpen: false,
     tick: morningTick(),
     rng: new Rng(seed),
-    counters: { sprouts: 0, fungi: 0, hunts: 0, births: { bugs: 0, spiders: 0, snails: 0, worms: 0 } },
+    counters: {
+      sprouts: 0,
+      fungi: 0,
+      hunts: 0,
+      births: { bugs: 0, spiders: 0, snails: 0, worms: 0 },
+      deaths: { bugs: 0, spiders: 0, snails: 0, worms: 0 },
+    },
     critters: { bugs: [], spiders: [], snails: [], worms: [], nextId: 1 },
+    journal: {
+      samples: [],
+      events: [],
+      dayStart: { sprouts: 0, fungi: 0, hunts: 0, bugsBorn: 0, bugsDied: 0 },
+    },
   };
   const { type, moist, nutr, energy, rng } = w;
 

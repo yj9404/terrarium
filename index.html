@@ -12,20 +12,30 @@
     <header class="clock" aria-live="polite">
       <span class="name">유리 생태계</span>
       <span class="day"><b id="day">1일차</b><span id="phase">아침</span></span>
+      <span class="lede">물과 풀, 작은 생물이 정해진 규칙대로 사는 유리 상자</span>
     </header>
+
+    <button type="button" class="icon corner" id="log-toggle" aria-expanded="false" aria-controls="panel" aria-label="현황과 관찰 일지" title="현황과 관찰 일지"></button>
+    <aside class="panel" id="panel" aria-label="현황과 관찰 일지" hidden></aside>
 
     <p class="perf" id="perf" aria-hidden="true"></p>
     <p class="msg" id="msg">흙을 고르는 중…</p>
 
-    <p class="hint" id="hint">
-      <span class="mouse">끌어서 돌리기 · 휠로 확대 · 오른쪽 버튼으로 옮기기</span>
-      <span class="touch">끌어서 돌리기 · 두 손가락으로 확대·옮기기</span>
-    </p>
-
     <div class="dock-wrap">
+      <p class="hint" id="hint">
+        <span class="mouse">끌어서 돌리기 · 휠로 확대 · 오른쪽 버튼으로 옮기기</span>
+        <span class="touch">끌어서 돌리기 · 두 손가락으로 확대·옮기기</span>
+      </p>
+      <p class="info" id="info" aria-live="polite" hidden></p>
       <div class="dock sub" id="settings" hidden>
         <div class="grp"><span class="lab">시점</span><div class="seg" id="cam"></div></div>
         <div class="grp"><span class="lab">도트</span><div class="seg" id="px"></div></div>
+        <div class="grp"><button type="button" id="reset">처음부터</button></div>
+      </div>
+      <div class="dock sub" id="tools" hidden>
+        <div class="seg wrap" id="tool-list" aria-label="상자를 눌러서 넣기"></div>
+        <span class="sep" aria-hidden="true"></span>
+        <button type="button" id="lid" aria-pressed="false">뚜껑 열기</button>
       </div>
       <nav class="dock" aria-label="조작">
         <button type="button" class="icon" id="play" aria-label="일시정지"></button>
@@ -35,6 +45,7 @@
         <button type="button" class="icon" id="rr" aria-label="오른쪽으로 90도 돌리기" title="오른쪽으로 90°"></button>
         <button type="button" class="icon" id="cut" aria-pressed="false" aria-label="단면 보기" title="단면 보기"></button>
         <span class="sep" aria-hidden="true"></span>
+        <button type="button" class="icon" id="hand" aria-expanded="false" aria-controls="tools" aria-label="개입 도구" title="개입 도구"></button>
         <button type="button" class="icon" id="more" aria-expanded="false" aria-controls="settings" aria-label="보기 설정" title="보기 설정"></button>
       </nav>
     </div>

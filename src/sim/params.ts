@@ -404,3 +404,28 @@ export const WORM = {
   /** 죽으면 그 칸 흙 양분 += */
   deathNutrient: 0.2,
 } as const;
+
+/** 집계 기록과 관찰 일지 (SPEC 2절 8단계, 11절) */
+export const JOURNAL = {
+  /** 개체 수를 남기는 간격 */
+  sampleTicks: 30,
+  /** 남겨 두는 기록 수: 하루 20개 × 15일 (화면 추이는 최근 12일) */
+  maxSamples: 300,
+  /** 남겨 두는 일지 사건 수 */
+  maxEvents: 200,
+} as const;
+
+/** 개입 도구 (SPEC 9절). 누른 칸 둘레에 놓는다 */
+export const TOOLS = {
+  /** 물방울: 누른 곳 위 공중에 이만큼 물 칸을 흩뿌린다 */
+  waterDrops: 8,
+  waterSpread: 2,
+  waterHeight: 3,
+  /** 씨앗 수 */
+  seeds: 3,
+  /** 이끼: 누른 곳 둘레 이 반경 안의 맨흙 지표에 */
+  mossRadius: 1,
+  mossEnergy: 0.6,
+  /** 지렁이는 지표에서 이 깊이에 넣는다 */
+  wormDepth: 2,
+} as const;

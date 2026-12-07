@@ -35,8 +35,12 @@ function lifecycle(
   const kids: Critter[] = [];
   const alive: Critter[] = [];
   for (const c of list) {
-    if (c.eaten) continue;
+    if (c.eaten) {
+      w.counters.deaths[species]++;
+      continue;
+    }
     if (c.e <= 0 || c.age > c.maxAge) {
+      w.counters.deaths[species]++;
       onDeath(c);
       continue;
     }

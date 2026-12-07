@@ -9,5 +9,10 @@ export const ICONS = {
   rotateRight: svg('<path d="M19.5 9.5A8 8 0 1 0 19 15"/><path d="M20 4.5v5h-5"/>'),
   // 정육면체를 반으로 가른 모양
   cut: svg('<path d="M12 3 4 7.5v9L12 21l8-4.5v-9z"/><path d="M12 3v18" stroke-dasharray="2.2 2.2"/><path d="M4 7.5 12 12l8-4.5"/>'),
+  // 펼친 공책 (관찰 일지)
+  journal: svg('<path d="M12 6.5C10 5 7 4.5 4 5v13c3-.5 6 0 8 1.5 2-1.5 5-2 8-1.5V5c-3-.5-6 0-8 1.5z"/><path d="M12 6.5v13"/>'),
+  // 손 (개입 도구)
+  hand: svg('<path d="M8 13V6.5a1.5 1.5 0 0 1 3 0V12M11 11V5a1.5 1.5 0 0 1 3 0v6M14 11V6.5a1.5 1.5 0 0 1 3 0V14a6 6 0 0 1-6 6h-.5a6 6 0 0 1-5-2.7L3.8 14.6a1.5 1.5 0 0 1 2.4-1.8L8 15"/>'),
+  close: svg('<path d="M6 6l12 12M18 6 6 18"/>'),
   sliders: svg('<path d="M5 7h9M18 7h1M5 17h1M10 17h9"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>'),
 } as const;

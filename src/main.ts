@@ -2,12 +2,15 @@ import '@fontsource/gowun-batang/700.css';
 import './style.css';
 import { createControls, type PixelScale, type Projection } from './render/controls';
 import { createCritters } from './render/critters';
+import { pickCell } from './render/pick';
 import { createStage } from './render/scene';
 import { createVoxels } from './render/voxels';
 import { TIME } from './sim/params';
-import { daylight, morningTick } from './sim/world';
+import { type Tool, daylight, morningTick } from './sim/world';
 import { ICONS } from './ui/icons';
 import { $, segmented, toggle } from './ui/panel';
+import { createStatus } from './ui/status';
+import { TOOL_NAMES, infoText } from './ui/text';
 import type { FromWorker, Snapshot, ToWorker } from './worker/protocol';
 
 /** 복셀 재구성은 이 간격(ms) 이상 벌어지게 한다 */
@@ -18,6 +21,15 @@ const NIGHT_TONE_BELOW = 0.35;
 const TWILIGHT_BELOW = 0.75;
 /** 조작법 안내는 처음 만지거나 이 시간(ms)이 지나면 사라진다 */
 const HINT_TIMEOUT = 9000;
+/** 이보다 덜 움직이고 짧게 누르면 돌리기가 아니라 '누르기'로 본다 */
+const TAP_MOVE = 6;
+const TAP_TIME = 450;
+/** 마우스를 올려 둔 칸 정보는 이 간격(ms)으로만 묻는다 */
+const HOVER_INTERVAL = 120;
+/** 처음부터 버튼은 이 시간(ms) 안에 한 번 더 눌러야 한다 */
+const RESET_CONFIRM = 3000;
+/** 이 폭 이상이면 현황 패널을 처음부터 펼쳐 둔다 */
+const PANEL_OPEN_MIN_WIDTH = 1000;
 
 const canvas = $<HTMLCanvasElement>('view');
 const msg = $('msg');
@@ -61,19 +73,63 @@ function applySky(tick: number): void {
   if (Math.abs(dl - shownDl) < 0.01) return;
   shownDl = dl;
   root.style.setProperty('--dl', dl.toFixed(2));
-  root.dataset.tone = prefersDark.matches || dl < NIGHT_TONE_BELOW ? 'dark' : 'light';
+  const tone = prefersDark.matches || dl < NIGHT_TONE_BELOW ? 'dark' : 'light';
+  if (root.dataset.tone !== tone) {
+    root.dataset.tone = tone;
+    status.redraw();
+  }
 }
 prefersDark.addEventListener('change', () => (shownDl = -1));
-// 첫 스냅샷이 오기 전에도 시작 시각(아침)의 하늘로 칠해 둔다
+
+// ---------- 현황 패널 ----------
+const panel = $('panel');
+const logToggle = $<HTMLButtonElement>('log-toggle');
+const status = createStatus(panel);
+logToggle.innerHTML = ICONS.journal;
+function setPanel(open: boolean): void {
+  panel.hidden = !open;
+  logToggle.setAttribute('aria-expanded', String(open));
+  if (open) status.redraw();
+}
+setPanel(innerWidth >= PANEL_OPEN_MIN_WIDTH);
+// 첫 스냅샷이 오기 전에도 시작 시각(아침)의 하늘로 칠해 둔다 (패널이 만들어진 뒤라야 한다)
 applySky(morningTick());
+logToggle.addEventListener('click', () => setPanel(panel.hidden === true));
+
+const lid = $<HTMLButtonElement>('lid');
+function showLid(open: boolean): void {
+  lid.setAttribute('aria-pressed', String(open));
+  lid.textContent = open ? '뚜껑 닫기' : '뚜껑 열기';
+}
+
+// ---------- 칸 정보 ----------
+const info = $('info');
+let infoId = 0;
+function showInfo(text: string): void {
+  info.textContent = text;
+  info.hidden = false;
+}
 
 worker.onmessage = (e: MessageEvent<FromWorker>) => {
-  snap = e.data;
+  const m = e.data;
+  if (m.type === 'info') {
+    if (m.id === infoId && m.info) showInfo(`(${m.x}, ${m.z}) 높이 ${m.y} · ${infoText(m.info)}`);
+    return;
+  }
+  if (m.type === 'tool-failed') {
+    showInfo(`${TOOL_NAMES[m.tool]} · 여기에는 놓을 수 없어요`);
+    return;
+  }
+  snap = m;
   dirty = true;
-  critters.setSnapshot(snap, performance.now());
+  critters.setSnapshot(m, performance.now());
   msg.hidden = true;
-  dayEl.textContent = `${Math.floor(snap.tick / TIME.dayTicks) + 1}일차`;
-  phaseEl.textContent = phaseName(snap.tick, daylight(snap.tick));
+  dayEl.textContent = `${Math.floor(m.tick / TIME.dayTicks) + 1}일차`;
+  phaseEl.textContent = phaseName(m.tick, daylight(m.tick));
+  if (m.status) {
+    status.update(m.status);
+    showLid(m.status.lidOpen);
+  }
 };
 // 시뮬레이션 쪽 난수만 시드를 따른다. 시드 자체는 매번 새로 뽑는다
 send({ type: 'init', seed: (Math.random() * 2 ** 32) >>> 0 });
@@ -110,12 +166,74 @@ const hideHint = () => hint.classList.add('gone');
 canvas.addEventListener('pointerdown', hideHint, { once: true });
 setTimeout(hideHint, HINT_TIMEOUT);
 
+// 보기 설정과 개입 도구 줄은 한 번에 하나만 펼친다
 const settings = $('settings');
 const more = $('more');
-more.addEventListener('click', () => {
-  settings.hidden = !settings.hidden;
-  more.setAttribute('aria-expanded', String(!settings.hidden));
-  hideHint(); // 설정 줄이 안내 문구 자리를 덮는다
+const tools = $('tools');
+const hand = $('hand');
+hand.innerHTML = ICONS.hand;
+function openSub(which: 'settings' | 'tools' | null): void {
+  settings.hidden = which !== 'settings';
+  tools.hidden = which !== 'tools';
+  more.setAttribute('aria-expanded', String(which === 'settings'));
+  hand.setAttribute('aria-expanded', String(which === 'tools'));
+  if (which) hideHint();
+}
+more.addEventListener('click', () => openSub(settings.hidden ? 'settings' : null));
+hand.addEventListener('click', () => openSub(tools.hidden ? 'tools' : null));
+
+let tool: Tool | 'look' = 'look';
+const TOOL_ORDER = ['look', 'water', 'seed', 'moss', 'bug', 'snail', 'worm', 'spider'] as const;
+segmented($('tool-list'), TOOL_ORDER.map((t) => [t, TOOL_NAMES[t]] as const), tool, (t) => {
+  tool = t;
+  hand.classList.toggle('armed', t !== 'look');
+  showInfo(t === 'look' ? '상자를 누르면 그 칸의 상태가 보입니다' : `${TOOL_NAMES[t]} · 상자를 눌러서 넣기`);
+});
+lid.addEventListener('click', () => send({ type: 'lid', open: lid.getAttribute('aria-pressed') !== 'true' }));
+
+const reset = $<HTMLButtonElement>('reset');
+let armedAt = 0;
+reset.addEventListener('click', () => {
+  if (performance.now() - armedAt < RESET_CONFIRM) {
+    send({ type: 'reset', seed: (Math.random() * 2 ** 32) >>> 0 });
+    reset.textContent = '처음부터';
+    armedAt = 0;
+    return;
+  }
+  armedAt = performance.now();
+  reset.textContent = '한 번 더 누르면 처음부터';
+  setTimeout(() => {
+    if (performance.now() - armedAt >= RESET_CONFIRM) reset.textContent = '처음부터';
+  }, RESET_CONFIRM);
+});
+
+// ---------- 상자 누르기: 도구 쓰기와 칸 정보 ----------
+function cellAt(clientX: number, clientY: number) {
+  return snap ? pickCell(snap.cells, view.camera, canvas, clientX, clientY, view.cutPlane()) : null;
+}
+function ask(x: number, y: number, z: number): void {
+  send({ type: 'inspect', id: ++infoId, x, y, z });
+}
+let down: { x: number; y: number; t: number } | null = null;
+canvas.addEventListener('pointerdown', (e) => {
+  down = e.isPrimary ? { x: e.clientX, y: e.clientY, t: performance.now() } : null;
+});
+canvas.addEventListener('pointerup', (e) => {
+  if (!down || e.button !== 0) return;
+  const tap = Math.hypot(e.clientX - down.x, e.clientY - down.y) < TAP_MOVE && performance.now() - down.t < TAP_TIME;
+  down = null;
+  if (!tap) return;
+  const hit = cellAt(e.clientX, e.clientY);
+  if (!hit) return;
+  if (tool === 'look') ask(hit.x, hit.y, hit.z);
+  else send({ type: 'tool', tool, x: hit.x, y: hit.y, z: hit.z });
+});
+let lastHover = 0;
+canvas.addEventListener('pointermove', (e) => {
+  if (e.pointerType !== 'mouse' || e.buttons !== 0 || performance.now() - lastHover < HOVER_INTERVAL) return;
+  lastHover = performance.now();
+  const hit = cellAt(e.clientX, e.clientY);
+  if (hit) ask(hit.x, hit.y, hit.z);
 });
 segmented<Projection>($('cam'), [['iso', '등각'], ['persp', '원근']], 'iso', (p) => {
   view.setProjection(p);

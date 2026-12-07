@@ -3,11 +3,13 @@
  * 시뮬레이션 루프는 여기서만 돈다. 메인 스레드는 스냅샷을 받아 그리기만 한다.
  * 스냅샷은 매 틱이 아니라 약 140ms마다 Transferable로 보낸다.
  */
+import { sample } from '../sim/journal';
 import { TIME } from '../sim/params';
 import { newWorld } from '../sim/setup';
 import { step } from '../sim/step';
+import { applyTool, inspect, setLid } from '../sim/tools';
 import { Cell, type Critter, Kind, N, TOP, type World, idx, isPlant } from '../sim/world';
-import { CRITTER_STRIDE, type FromWorker, SNAPSHOT_INTERVAL, type Snapshot, type ToWorker } from './protocol';
+import { CRITTER_STRIDE, type FromWorker, SNAPSHOT_INTERVAL, type Snapshot, type Status, type ToWorker } from './protocol';
 
 const LOOP_INTERVAL = 8;
 /** 한 번의 루프에서 계산에 쓰는 최대 시간(ms). 느린 기기에서 메시지 처리가 밀리지 않게 한다 */
@@ -15,6 +17,8 @@ const LOOP_BUDGET = 35;
 /** 밀린 틱은 이만큼까지만 쌓는다. 그 이상은 버려서 느린 기기가 영영 못 따라잡는 일을 막는다 */
 const MAX_BACKLOG = 30;
 const TPS_WINDOW = 1000;
+/** 화면에 보내는 일지 사건 수 */
+const EVENTS_SHOWN = 40;
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
 
@@ -29,6 +33,11 @@ let lastPostedTps = -1;
 let tps = 0;
 let tpsCount = 0;
 let tpsSince = performance.now();
+/** 도구·뚜껑처럼 틱과 상관없이 바뀐 것이 있으면 바로 다시 보낸다 */
+let changed = true;
+/** 마지막으로 보낸 현황의 기준: 마지막 기록 틱과 마지막 일지 사건 */
+let sentSampleTick = -1;
+let sentEvent: unknown = null;
 
 /**
  * 걷는 생물은 이끼·낙엽·잎·씨앗 칸 안에도 설 수 있는데, 그 칸은 상자로 그려져 생물을 가린다.
@@ -66,11 +75,22 @@ function buildSnapshot(w: World): Snapshot {
       critters[o++] = kind;
       critters[o++] = c.dir;
     }
-  return { type: 'snapshot', tick: w.tick, cells, values, critters, tps };
+  return { type: 'snapshot', tick: w.tick, cells, values, critters, tps, status: buildStatus(w) };
 }
 
-function post(msg: FromWorker): void {
-  ctx.postMessage(msg, [msg.cells.buffer, msg.values.buffer, msg.critters.buffer]);
+/** 기록이나 일지가 바뀌었을 때만 현황을 싣는다 */
+function buildStatus(w: World): Status | undefined {
+  const j = w.journal;
+  const lastSample = j.samples[j.samples.length - 1];
+  const lastEvent = j.events[j.events.length - 1];
+  if (!changed && lastSample?.tick === sentSampleTick && lastEvent === sentEvent) return undefined;
+  sentSampleTick = lastSample?.tick ?? -1;
+  sentEvent = lastEvent;
+  return { samples: j.samples, now: sample(w), events: j.events.slice(-EVENTS_SHOWN), lidOpen: w.lidOpen };
+}
+
+function post(msg: Snapshot): void {
+  ctx.postMessage(msg satisfies FromWorker, [msg.cells.buffer, msg.values.buffer, msg.critters.buffer]);
 }
 
 function loop(): void {
@@ -91,8 +111,9 @@ function loop(): void {
     tpsSince = now;
   }
   // 멈춰 있으면 바뀐 게 없으니 보내지 않는다 (틱 수 표시가 바뀔 때만 한 번 더 보낸다)
-  if (world && now - lastPost >= SNAPSHOT_INTERVAL && (world.tick !== lastPostedTick || tps !== lastPostedTps)) {
+  if (world && now - lastPost >= SNAPSHOT_INTERVAL && (changed || world.tick !== lastPostedTick || tps !== lastPostedTps)) {
     post(buildSnapshot(world));
+    changed = false;
     lastPost = now;
     lastPostedTick = world.tick;
     lastPostedTps = tps;
@@ -104,8 +125,9 @@ ctx.onmessage = (e: MessageEvent<ToWorker>) => {
   const msg = e.data;
   switch (msg.type) {
     case 'init':
+    case 'reset':
       world = newWorld(msg.seed);
-      lastPostedTick = -1;
+      changed = true;
       break;
     case 'running':
       running = msg.running;
@@ -113,6 +135,18 @@ ctx.onmessage = (e: MessageEvent<ToWorker>) => {
       break;
     case 'speed':
       speed = msg.speed;
+      break;
+    case 'tool':
+      if (!world) break;
+      if (applyTool(world, msg.tool, msg.x, msg.y, msg.z)) changed = true;
+      else ctx.postMessage({ type: 'tool-failed', tool: msg.tool } satisfies FromWorker);
+      break;
+    case 'lid':
+      if (world) setLid(world, msg.open);
+      changed = true;
+      break;
+    case 'inspect':
+      if (world) ctx.postMessage({ type: 'info', id: msg.id, x: msg.x, y: msg.y, z: msg.z, info: inspect(world, msg.x, msg.y, msg.z) } satisfies FromWorker);
       break;
   }
 };
