@@ -42,7 +42,7 @@ export const SOIL = {
   /** 수분 교환 f = (M_i − M_j) × rate */
   moistureRate: 0.25,
   /** 아래로 줄 때 더하는 중력 항: gravity × M_i × (1 − M_j) */
-  gravity: 0.006,
+  gravity: 0.012,
   nutrientRate: 0.05,
   /** 지표 증발 = M × rate × (offset + daylight). 위가 이끼면 덮여서 덜 마른다 */
   evapRate: 0.0005,
@@ -86,7 +86,7 @@ export const TERRAIN = {
 
 /** 초기 배치 (SPEC 1절 "초기 지형") */
 export const INITIAL = {
-  soilMoisture: 0.55,
+  soilMoisture: 0.54,
   soilNutrientMin: 0.25,
   soilNutrientMax: 0.4,
   /** 웅덩이 밖 지표 중 이끼가 덮는 비율 */
