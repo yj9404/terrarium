@@ -1,6 +1,9 @@
 /** 메인 ↔ Worker 메시지 형식. 양쪽이 이 파일만 공유한다. */
 
-export type ToWorker = { type: 'init'; seed: number };
+export type ToWorker =
+  | { type: 'init'; seed: number }
+  | { type: 'running'; running: boolean }
+  | { type: 'speed'; speed: number };
 
 export interface Snapshot {
   type: 'snapshot';

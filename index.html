@@ -1,36 +1,43 @@
 <!doctype html>
-<html lang="ko">
+<html lang="ko" data-tone="light">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>정육면체 유리 생태계</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="theme-color" content="#dfe8e0" />
+    <title>유리 생태계</title>
   </head>
   <body>
-    <header class="band hd">
-      <h1>정육면체 유리 생태계</h1>
-      <p>
-        끌어서 돌리고, 휠이나 두 손가락으로 확대합니다. 오른쪽 버튼이나 세 손가락으로 끌면 화면이 옮겨집니다.
-      </p>
+    <canvas id="view" aria-label="유리 상자 속 생태계. 끌어서 돌리고 확대할 수 있습니다"></canvas>
+
+    <header class="clock" aria-live="polite">
+      <span class="name">유리 생태계</span>
+      <span class="day"><b id="day">1일차</b><span id="phase">아침</span></span>
     </header>
-    <main class="band">
-      <div class="stage" id="stage">
-        <canvas id="view"></canvas>
-        <div class="hud" id="hud"><b>1일차</b>낮</div>
-        <div id="msg">3D 화면을 불러오는 중…</div>
+
+    <p class="perf" id="perf" aria-hidden="true"></p>
+    <p class="msg" id="msg">흙을 고르는 중…</p>
+
+    <p class="hint" id="hint">
+      <span class="mouse">끌어서 돌리기 · 휠로 확대 · 오른쪽 버튼으로 옮기기</span>
+      <span class="touch">끌어서 돌리기 · 두 손가락으로 확대·옮기기</span>
+    </p>
+
+    <div class="dock-wrap">
+      <div class="dock sub" id="settings" hidden>
+        <div class="grp"><span class="lab">시점</span><div class="seg" id="cam"></div></div>
+        <div class="grp"><span class="lab">도트</span><div class="seg" id="px"></div></div>
       </div>
-      <div class="row">
-        <button type="button" id="cut" aria-pressed="false">단면 보기</button>
-        <button type="button" id="rl" aria-label="왼쪽으로 90도 돌리기">↺ 90°</button>
-        <button type="button" id="rr" aria-label="오른쪽으로 90도 돌리기">↻ 90°</button>
-      </div>
-      <div class="row">
-        <span class="lab">시점</span>
-        <div class="seg" id="cam"></div>
-        <span class="lab">도트 크기</span>
-        <div class="seg" id="px"></div>
-      </div>
-      <p class="note dev" id="perf"></p>
-    </main>
+      <nav class="dock" aria-label="조작">
+        <button type="button" class="icon" id="play" aria-label="일시정지"></button>
+        <div class="seg" id="speed" aria-label="속도"></div>
+        <span class="sep" aria-hidden="true"></span>
+        <button type="button" class="icon" id="rl" aria-label="왼쪽으로 90도 돌리기" title="왼쪽으로 90°"></button>
+        <button type="button" class="icon" id="rr" aria-label="오른쪽으로 90도 돌리기" title="오른쪽으로 90°"></button>
+        <button type="button" class="icon" id="cut" aria-pressed="false" aria-label="단면 보기" title="단면 보기"></button>
+        <span class="sep" aria-hidden="true"></span>
+        <button type="button" class="icon" id="more" aria-expanded="false" aria-controls="settings" aria-label="보기 설정" title="보기 설정"></button>
+      </nav>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

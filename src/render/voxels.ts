@@ -24,6 +24,13 @@ const SEE_THROUGH = new Uint8Array(256);
 for (const t of [Cell.AIR, Cell.OUT, Cell.WATER, Cell.MOSS, Cell.STEM, Cell.LEAF, Cell.DEAD, Cell.SEED, Cell.FUNG])
   SEE_THROUGH[t] = 1;
 
+/**
+ * 흙 수분은 대부분 0.4~0.6 사이에 머물러 그대로 색을 매기면 깊이 차이가 안 보인다.
+ * 색을 정할 때만 0.5를 중심으로 대비를 키운다 (시뮬레이션 값은 그대로).
+ */
+const SOIL_CONTRAST = 2.5;
+const soilShade = (m: number) => Math.min(1, Math.max(0, 0.5 + (m - 0.5) * SOIL_CONTRAST));
+
 const col = new THREE.Color();
 /** 프로토타입 색 공식(sRGB 0~255)을 그대로 쓴다 */
 const rgb = (r: number, g: number, b: number) => col.setRGB(r / 255, g / 255, b / 255, THREE.SRGBColorSpace);
@@ -33,6 +40,7 @@ function cellColor(i: number, t: number, v: number): THREE.Color {
   const n = NOISE[i];
   switch (t) {
     case Cell.SOIL:
+      v = soilShade(v);
       return rgb(150 - 94 * v + n * 14, 116 - 79 * v + n * 10, 80 - 58 * v + n * 6);
     case Cell.ROCK: {
       const g = 120 + n * 40;

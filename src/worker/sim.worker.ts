@@ -1,13 +1,34 @@
 /// <reference lib="webworker" />
 /**
  * 시뮬레이션 루프는 여기서만 돈다. 메인 스레드는 스냅샷을 받아 그리기만 한다.
- * M1: 초기 상태를 만들고 스냅샷을 한 번 보낸다. 틱 루프는 M2에서 붙인다.
+ * 스냅샷은 매 틱이 아니라 약 140ms마다 Transferable로 보낸다.
  */
+import { TIME } from '../sim/params';
+import { step } from '../sim/step';
 import { Cell, N, type World, createWorld, isPlant } from '../sim/world';
 import type { FromWorker, Snapshot, ToWorker } from './protocol';
 
+const SNAPSHOT_INTERVAL = 140;
+const LOOP_INTERVAL = 8;
+/** 한 번의 루프에서 계산에 쓰는 최대 시간(ms). 느린 기기에서 메시지 처리가 밀리지 않게 한다 */
+const LOOP_BUDGET = 35;
+/** 밀린 틱은 이만큼까지만 쌓는다. 그 이상은 버려서 느린 기기가 영영 못 따라잡는 일을 막는다 */
+const MAX_BACKLOG = 30;
+const TPS_WINDOW = 1000;
+
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
+
 let world: World | null = null;
+let running = true;
+let speed = 1;
+let backlog = 0;
+let last = performance.now();
+let lastPost = 0;
+let lastPostedTick = -1;
+let lastPostedTps = -1;
+let tps = 0;
+let tpsCount = 0;
+let tpsSince = performance.now();
 
 function buildSnapshot(w: World): Snapshot {
   const cells = w.type.slice();
@@ -17,18 +38,55 @@ function buildSnapshot(w: World): Snapshot {
     const v = t === Cell.SOIL ? w.moist[i] : isPlant(t) || t === Cell.FUNG ? w.energy[i] : 0;
     values[i] = v <= 0 ? 0 : v >= 1 ? 255 : (v * 255) | 0;
   }
-  return { type: 'snapshot', tick: w.tick, cells, values, tps: 0 };
+  return { type: 'snapshot', tick: w.tick, cells, values, tps };
 }
 
 function post(msg: FromWorker): void {
-  // 버퍼를 복사하지 않고 넘긴다 (Transferable)
   ctx.postMessage(msg, [msg.cells.buffer, msg.values.buffer]);
+}
+
+function loop(): void {
+  const now = performance.now();
+  const dt = Math.min(250, now - last);
+  last = now;
+  if (world && running) {
+    backlog = Math.min(MAX_BACKLOG, backlog + (dt * speed * TIME.ticksPerSecond) / 1000);
+    while (backlog >= 1 && performance.now() - now < LOOP_BUDGET) {
+      step(world);
+      backlog--;
+      tpsCount++;
+    }
+  }
+  if (now - tpsSince >= TPS_WINDOW) {
+    tps = (tpsCount * 1000) / (now - tpsSince);
+    tpsCount = 0;
+    tpsSince = now;
+  }
+  // 멈춰 있으면 바뀐 게 없으니 보내지 않는다 (틱 수 표시가 바뀔 때만 한 번 더 보낸다)
+  if (world && now - lastPost >= SNAPSHOT_INTERVAL && (world.tick !== lastPostedTick || tps !== lastPostedTps)) {
+    post(buildSnapshot(world));
+    lastPost = now;
+    lastPostedTick = world.tick;
+    lastPostedTps = tps;
+  }
+  setTimeout(loop, LOOP_INTERVAL);
 }
 
 ctx.onmessage = (e: MessageEvent<ToWorker>) => {
   const msg = e.data;
-  if (msg.type === 'init') {
-    world = createWorld(msg.seed);
-    post(buildSnapshot(world));
+  switch (msg.type) {
+    case 'init':
+      world = createWorld(msg.seed);
+      lastPostedTick = -1;
+      break;
+    case 'running':
+      running = msg.running;
+      backlog = 0;
+      break;
+    case 'speed':
+      speed = msg.speed;
+      break;
   }
 };
+
+loop();

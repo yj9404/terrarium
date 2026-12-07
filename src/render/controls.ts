@@ -10,7 +10,7 @@ export type Projection = 'iso' | 'persp';
 export type PixelScale = 0 | 2 | 3 | 4;
 
 /** 직교 카메라가 줌 1일 때 화면 세로로 담는 칸 수의 절반 */
-const ORTHO_HALF = 40;
+const ORTHO_HALF = 46;
 const FOV = 32;
 const TAN_HALF_FOV = Math.tan(THREE.MathUtils.degToRad(FOV / 2));
 /** 아이소메트릭처럼 보이도록 대각선(45° + k·90°)에 스냅한다 */
@@ -47,7 +47,8 @@ export function createControls(
   container: HTMLElement,
   clipPlanes: THREE.Plane[],
   materials: THREE.Material[],
-  target = new THREE.Vector3(0, 8, 0),
+  // 상자 높이(0~31)의 가운데보다 조금 아래를 본다. 아래 조작부에 가리지 않게 상자가 살짝 위에 놓인다
+  target = new THREE.Vector3(0, 12, 0),
 ): ViewControls {
   const canvas = renderer.domElement;
   const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, -600, 600);

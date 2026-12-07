@@ -58,8 +58,17 @@ export interface World {
   energy: Float32Array;
   /** 열마다 가장 위의 SOIL/ROCK 높이 (없으면 0). 인덱스 z*X + x */
   surface: Int16Array;
-  /** 공기 습도 (물 칸 0.5 단위와 같은 척도) */
+  /** 빛 L (0~1). 매 틱 다시 계산한다 */
+  light: Float32Array;
+  /** 이번 틱에 이미 움직인 칸 표시 (값이 현재 tick이면 움직인 것) */
+  moved: Uint32Array;
+  /**
+   * 공기 습도 (물 칸 0.5 단위와 같은 척도).
+   * 물 총량의 장부 역할도 한다: Float32 반올림으로 생기는 아주 작은 차이는 여기로 넘겨
+   * 총량을 정확히 보존한다 (addMoist 참고).
+   */
   humidity: number;
+  lidOpen: boolean;
   tick: number;
   rng: Rng;
 }
@@ -68,6 +77,23 @@ export function daylight(tick: number): number {
   const phase = (tick % TIME.dayTicks) / TIME.dayTicks;
   const v = (Math.sin(phase * Math.PI * 2) + TIME.daylightOffset) * TIME.daylightGain;
   return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+/** daylight가 처음으로 TIME.startDaylight에 닿는 아침 틱 */
+export function morningTick(): number {
+  const s = TIME.startDaylight / TIME.daylightGain - TIME.daylightOffset;
+  return Math.ceil((Math.asin(s) / (Math.PI * 2)) * TIME.dayTicks);
+}
+
+/**
+ * 흙 수분을 delta만큼 바꾸고 실제로 바뀐 양을 돌려준다.
+ * Float32에 저장하면서 반올림되므로 delta와 미세하게 다를 수 있다. 수분을 옮기는 쪽은
+ * 반드시 이 반환값으로 상대편을 계산해야 물 총량이 정확히 맞는다.
+ */
+export function addMoist(w: World, i: number, delta: number): number {
+  const before = w.moist[i];
+  w.moist[i] = before + delta;
+  return w.moist[i] - before;
 }
 
 export function updateSurface(w: World): void {
@@ -114,8 +140,11 @@ export function createWorld(seed: number): World {
     nutr: new Float32Array(N),
     energy: new Float32Array(N),
     surface: new Int16Array(XZ),
+    light: new Float32Array(N),
+    moved: new Uint32Array(N),
     humidity: INITIAL.humidity,
-    tick: 0,
+    lidOpen: false,
+    tick: morningTick(),
     rng: new Rng(seed),
   };
   const { type, moist, nutr, energy, rng } = w;

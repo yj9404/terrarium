@@ -12,6 +12,53 @@ export const TIME = {
   /** daylight = clamp((sin(2π·t/DAY) + offset) × gain, 0, 1) */
   daylightOffset: 0.3,
   daylightGain: 1.2,
+  /** 처음 열었을 때 화면이 어둡지 않도록 해가 이만큼 떠오른 아침에서 시작한다 */
+  startDaylight: 0.7,
+} as const;
+
+/** 빛 (SPEC 2절 2단계): L = daylight × exp(-falloff × 누적그늘) */
+export const LIGHT = {
+  falloff: 0.45,
+  shadeLeaf: 1,
+  shadeStem: 0.35,
+  shadeMoss: 0.2,
+} as const;
+
+/** 물 칸 (SPEC 3절) */
+export const WATER = {
+  /** 물 한 칸이 담은 수분량 */
+  cellAmount: 0.5,
+  /** 아래 흙 수분이 이 값 이하일 때만 물 칸을 빨아들인다 */
+  absorbMaxMoisture: 0.5,
+  /** 수면 증발 확률 = base × (offset + daylight) */
+  evapBase: 0.0012,
+  evapOffset: 0.2,
+} as const;
+
+/** 흙 (SPEC 3절) */
+export const SOIL = {
+  /** 이웃 하나와 교환할 때 아래쪽을 고를 확률 */
+  downChance: 0.5,
+  /** 수분 교환 f = (M_i − M_j) × rate */
+  moistureRate: 0.25,
+  /** 아래로 줄 때 더하는 중력 항: gravity × M_i × (1 − M_j) */
+  gravity: 0.006,
+  nutrientRate: 0.05,
+  /** 지표 증발 = M × rate × (offset + daylight). 위가 이끼면 덮여서 덜 마른다 */
+  evapRate: 0.0005,
+  evapRateUnderMoss: 0.00015,
+  evapOffset: 0.15,
+} as const;
+
+/** 응결과 뚜껑 (SPEC 3절) */
+export const CONDENSE = {
+  /** 습도 한도 = base + day × daylight (64×64 기준) */
+  capBase: 160,
+  capDay: 280,
+  /** 한도를 넘었을 때 한 틱에 맺히는 물방울 최대 수 */
+  maxDropsPerTick: 6,
+  /** 뚜껑을 열면 틱마다 습도에 곱한다 (총량 보존이 깨지는 유일한 경로) */
+  lidOpenDecay: 0.996,
 } as const;
 
 /** 초기 지형 모양 (SPEC 1절 "초기 지형") */

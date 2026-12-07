@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { INITIAL } from '../src/sim/params';
-import { Cell, N, TOP, X, Y, Z, createWorld, daylight, idx, isInside, xOf, yOf, zOf } from '../src/sim/world';
+import { Cell, N, TOP, X, Y, Z, createWorld, daylight, idx, isInside, morningTick, xOf, yOf, zOf } from '../src/sim/world';
 
 const count = (t: Uint8Array, c: number) => t.reduce((n, v) => (v === c ? n + 1 : n), 0);
 
@@ -54,6 +54,15 @@ describe('world', () => {
     expect(a.type).toEqual(b.type);
     expect(a.nutr).toEqual(b.nutr);
     expect(a.type).not.toEqual(c.type);
+  });
+
+  it('세계는 햇빛이 0.7쯤인 아침에 시작한다', () => {
+    const w = createWorld(1);
+    expect(w.tick).toBe(morningTick());
+    expect(daylight(w.tick)).toBeGreaterThanOrEqual(0.7);
+    expect(daylight(w.tick)).toBeLessThan(0.75);
+    // 해가 오르는 쪽이어야 한다 (저녁이 아니라 아침)
+    expect(daylight(w.tick + 10)).toBeGreaterThan(daylight(w.tick));
   });
 
   it('햇빛은 0~1이고 하루의 약 60%가 낮이다', () => {

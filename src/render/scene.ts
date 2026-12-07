@@ -1,4 +1,4 @@
-/** 렌더러, 조명, 배경, 유리 상자 (SPEC 8절) */
+/** 렌더러, 조명, 유리 상자와 받침대 (SPEC 8절). 배경 하늘은 CSS가 그린다 */
 import * as THREE from 'three';
 import { TOP, X } from '../sim/world';
 
@@ -9,8 +9,8 @@ export const CENTER = (X - 1) / 2;
 const PI = Math.PI;
 const HEMI = { base: 0.32 * PI, day: 0.6 * PI };
 const SUN = { base: 0.12 * PI, day: 0.9 * PI };
-const BG_DAY = new THREE.Color(0xdfe9e4);
-const BG_NIGHT = new THREE.Color(0x10161c);
+/** 받침대: 유리 상자 밑에 깔린 나무 판 */
+const BASE = { margin: 1.6, height: 1.4, color: 0x4a3627 };
 
 export interface Stage {
   renderer: THREE.WebGLRenderer;
@@ -23,7 +23,9 @@ export interface Stage {
 }
 
 export function createStage(canvas: HTMLCanvasElement): Stage {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
+  // 배경은 투명하게 두고 페이지(CSS)가 하늘을 그린다. 하늘이 사이트 전체와 이어지게 하려는 것
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: true });
+  renderer.setClearColor(0x000000, 0);
   renderer.localClippingEnabled = true;
 
   const scene = new THREE.Scene();
@@ -60,18 +62,19 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   edges.position.copy(glass.position);
   scene.add(glass, edges);
 
-  const bg = new THREE.Color();
-  scene.background = bg;
+  const baseMat = new THREE.MeshLambertMaterial({ color: BASE.color, clippingPlanes: clipPlanes });
+  const base = new THREE.Mesh(new THREE.BoxGeometry(gw + BASE.margin, BASE.height, gw + BASE.margin), baseMat);
+  base.position.y = 0.5 - BASE.height / 2;
+  scene.add(base);
 
   return {
     renderer,
     scene,
     clipPlanes,
-    materials: [glassMat, edgeMat],
+    materials: [glassMat, edgeMat, baseMat],
     setDaylight(dl) {
       hemi.intensity = HEMI.base + HEMI.day * dl;
       sun.intensity = SUN.base + SUN.day * dl;
-      bg.copy(BG_NIGHT).lerp(BG_DAY, dl);
     },
   };
 }
