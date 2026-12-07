@@ -71,6 +71,15 @@ export interface World {
   lidOpen: boolean;
   tick: number;
   rng: Rng;
+  /** 누적 사건 수. 관찰 일지와 밸런스 집계가 하루 차이로 쓴다 */
+  counters: Counters;
+}
+
+export interface Counters {
+  /** 씨앗이 줄기로 싹튼 수 */
+  sprouts: number;
+  /** 버섯이 새로 돋은 수 */
+  fungi: number;
 }
 
 export function daylight(tick: number): number {
@@ -146,6 +155,7 @@ export function createWorld(seed: number): World {
     lidOpen: false,
     tick: morningTick(),
     rng: new Rng(seed),
+    counters: { sprouts: 0, fungi: 0 },
   };
   const { type, moist, nutr, energy, rng } = w;
 

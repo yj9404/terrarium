@@ -1,6 +1,7 @@
 /** 틱 순서 (SPEC 2절). 순서를 바꾸면 결과가 달라지므로 SPEC과 똑같이 유지한다 */
 import { updateLight } from './rules/light';
 import { updateParticles } from './rules/particles';
+import { updatePlants } from './rules/plants';
 import { updateSoil } from './rules/soil';
 import { condense } from './rules/water';
 import { type World, daylight, updateSurface } from './world';
@@ -13,7 +14,8 @@ export function step(w: World): void {
   updateParticles(w, dl); // 3. 물·낙엽·씨앗
   updateSoil(w, dl); // 4. 흙 수분 확산, 지표 증발
   condense(w, dl); // 5. 응결
-  // 6. 식물과 버섯 (M3), 7. 생물 (M4), 8. 집계·관찰 일지 (M5)
+  updatePlants(w, dl); // 6. 식물과 버섯
+  // 7. 생물 (M4), 8. 집계·관찰 일지 (M5)
 }
 
 export function run(w: World, ticks: number): void {

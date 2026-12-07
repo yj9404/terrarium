@@ -12,8 +12,15 @@ export interface Census {
   topMoisture: number;
   bottomMoisture: number;
   moss: number;
+  /** 줄기 + 잎 */
   plants: number;
+  stems: number;
+  fungi: number;
+  seeds: number;
   litter: number;
+  /** 누적 사건 수 */
+  sprouts: number;
+  fungusSpawns: number;
 }
 
 export function waterTotal(w: World): number {
@@ -32,14 +39,20 @@ export function census(w: World): Census {
   let waterCells = 0;
   let soilMoisture = 0;
   let moss = 0;
-  let plants = 0;
+  let stems = 0;
+  let leaves = 0;
+  let fungi = 0;
+  let seeds = 0;
   let litter = 0;
   for (let i = 0; i < N; i++) {
     const t = type[i];
     if (t === Cell.WATER) waterCells++;
     else if (t === Cell.SOIL) soilMoisture += moist[i];
     else if (t === Cell.MOSS) moss++;
-    else if (t === Cell.STEM || t === Cell.LEAF) plants++;
+    else if (t === Cell.STEM) stems++;
+    else if (t === Cell.LEAF) leaves++;
+    else if (t === Cell.FUNG) fungi++;
+    else if (t === Cell.SEED) seeds++;
     else if (t === Cell.DEAD) litter++;
   }
   let top = 0;
@@ -67,7 +80,12 @@ export function census(w: World): Census {
     topMoisture: topN ? top / topN : 0,
     bottomMoisture: bottomN ? bottom / bottomN : 0,
     moss,
-    plants,
+    plants: stems + leaves,
+    stems,
+    fungi,
+    seeds,
     litter,
+    sprouts: w.counters.sprouts,
+    fungusSpawns: w.counters.fungi,
   };
 }

@@ -1,6 +1,7 @@
 /** 흙 (SPEC 3절): 이웃과 수분·양분 교환, 지표 증발 */
 import { SOIL } from '../params';
 import { Cell, H4, N, XZ, type World, addMoist } from '../world';
+import { trySoilFungus } from './fungus';
 
 // import한 값을 지역 상수로 복사해 둔다. Vitest의 모듈 변환은 import를 getter 접근으로 바꾸는데,
 // 틱마다 수십만 번 도는 루프에서는 그것만으로 몇 배 느려진다 (브라우저 번들에는 영향 없음).
@@ -10,6 +11,7 @@ const [h0, h1, h2, h3] = H4;
 const n = N;
 const xz = XZ;
 const add = addMoist;
+const soilFungus = trySoilFungus;
 
 export function updateSoil(w: World, dl: number): void {
   const { type, moist, nutr, rng } = w;
@@ -43,6 +45,7 @@ export function updateSoil(w: World, dl: number): void {
 
     // 지표 증발: 위가 공기면 그대로, 이끼면 덜 마른다
     const above = type[i + xz];
+    if (above === AIR) soilFungus(w, i, dl);
     const rate = above === AIR ? evapAir : above === MOSS ? evapMoss : 0;
     if (rate > 0) w.humidity -= add(w, i, -moist[i] * rate);
   }
