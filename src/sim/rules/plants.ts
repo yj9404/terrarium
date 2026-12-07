@@ -91,6 +91,19 @@ function growStem(w: World, i: number, x: number, y: number, z: number): void {
   }
 }
 
+/** 잎 아래 한 칸에서 수평으로 ±seedRange 칸 옮긴 자리에 씨앗을 둔다. 그 자리가 비어 있어야 한다 */
+function dropSeed(w: World, i: number): void {
+  const r = LEAF_GROW.seedRange;
+  const x = i % X;
+  const z = ((i / X) | 0) % Z;
+  const dx = Math.min(X - 2, Math.max(1, x + w.rng.int(2 * r + 1) - r)) - x;
+  const dz = Math.min(Z - 2, Math.max(1, z + w.rng.int(2 * r + 1) - r)) - z;
+  const j = i - xz + dz * X + dx;
+  if (w.type[j] !== AIR) return;
+  place(w, j, SEED, 0);
+  w.energy[i] -= LEAF_GROW.seedCost;
+}
+
 function growLeaf(w: World, i: number): void {
   const { type, energy, rng } = w;
   // 줄기 반대쪽으로 한 칸 더 뻗는다
@@ -104,9 +117,8 @@ function growLeaf(w: World, i: number): void {
     }
     break;
   }
-  if (rng.chance(LEAF_GROW.seedChance) && type[i - xz] === AIR) {
-    place(w, i - xz, SEED, 0);
-    energy[i] -= LEAF_GROW.seedCost;
+  if (rng.chance(LEAF_GROW.seedChance)) {
+    dropSeed(w, i);
     return;
   }
   // 남는 에너지를 붙은 줄기에 넘긴다

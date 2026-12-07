@@ -1,17 +1,19 @@
 /**
  * 화면 없이 N일 돌려 일별 집계를 출력한다. Worker를 거치지 않고 src/sim/을 직접 부른다.
- *   npm run balance -- --days 30 --seeds 5 [--seed 1] [--quiet]
+ *   npm run balance -- --days 60 --seeds 5 [--seed 1] [--quiet]
  * --seed는 첫 시드(기본 1), 시드는 그 값부터 1씩 늘린다. --quiet면 시드별 일별 표를 생략한다.
+ * 끝에 밸런스 목표(60일 × 5시드 기준)를 하나씩 판정한다.
  */
 import { parseArgs } from 'node:util';
 import { type Census, census, waterTotal } from '../src/sim/census';
-import { BUG, TIME } from '../src/sim/params';
+import { BUG, SNAIL, TIME, WORM } from '../src/sim/params';
 import { newWorld } from '../src/sim/setup';
+import { Cell } from '../src/sim/world';
 import { step } from '../src/sim/step';
 
 const { values } = parseArgs({
   options: {
-    days: { type: 'string', default: '30' },
+    days: { type: 'string', default: '60' },
     seeds: { type: 'string', default: '5' },
     seed: { type: 'string', default: '1' },
     quiet: { type: 'boolean', default: false },
@@ -21,13 +23,27 @@ const days = Number(values.days);
 const seeds = Number(values.seeds);
 const firstSeed = Number(values.seed);
 if (!(days > 0) || !(seeds > 0) || !Number.isInteger(firstSeed)) {
-  console.error('사용법: npm run balance -- --days 30 --seeds 5 [--seed 1] [--quiet]');
+  console.error('사용법: npm run balance -- --days 60 --seeds 5 [--seed 1] [--quiet]');
   process.exit(1);
 }
 /** 요약의 "범위"는 초기 변화가 가라앉은 이 날부터 본다 */
 const SETTLE_DAY = Math.min(10, days);
-/** 쥐며느리가 상한에 눌려 있는 날: 상한의 이 비율 이상 */
+/** 상한에 눌려 있는 날: 상한의 이 비율 이상 */
 const NEAR_CAP = 0.8;
+const CAPS = { bugs: BUG.cap, snails: SNAIL.cap, worms: WORM.cap } as const;
+type Capped = keyof typeof CAPS;
+/** 풀이 포화했는지: 뒤 TREND_DAYS일을 반으로 나눠 평균을 비교한다 */
+const TREND_DAYS = 20;
+
+/** 밸런스 목표 */
+const GOAL = {
+  /** 풀: 뒤 20일 평균 변화가 시드마다 ±15% 이내 */
+  plantTrend: 0.15,
+  /** 상한 80% 이상인 날이 전체의 20% 이하 (쥐며느리·달팽이·지렁이) */
+  nearCapShare: 0.2,
+  /** 시드 중 이 비율 이상에서 생존 (5시드면 거미·이끼 3, 달팽이·지렁이 4) */
+  survive: { spiders: 0.6, moss: 0.6, snails: 0.8, worms: 0.8 },
+} as const;
 /** 먹이·포식으로 조절되는지: 최고점에서 이만큼 줄었다가 바닥에서 REBOUND만큼 다시 늘었는가 */
 const CRASH = 0.3;
 const REBOUND = 0.1;
@@ -83,8 +99,10 @@ interface SeedResult {
   plants: Range;
   moss: Range;
   bugs: Range;
-  /** 쥐며느리가 상한의 80% 이상이던 날 수 (1일차부터) */
-  nearCapDays: number;
+  /** 상한의 80% 이상이던 날 수 (1일차부터) */
+  nearCapDays: Record<Capped, number>;
+  /** 뒤 20일 중 뒤 절반 평균 / 앞 절반 평균 − 1 (기간이 모자라면 NaN) */
+  plantTrend: number;
   /** 최고점 → 30% 이상 감소 → 반등 구간의 최대 감소율 (없으면 0) */
   crash: number;
   /** 버섯이 하나라도 있던 날 수 */
@@ -93,6 +111,13 @@ interface SeedResult {
   extinct: { spiders: number; snails: number; worms: number; bugs: number; moss: number };
 }
 const results: SeedResult[] = [];
+const nearCap = (xs: number[], k: Capped) => xs.slice(1).filter((v) => v >= NEAR_CAP * CAPS[k]).length;
+const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
+function trend(xs: number[]): number {
+  if (xs.length < TREND_DAYS) return NaN;
+  const half = TREND_DAYS / 2;
+  return mean(xs.slice(-half)) / Math.max(1, mean(xs.slice(-TREND_DAYS, -half))) - 1;
+}
 const range = (xs: number[]): Range => [Math.min(...xs), Math.max(...xs)];
 
 for (let s = firstSeed; s < firstSeed + seeds; s++) {
@@ -103,7 +128,8 @@ for (let s = firstSeed; s < firstSeed + seeds; s++) {
   const plants: number[] = [];
   const moss: number[] = [];
   const bugs: number[] = [];
-  const bugsDaily: number[] = [prev.bugs];
+  const daily: Record<Capped, number[]> = { bugs: [prev.bugs], snails: [prev.snails], worms: [prev.worms] };
+  const plantsDaily: number[] = [];
   const extinct = { spiders: 0, snails: 0, worms: 0, bugs: 0, moss: 0 };
   let fungusDays = 0;
   let last = prev;
@@ -113,12 +139,13 @@ for (let s = firstSeed; s < firstSeed + seeds; s++) {
     let fungusSeen = false;
     for (let k = 0; k < TIME.dayTicks; k++) {
       step(w);
-      if (!fungusSeen && k % 30 === 0 && census(w).fungi > 0) fungusSeen = true;
+      if (!fungusSeen && k % 30 === 0 && w.type.includes(Cell.FUNG)) fungusSeen = true;
     }
     if (fungusSeen) fungusDays++;
     prev = last;
     last = census(w);
-    bugsDaily.push(last.bugs);
+    for (const k of Object.keys(daily) as Capped[]) daily[k].push(last[k]);
+    plantsDaily.push(last.plants);
     for (const key of ['spiders', 'snails', 'worms', 'bugs', 'moss'] as const)
       if (!extinct[key] && last[key] === 0) extinct[key] = d;
     if (d >= SETTLE_DAY) {
@@ -138,22 +165,29 @@ for (let s = firstSeed; s < firstSeed + seeds; s++) {
     plants: range(plants),
     moss: range(moss),
     bugs: range(bugs),
-    nearCapDays: bugsDaily.slice(1).filter((v) => v >= NEAR_CAP * BUG.cap).length,
-    crash: crashAndRebound(bugsDaily),
+    nearCapDays: {
+      bugs: nearCap(daily.bugs, 'bugs'),
+      snails: nearCap(daily.snails, 'snails'),
+      worms: nearCap(daily.worms, 'worms'),
+    },
+    plantTrend: trend(plantsDaily),
+    crash: crashAndRebound(daily.bugs),
     fungusDays,
     extinct,
   });
 }
 
 const fmt = (r: Range) => `${r[0]}~${r[1]}`;
+const pct = (v: number) => (Number.isNaN(v) ? '-' : `${v >= 0 ? '+' : ''}${Math.round(v * 100)}%`);
 const gone = (d: number) => (d ? `${d}일` : '-');
 console.log(`\n# 요약: ${days}일 후 (시드 ${firstSeed}~${firstSeed + seeds - 1}), 범위는 ${SETTLE_DAY}일차부터`);
 console.log(
   header('시드') +
     pad('풀 범위', 11) +
+    pad(`풀뒤${TREND_DAYS}일`, 8) +
     pad('이끼 범위', 12) +
     pad('쥐며 범위', 10) +
-    pad('상한80%날', 9) +
+    pad('상한80%날(쥐/달/지)', 20) +
     pad('감소·반등', 9) +
     pad('버섯날', 6) +
     pad('달팽새끼', 8) +
@@ -166,9 +200,10 @@ for (const r of results) {
   console.log(
     row(r.seed, r.final, r.prev) +
       pad(fmt(r.plants), 11) +
+      pad(pct(r.plantTrend), 8) +
       pad(fmt(r.moss), 12) +
       pad(fmt(r.bugs), 10) +
-      pad(r.nearCapDays, 9) +
+      pad(`${r.nearCapDays.bugs}/${r.nearCapDays.snails}/${r.nearCapDays.worms}`, 20) +
       pad(r.crash ? `-${Math.round(r.crash * 100)}%` : '없음', 9) +
       pad(r.fungusDays, 6) +
       pad(r.final.snailBirths, 8) +
@@ -179,11 +214,39 @@ for (const r of results) {
 }
 const alive = (k: 'spiders' | 'moss' | 'snails' | 'worms' | 'bugs') => results.filter((r) => r.final[k] > 0).length;
 console.log(
-  `\n# 생존 (${days}일차): 거미 ${alive('spiders')}/${seeds}, 이끼 ${alive('moss')}/${seeds}, ` +
+  `
+# 생존 (${days}일차): 거미 ${alive('spiders')}/${seeds}, 이끼 ${alive('moss')}/${seeds}, ` +
     `달팽이 ${alive('snails')}/${seeds}, 지렁이 ${alive('worms')}/${seeds}, 쥐며느리 ${alive('bugs')}/${seeds}`,
 );
-const capDays = results.reduce((n, r) => n + r.nearCapDays, 0);
-console.log(
-  `# 쥐며느리: 상한 ${NEAR_CAP * 100}% 이상인 날 ${capDays}/${days * seeds} (${Math.round((capDays / (days * seeds)) * 100)}%), ` +
-    `감소·반등 있는 시드 ${results.filter((r) => r.crash > 0).length}/${seeds}`,
-);
+
+// ---------- 목표 판정 ----------
+const total = days * seeds;
+const capShare = (k: Capped) => results.reduce((n, r) => n + r.nearCapDays[k], 0) / total;
+const mark = (ok: boolean) => (ok ? '통과' : '미달');
+const goals: [string, boolean, string][] = [];
+const need = (k: keyof typeof GOAL.survive) => Math.ceil(GOAL.survive[k] * seeds - 1e-9);
+const trends = results.map((r) => r.plantTrend);
+goals.push([
+  `풀 뒤 ${TREND_DAYS}일 평균 변화 시드마다 ±${GOAL.plantTrend * 100}% 이내`,
+  trends.every((t) => Math.abs(t) <= GOAL.plantTrend),
+  trends.map(pct).join(' '),
+]);
+for (const [k, name] of [['snails', '달팽이'], ['worms', '지렁이']] as const) {
+  goals.push([`${name} 생존 ${need(k)}/${seeds} 이상`, alive(k) >= need(k), `${alive(k)}/${seeds}`]);
+}
+for (const [k, name] of [['bugs', '쥐며느리'], ['snails', '달팽이'], ['worms', '지렁이']] as const) {
+  const share = capShare(k);
+  goals.push([
+    `${name} 상한(${CAPS[k]})의 ${NEAR_CAP * 100}% 이상인 날 ${GOAL.nearCapShare * 100}% 이하`,
+    share <= GOAL.nearCapShare,
+    `${Math.round(share * total)}/${total} (${Math.round(share * 100)}%)`,
+  ]);
+}
+const crashed = results.filter((r) => r.crash > 0).length;
+goals.push([`쥐며느리 감소(최고점 -${CRASH * 100}%)·반등 시드마다`, crashed === seeds, `${crashed}/${seeds}`]);
+for (const [k, name] of [['spiders', '거미'], ['moss', '이끼']] as const) {
+  goals.push([`${name} 생존 ${need(k)}/${seeds} 이상`, alive(k) >= need(k), `${alive(k)}/${seeds}`]);
+}
+console.log(`
+# 목표 (${days}일 × ${seeds}시드)`);
+for (const [what, ok, got] of goals) console.log(`${mark(ok)}  ${what}: ${got}`);

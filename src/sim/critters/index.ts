@@ -18,10 +18,12 @@ interface Breed {
   cap: number;
   lifeMin: number;
   lifeSpread: number;
+  /** 있으면 조건이 맞아도 틱마다 이 확률로만 새끼를 친다 */
+  breedChance?: number;
 }
 
 /**
- * 죽은 개체를 빼고(onDeath), 조건이 맞으면 새끼를 친다. canBreed는 종별 추가 조건(이번에 태어난 수를 받는다).
+ * 죽은 개체를 빼고(onDeath), 조건이 맞으면 새끼를 친다. canBreed는 종별 추가 조건(부모와 이번에 태어난 새끼들을 받는다).
  * 새끼는 부모 자리에서 반대 방향을 보고 태어난다.
  */
 function lifecycle(
@@ -30,7 +32,7 @@ function lifecycle(
   list: Critter[],
   p: Breed,
   onDeath: (c: Critter) => void,
-  canBreed: (born: number) => boolean = () => true,
+  canBreed: (c: Critter, kids: Critter[]) => boolean = () => true,
 ): Critter[] {
   const kids: Critter[] = [];
   const alive: Critter[] = [];
@@ -44,7 +46,7 @@ function lifecycle(
       onDeath(c);
       continue;
     }
-    if (c.e > p.breedEnergy && c.age > p.breedAge && list.length + kids.length < p.cap && canBreed(kids.length)) {
+    if (c.e > p.breedEnergy && c.age > p.breedAge && list.length + kids.length < p.cap && canBreed(c, kids) && (p.breedChance === undefined || w.rng.chance(p.breedChance))) {
       c.e -= p.breedCost;
       kids.push(newCritter(w, c.x, c.y, c.z, p.childEnergy, p, reverse(c.dir)));
     }
@@ -54,6 +56,17 @@ function lifecycle(
   for (const k of kids) alive.push(k);
   w.counters.births[species] += kids.length;
   return alive;
+}
+
+/** c 둘레 수평 반경 r 안에 있는 다른 개체 수 (죽어서 빠질 개체도 센다) */
+function crowd(c: Critter, list: Critter[], r: number): number {
+  let n = 0;
+  for (const o of list) {
+    const dx = o.x - c.x;
+    const dz = o.z - c.z;
+    if (o !== c && dx * dx + dz * dz <= r * r) n++;
+  }
+  return n;
 }
 
 export function updateCritters(w: World): void {
@@ -67,15 +80,29 @@ export function updateCritters(w: World): void {
     cr.spiders,
     SPIDER,
     (c) => corpse(w, c),
-    (born) => cr.bugs.length > SPIDER.breedPreyRatio * (cr.spiders.length + born),
+    (_, kids) => cr.bugs.length > SPIDER.breedPreyRatio * (cr.spiders.length + kids.length),
   );
   for (const v of cr.worms) wormTick(w, v);
   for (const n of cr.snails) snailTick(w, n);
-  cr.worms = lifecycle(w, 'worms', cr.worms, WORM, (c) => {
-    const i = idx(c.x, c.y, c.z);
-    if (w.type[i] === Cell.SOIL) w.nutr[i] = Math.min(1, w.nutr[i] + WORM.deathNutrient);
-  });
-  cr.snails = lifecycle(w, 'snails', cr.snails, SNAIL, (c) => corpse(w, c));
+  cr.worms = lifecycle(
+    w,
+    'worms',
+    cr.worms,
+    WORM,
+    (c) => {
+      const i = idx(c.x, c.y, c.z);
+      if (w.type[i] === Cell.SOIL) w.nutr[i] = Math.min(1, w.nutr[i] + WORM.deathNutrient);
+    },
+    (c, kids) => crowd(c, cr.worms, WORM.crowdRadius) + crowd(c, kids, WORM.crowdRadius) < WORM.crowdMax,
+  );
+  cr.snails = lifecycle(
+    w,
+    'snails',
+    cr.snails,
+    SNAIL,
+    (c) => corpse(w, c),
+    (c, kids) => crowd(c, cr.snails, SNAIL.crowdRadius) + crowd(c, kids, SNAIL.crowdRadius) < SNAIL.crowdMax,
+  );
 }
 
 // ---------- 처음 배치 ----------

@@ -139,7 +139,8 @@ export const PLANT = {
   /**
    * 줄기: SPEC 0.0015에서는 60일 동안 풀이 시드 2·4에서 약 2배로 는다(맨흙에 새 풀이 서서).
    * 0.0018은 증가를 1.5배로 줄이지만 시드 1에서 쥐며느리·거미가 사라지고, 0.002는 풀이 거의 사라진다.
-   * 잎 유지비(0.0045·0.0055)와 줄기 높이 제한(5+5)도 증가를 막지 못해 SPEC 값을 둔다
+   * 잎 유지비(0.0045·0.0055)와 줄기 높이 제한(5+5)도 증가를 막지 못해 SPEC 값을 둔다.
+   * 풀 수는 싹틀 자리 간격(SEEDS.spacing)으로 막는다
    */
   upkeepStem: 0.0015,
   /** 잎: SPEC 시작값 0.0025, 3D 프로토타입 0.0035. 생물이 낙엽을 치우면 풀이 늘어 3D 값을 쓴다 */
@@ -196,6 +197,13 @@ export const LEAF_GROW = {
   extendCost: 0.35,
   seedChance: 0.04,
   seedCost: 0.5,
+  /**
+   * 씨앗은 잎 아래에서 수평 ±seedRange 칸 안 무작위 열로 떨어진다(바람).
+   * 0(바로 아래)이면 거의 다 부모 줄기 둘레(SEEDS.spacing)에 떨어져 싹트지 못해 풀이 60일에 130~330으로 줄고
+   * 이끼·쥐며느리·거미가 크게 출렁여 2/5 시드에서 사라졌다. 2 이상이면 둘레 밖으로 번져 풀이 계속 늘었다
+   * (2: 60일에 약 2배, 6: 5000칸 넘게 상자를 채움)
+   */
+  seedRange: 1,
   /** 붙은 줄기의 E가 stemShareBelow보다 낮으면 share만큼 넘긴다 */
   share: 0.2,
   stemShareBelow: 0.8,
@@ -211,6 +219,12 @@ export const SEEDS = {
    */
   germinateChance: 0.00003,
   minMoisture: 0.2,
+  /**
+   * 수평 반경 spacing 칸(위아래 spacingV 칸) 안에 다른 줄기가 있으면 싹트지 않는다.
+   * 맨흙이 늘 때마다 새 풀이 서서 풀이 끝없이 늘던 것을 막는다(60일 뒤 20일 +9~44% → 아래 balance 참고)
+   */
+  spacing: 4,
+  spacingV: 2,
   sproutEnergy: 0.5,
   /** 이만큼 지나면 사라진다 */
   lifetime: 1100,
@@ -364,6 +378,14 @@ export const SNAIL = {
   /** SPEC 1.5면 거의 번식하지 못하고 처음 개체가 수명(20~30일)으로 함께 죽었다 */
   breedEnergy: 1.3,
   breedAge: 2000,
+  /**
+   * 수평 반경 crowdRadius 칸 안에 다른 달팽이가 crowdMax 마리 이상이면 번식하지 않는다.
+   * 달팽이는 넓게 흩어져 있어 crowdMax 1로도 둘레가 빈 개체가 늘 있고, 그런 개체는 조건이 맞는 틱에 바로
+   * 새끼를 쳐 상한 50에 붙었다. 그래서 조건이 맞아도 틱마다 breedChance 확률로만 번식한다
+   */
+  crowdRadius: 6,
+  crowdMax: 1,
+  breedChance: 0.0005,
   childEnergy: 0.6,
   breedCost: 0.7,
   cap: 50,
@@ -387,7 +409,11 @@ export const WORM = {
   litterGain: 0.3,
   litterNutrient: 0.25,
   soilMinNutrient: 0.1,
-  soilGainBelow: 1.2,
+  /**
+   * 흙에서는 e < soilGainBelow일 때만 얻는다. 1.2(번식 조건 1.4 아래)면 낙엽을 먹어야만 번식해
+   * 처음 개체가 함께 늙어 60일 안에 2/5 시드에서 사라졌다
+   */
+  soilGainBelow: 1.5,
   /**
    * SPEC 시작값 0.0004는 대사(0.0006)보다 작아, 낙엽을 자주 만나는 2D와 달리
    * 3D에서는 10~18일 만에 모두 굶어 죽었다. 양분 있는 흙에서는 버틸 수 있게 올렸다
@@ -396,6 +422,13 @@ export const WORM = {
   soilNutrientUse: 0.0003,
   breedEnergy: 1.4,
   breedAge: 1500,
+  /**
+   * 달팽이와 같은 자리다툼 규칙. 흙 에너지만으로 번식 조건에 닿게 하면(soilGainBelow > breedEnergy)
+   * 번식 비용·흙 이득을 바꿔도 낙엽 덕에 곧 상한 40에 붙어서 번식 확률을 같이 둔다
+   */
+  crowdRadius: 6,
+  crowdMax: 1,
+  breedChance: 0.0003,
   childEnergy: 0.6,
   breedCost: 0.7,
   cap: 40,
