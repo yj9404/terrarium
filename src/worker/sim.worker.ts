@@ -3,8 +3,9 @@
  * 시뮬레이션 루프는 여기서만 돈다. 메인 스레드는 스냅샷을 받아 그리기만 한다.
  * 스냅샷은 매 틱이 아니라 약 140ms마다 Transferable로 보낸다.
  */
-import { sample } from '../sim/journal';
+import { dayOf, note, sample } from '../sim/journal';
 import { TIME } from '../sim/params';
+import { catchUpTicks, deserialize, serialize } from '../sim/save';
 import { newWorld } from '../sim/setup';
 import { step } from '../sim/step';
 import { applyTool, inspect, setLid } from '../sim/tools';
@@ -19,6 +20,11 @@ const MAX_BACKLOG = 30;
 const TPS_WINDOW = 1000;
 /** 화면에 보내는 일지 사건 수 */
 const EVENTS_SHOWN = 40;
+/** 이 간격(ms)마다 저장해 메인에 보낸다 (SPEC 10절) */
+const SAVE_INTERVAL = 10_000;
+/** 따라잡을 때 한 번의 루프에서 계산에 쓰는 시간(ms)과 진행률을 보내는 간격 */
+const CATCH_UP_BUDGET = 60;
+const CATCH_UP_POST = 150;
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
 
@@ -38,6 +44,11 @@ let changed = true;
 /** 마지막으로 보낸 현황의 기준: 마지막 기록 틱과 마지막 일지 사건 */
 let sentSampleTick = -1;
 let sentEvent: unknown = null;
+/** 따라잡기: 남은 틱과 전체 틱 */
+let catchUpLeft = 0;
+let catchUpTotal = 0;
+let lastCatchUpPost = 0;
+let lastSave = performance.now();
 
 /**
  * 걷는 생물은 이끼·낙엽·잎·씨앗 칸 안에도 설 수 있는데, 그 칸은 상자로 그려져 생물을 가린다.
@@ -93,10 +104,58 @@ function post(msg: Snapshot): void {
   ctx.postMessage(msg satisfies FromWorker, [msg.cells.buffer, msg.values.buffer, msg.critters.buffer]);
 }
 
+function save(w: World): void {
+  ctx.postMessage({ type: 'saved', data: serialize(w, Date.now()) } satisfies FromWorker);
+  lastSave = performance.now();
+}
+
+/** 자리 비운 시간을 화면 없이 돌린다. 끝나면 true */
+function catchUp(w: World, now: number): boolean {
+  while (catchUpLeft > 0 && performance.now() - now < CATCH_UP_BUDGET) {
+    step(w);
+    catchUpLeft--;
+  }
+  if (catchUpLeft > 0) {
+    if (now - lastCatchUpPost >= CATCH_UP_POST) {
+      ctx.postMessage({ type: 'catch-up', done: catchUpTotal - catchUpLeft, total: catchUpTotal } satisfies FromWorker);
+      lastCatchUpPost = now;
+    }
+    return false;
+  }
+  catchUpTotal = 0;
+  changed = true;
+  save(w);
+  return true;
+}
+
+function start(msg: Extract<ToWorker, { type: 'init' }>): void {
+  const loaded = msg.save ? deserialize(msg.save) : null;
+  if (loaded) {
+    world = loaded.world;
+    catchUpLeft = catchUpTotal = catchUpTicks(loaded.savedAt, msg.now);
+    if (catchUpTotal > 0) note(world, { day: dayOf(world.tick), kind: 'away', days: catchUpTotal / TIME.dayTicks });
+  } else {
+    world = newWorld(msg.seed);
+    catchUpLeft = catchUpTotal = 0;
+    // 옛 형식 저장이 남아 있지 않게 바로 덮어쓴다
+    save(world);
+  }
+  changed = true;
+  const from = loaded ? 'save' : msg.save ? 'old-version' : 'new';
+  ctx.postMessage({ type: 'started', from, catchUp: catchUpTotal } satisfies FromWorker);
+}
+
 function loop(): void {
   const now = performance.now();
   const dt = Math.min(250, now - last);
   last = now;
+  if (world && catchUpLeft > 0) {
+    // 따라잡는 동안에는 화면을 보내지 않는다
+    if (!catchUp(world, now)) {
+      setTimeout(loop, LOOP_INTERVAL);
+      return;
+    }
+  } else if (world && now - lastSave >= SAVE_INTERVAL) save(world);
   if (world && running) {
     backlog = Math.min(MAX_BACKLOG, backlog + (dt * speed * TIME.ticksPerSecond) / 1000);
     while (backlog >= 1 && performance.now() - now < LOOP_BUDGET) {
@@ -125,9 +184,16 @@ ctx.onmessage = (e: MessageEvent<ToWorker>) => {
   const msg = e.data;
   switch (msg.type) {
     case 'init':
+      start(msg);
+      break;
     case 'reset':
       world = newWorld(msg.seed);
+      catchUpLeft = catchUpTotal = 0;
       changed = true;
+      save(world);
+      break;
+    case 'save-now':
+      if (world && catchUpLeft === 0) save(world);
       break;
     case 'running':
       running = msg.running;

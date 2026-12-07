@@ -9,7 +9,10 @@ export const SNAPSHOT_INTERVAL = 140;
 export const CRITTER_STRIDE = 6;
 
 export type ToWorker =
-  | { type: 'init'; seed: number }
+  /** 저장이 있으면 save로 되살리고 now(벽시계 ms)까지 따라잡는다. 없거나 버전이 다르면 seed로 새로 */
+  | { type: 'init'; seed: number; save: string | null; now: number }
+  /** 지금 상태를 저장해 보내 달라 (탭을 숨길 때) */
+  | { type: 'save-now' }
   | { type: 'running'; running: boolean }
   | { type: 'speed'; speed: number }
   | { type: 'tool'; tool: Tool; x: number; y: number; z: number }
@@ -59,4 +62,25 @@ export interface ToolFailed {
   tool: Tool;
 }
 
-export type FromWorker = Snapshot | InfoReply | ToolFailed;
+/** 저장할 문자열. 메인이 브라우저 저장소에 쓴다 */
+export interface Saved {
+  type: 'saved';
+  data: string;
+}
+
+/** 시작 결과: 저장에서 되살렸는지, 저장 형식이 달라 새로 시작했는지 */
+export interface Started {
+  type: 'started';
+  from: 'new' | 'save' | 'old-version';
+  /** 따라잡을 틱 수 (0이면 바로 시작) */
+  catchUp: number;
+}
+
+/** 따라잡기 진행 (done/total 틱) */
+export interface CatchUp {
+  type: 'catch-up';
+  done: number;
+  total: number;
+}
+
+export type FromWorker = Snapshot | InfoReply | ToolFailed | Saved | Started | CatchUp;

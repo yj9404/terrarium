@@ -71,6 +71,8 @@ export function eventText(e: LogEvent): string {
       return TOOL_DONE[e.tool];
     case 'lid':
       return e.open ? '뚜껑을 열었습니다' : '뚜껑을 닫았습니다';
+    case 'away':
+      return e.days >= 1 ? `자리를 비운 사이 ${Math.round(e.days)}일이 흘렀습니다` : '자리를 비운 사이 하루가 채 지나지 않았습니다';
   }
 }
 

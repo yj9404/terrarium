@@ -10,6 +10,7 @@ import { type Tool, daylight, morningTick } from './sim/world';
 import { ICONS } from './ui/icons';
 import { $, segmented, toggle } from './ui/panel';
 import { createStatus } from './ui/status';
+import { readSave, writeSave } from './ui/storage';
 import { TOOL_NAMES, infoText } from './ui/text';
 import type { FromWorker, Snapshot, ToWorker } from './worker/protocol';
 
@@ -120,6 +121,19 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
     showInfo(`${TOOL_NAMES[m.tool]} · 여기에는 놓을 수 없어요`);
     return;
   }
+  if (m.type === 'saved') {
+    void writeSave(m.data);
+    return;
+  }
+  if (m.type === 'started') {
+    if (m.from === 'old-version') showInfo('저장 형식이 바뀌어 새 상자로 시작합니다');
+    if (m.catchUp > 0) showCatchUp(0, m.catchUp);
+    return;
+  }
+  if (m.type === 'catch-up') {
+    showCatchUp(m.done, m.total);
+    return;
+  }
   snap = m;
   dirty = true;
   critters.setSnapshot(m, performance.now());
@@ -131,8 +145,19 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
     showLid(m.status.lidOpen);
   }
 };
-// 시뮬레이션 쪽 난수만 시드를 따른다. 시드 자체는 매번 새로 뽑는다
-send({ type: 'init', seed: (Math.random() * 2 ** 32) >>> 0 });
+function showCatchUp(done: number, total: number): void {
+  const days = Math.max(1, Math.round(total / TIME.dayTicks));
+  msg.textContent = `자리를 비운 사이 ${days}일을 따라잡는 중… ${Math.floor((done / total) * 100)}%`;
+  msg.hidden = false;
+}
+
+// 저장이 있으면 이어서, 없으면 새로 시작한다. 시드는 새로 시작할 때만 쓰며 매번 새로 뽑는다
+void readSave().then((save) => send({ type: 'init', seed: (Math.random() * 2 ** 32) >>> 0, save, now: Date.now() }));
+// 탭을 숨기거나 떠날 때 저장한다 (그 사이에도 Worker가 10초마다 저장한다)
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') send({ type: 'save-now' });
+});
+addEventListener('pagehide', () => send({ type: 'save-now' }));
 
 // ---------- 조작 ----------
 const play = $<HTMLButtonElement>('play');

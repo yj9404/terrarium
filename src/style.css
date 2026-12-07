@@ -282,14 +282,23 @@ button.corner {
   pointer-events: none;
 }
 
+/* 시작·따라잡기 안내: 상자 위에 겹쳐도 읽히게 유리 배경을 깐다 */
 .msg {
   position: fixed;
-  inset: 0;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  max-width: calc(100% - 32px);
   margin: 0;
-  display: grid;
-  place-items: center;
+  padding: 10px 18px;
+  border-radius: 18px;
+  background: var(--tip-bg);
+  border: 1px solid var(--glass-line);
+  box-shadow: var(--glass-shadow);
   font-family: var(--serif);
-  color: var(--mute);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  color: var(--ink);
   pointer-events: none;
 }
 .msg[hidden] {

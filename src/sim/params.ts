@@ -462,3 +462,11 @@ export const TOOLS = {
   /** 지렁이는 지표에서 이 깊이에 넣는다 */
   wormDepth: 2,
 } as const;
+
+/** 저장과 따라잡기 (SPEC 10절) */
+export const SAVE = {
+  /** 자리 비운 1분마다 따라잡는 틱 수 (하루) */
+  ticksPerAwayMinute: 600,
+  /** 따라잡는 최대 날 수 */
+  maxCatchUpDays: 20,
+} as const;

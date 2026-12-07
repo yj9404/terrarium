@@ -60,7 +60,8 @@ export function createStatus(root: HTMLElement): StatusPanel {
   const meta = el('p', 'meta');
   const logTitle = el('h2', undefined, '관찰 일지');
   const log = el('ul', 'log');
-  root.append(pop, fig, cap, meta, logTitle, log);
+  const local = el('p', 'cap', '상자는 이 브라우저에만 저장됩니다. 다른 기기나 브라우저에서 열면 새 상자로 시작합니다.');
+  root.append(pop, fig, cap, meta, logTitle, log, local);
 
   // 목록 줄은 한 번 만들고 숫자만 바꾼다
   const rows = SERIES.map(([, name]) => {

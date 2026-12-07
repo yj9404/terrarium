@@ -117,7 +117,9 @@ export type LogEvent =
     }
   | { day: number; kind: 'extinct'; what: Species | 'moss' | 'plants' }
   | { day: number; kind: 'tool'; tool: Tool }
-  | { day: number; kind: 'lid'; open: boolean };
+  | { day: number; kind: 'lid'; open: boolean }
+  /** 다시 열었을 때 자리 비운 동안을 따라잡은 날 수 */
+  | { day: number; kind: 'away'; days: number };
 
 export interface Journal {
   samples: Sample[];
