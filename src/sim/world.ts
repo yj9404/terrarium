@@ -156,7 +156,8 @@ export function updateSurface(w: World): void {
   }
 }
 
-function terrainHeight(x: number, z: number): number {
+/** 웅덩이를 파기 전 지형 높이 */
+function groundHeight(x: number, z: number): number {
   const T = TERRAIN;
   const hill = z > T.hillStartZ ? T.hillHeight * Math.min(1, (z - T.hillStartZ) / T.hillRampZ) : 0;
   let h =
@@ -167,9 +168,16 @@ function terrainHeight(x: number, z: number): number {
         T.waveXZ.amp * Math.sin((x + z) / T.waveXZ.period) +
         hill,
     );
-  const d = pondDistance(x, z);
-  if (d < T.pond.radius) h -= Math.round(T.pond.depth * (1 - d / T.pond.radius));
   return h;
+}
+
+/** 웅덩이 바닥은 수면(둘레 최저)에서 가운데로 갈수록 깊게 판다. 비탈이어도 둘레보다 수면이 높아지지 않는다 */
+function terrainHeight(x: number, z: number): number {
+  const h = groundHeight(x, z);
+  const d = pondDistance(x, z);
+  if (d >= TERRAIN.pond.radius) return h;
+  const dig = Math.round(TERRAIN.pond.depth * (1 - d / TERRAIN.pond.radius));
+  return Math.max(1, Math.min(h, pondWaterLevel()) - dig);
 }
 
 const pondDistance = (x: number, z: number): number =>
@@ -177,6 +185,25 @@ const pondDistance = (x: number, z: number): number =>
 
 /** 처음 웅덩이를 판 열인가 */
 export const isPondColumn = (x: number, z: number): boolean => pondDistance(x, z) < TERRAIN.pond.radius;
+
+let waterLevelCache = 0;
+
+/** 웅덩이 수면: 웅덩이 열에 수평으로 붙은 바깥 열 중 가장 낮은 지표. 이보다 높으면 넘친다 */
+export function pondWaterLevel(): number {
+  if (waterLevelCache) return waterLevelCache;
+  let level = Infinity;
+  for (let z = 1; z <= Z - 2; z++)
+    for (let x = 1; x <= X - 2; x++) {
+      if (!isPondColumn(x, z)) continue;
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+        const nx = x + dx;
+        const nz = z + dz;
+        if (!isPondColumn(nx, nz)) level = Math.min(level, groundHeight(nx, nz));
+      }
+    }
+  waterLevelCache = level;
+  return level;
+}
 
 /** 지표 바로 위 칸 인덱스 */
 const aboveSurface = (w: World, x: number, z: number): number => idx(x, w.surface[z * X + x] + 1, z);
@@ -205,6 +232,7 @@ export function createWorld(seed: number): World {
       for (let x = 0; x < X; x++) type[idx(x, y, z)] = isInside(x, y, z) ? Cell.AIR : Cell.OUT;
 
   // 흙과 웅덩이 물
+  const waterLevel = pondWaterLevel();
   for (let z = 1; z <= Z - 2; z++) {
     for (let x = 1; x <= X - 2; x++) {
       const h = terrainHeight(x, z);
@@ -215,7 +243,7 @@ export function createWorld(seed: number): World {
         nutr[i] = rng.range(INITIAL.soilNutrientMin, INITIAL.soilNutrientMax);
       }
       if (pondDistance(x, z) < TERRAIN.pond.radius)
-        for (let y = h + 1; y <= TERRAIN.pond.waterLevel; y++) type[idx(x, y, z)] = Cell.WATER;
+        for (let y = h + 1; y <= waterLevel; y++) type[idx(x, y, z)] = Cell.WATER;
     }
   }
 

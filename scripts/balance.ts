@@ -5,7 +5,7 @@
  */
 import { parseArgs } from 'node:util';
 import { type Census, census, waterTotal } from '../src/sim/census';
-import { TIME } from '../src/sim/params';
+import { BUG, TIME } from '../src/sim/params';
 import { newWorld } from '../src/sim/setup';
 import { step } from '../src/sim/step';
 
@@ -26,6 +26,26 @@ if (!(days > 0) || !(seeds > 0) || !Number.isInteger(firstSeed)) {
 }
 /** 요약의 "범위"는 초기 변화가 가라앉은 이 날부터 본다 */
 const SETTLE_DAY = Math.min(10, days);
+/** 쥐며느리가 상한에 눌려 있는 날: 상한의 이 비율 이상 */
+const NEAR_CAP = 0.8;
+/** 먹이·포식으로 조절되는지: 최고점에서 이만큼 줄었다가 바닥에서 REBOUND만큼 다시 늘었는가 */
+const CRASH = 0.3;
+const REBOUND = 0.1;
+
+/**
+ * 일별 개체 수에서 "최고점 → 30% 이상 감소 → 다시 증가" 구간 중 가장 큰 감소율 (없으면 0).
+ * 바닥 뒤에 바닥의 1.1배 이상으로 늘어난 날이 있어야 센다.
+ */
+function crashAndRebound(xs: number[]): number {
+  let best = 0;
+  for (let i = 0; i < xs.length; i++)
+    for (let j = i + 1; j < xs.length; j++) {
+      const drop = 1 - xs[j] / xs[i];
+      if (drop < CRASH || drop <= best) continue;
+      if (xs.slice(j + 1).some((v) => v >= xs[j] * (1 + REBOUND) && v > xs[j])) best = drop;
+    }
+  return best;
+}
 
 /** 표에 넣을 열: 머리글, 값 꺼내기(오늘, 어제), 소수 자릿수 */
 type Column = [string, (c: Census, prev: Census) => number, number];
@@ -62,6 +82,10 @@ interface SeedResult {
   plants: Range;
   moss: Range;
   bugs: Range;
+  /** 쥐며느리가 상한의 80% 이상이던 날 수 (1일차부터) */
+  nearCapDays: number;
+  /** 최고점 → 30% 이상 감소 → 반등 구간의 최대 감소율 (없으면 0) */
+  crash: number;
   /** 버섯이 하나라도 있던 날 수 */
   fungusDays: number;
   /** 종별로 처음 0이 된 날 (없으면 0) */
@@ -78,6 +102,7 @@ for (let s = firstSeed; s < firstSeed + seeds; s++) {
   const plants: number[] = [];
   const moss: number[] = [];
   const bugs: number[] = [];
+  const bugsDaily: number[] = [prev.bugs];
   const extinct = { spiders: 0, snails: 0, worms: 0, bugs: 0, moss: 0 };
   let fungusDays = 0;
   let last = prev;
@@ -92,6 +117,7 @@ for (let s = firstSeed; s < firstSeed + seeds; s++) {
     if (fungusSeen) fungusDays++;
     prev = last;
     last = census(w);
+    bugsDaily.push(last.bugs);
     for (const key of ['spiders', 'snails', 'worms', 'bugs', 'moss'] as const)
       if (!extinct[key] && last[key] === 0) extinct[key] = d;
     if (d >= SETTLE_DAY) {
@@ -111,6 +137,8 @@ for (let s = firstSeed; s < firstSeed + seeds; s++) {
     plants: range(plants),
     moss: range(moss),
     bugs: range(bugs),
+    nearCapDays: bugsDaily.slice(1).filter((v) => v >= NEAR_CAP * BUG.cap).length,
+    crash: crashAndRebound(bugsDaily),
     fungusDays,
     extinct,
   });
@@ -124,6 +152,8 @@ console.log(
     pad('풀 범위', 11) +
     pad('이끼 범위', 12) +
     pad('쥐며 범위', 10) +
+    pad('상한80%날', 9) +
+    pad('감소·반등', 9) +
     pad('버섯날', 6) +
     pad('전멸(거미/달팽/지렁/쥐며/이끼)', 32) +
     pad('물총량차', 9) +
@@ -136,6 +166,8 @@ for (const r of results) {
       pad(fmt(r.plants), 11) +
       pad(fmt(r.moss), 12) +
       pad(fmt(r.bugs), 10) +
+      pad(r.nearCapDays, 9) +
+      pad(r.crash ? `-${Math.round(r.crash * 100)}%` : '없음', 9) +
       pad(r.fungusDays, 6) +
       pad([e.spiders, e.snails, e.worms, e.bugs, e.moss].map(gone).join('/'), 32) +
       pad(r.drift.toExponential(1), 9) +
@@ -146,4 +178,9 @@ const alive = (k: 'spiders' | 'moss' | 'snails' | 'worms' | 'bugs') => results.f
 console.log(
   `\n# 생존 (${days}일차): 거미 ${alive('spiders')}/${seeds}, 이끼 ${alive('moss')}/${seeds}, ` +
     `달팽이 ${alive('snails')}/${seeds}, 지렁이 ${alive('worms')}/${seeds}, 쥐며느리 ${alive('bugs')}/${seeds}`,
+);
+const capDays = results.reduce((n, r) => n + r.nearCapDays, 0);
+console.log(
+  `# 쥐며느리: 상한 ${NEAR_CAP * 100}% 이상인 날 ${capDays}/${days * seeds} (${Math.round((capDays / (days * seeds)) * 100)}%), ` +
+    `감소·반등 있는 시드 ${results.filter((r) => r.crash > 0).length}/${seeds}`,
 );

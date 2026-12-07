@@ -75,8 +75,13 @@ export const TERRAIN = {
   hillHeight: 2,
   hillStartZ: 40,
   hillRampZ: 10,
-  /** 웅덩이: 중심, 반지름, 가운데 최대 깊이, 수면 높이 */
-  pond: { x: 44, z: 20, radius: 9.5, depth: 5, waterLevel: 8 },
+  /**
+   * 웅덩이: 중심, 반지름, 가운데 물 깊이.
+   * 수면은 둘레에서 가장 낮은 지표 높이이고, 바닥은 그 높이에서 depth만큼 판다.
+   * 예전에는 비탈 지형에서 바로 5칸을 파고 수면을 8로 고정해, 둘레 최저(5)로 첫날 넘쳤다.
+   * depth 3이면 물은 약 270칸으로 예전(287칸)과 비슷하다
+   */
+  pond: { x: 44, z: 20, radius: 9.5, depth: 3 },
   /** 이끼·줄기를 두지 않는 웅덩이 둘레 반지름 */
   pondMossClear: 10.5,
   pondStemClear: 11,
@@ -196,9 +201,10 @@ export const SEEDS = {
   /**
    * 젖은 흙(M > minMoisture) 위에서 틱마다 이 확률로 줄기가 된다.
    * SPEC 시작값 0.004면 수명 안에 99%가 싹터 줄기가 계속 늘었다.
-   * 생물이 낙엽을 치워 씨앗이 흙에 더 많이 닿으므로 0.0001(수명 안에 약 10%)로 낮췄다
+   * 생물이 낙엽을 치워 씨앗이 흙에 더 많이 닿으므로 0.0001(수명 안에 약 10%)로 낮췄다.
+   * 쥐며느리가 이끼를 줄이자 맨흙이 늘어 풀이 계속 늘었다(뒤 10일 +28~35%). 0.00003(약 3%)으로 낮췄다
    */
-  germinateChance: 0.0001,
+  germinateChance: 0.00003,
   minMoisture: 0.2,
   sproutEnergy: 0.5,
   /** 이만큼 지나면 사라진다 */
@@ -261,42 +267,49 @@ export const CRITTER = {
   turnChance: 0.03,
 } as const;
 
+/**
+ * 쥐며느리. 수가 상한이 아니라 이끼(먹이)와 거미(포식)로 오르내리도록 맞춘 값이다.
+ * - SPEC의 흙 보충(e += 0.0005)은 없앴다: 먹이와 상관없이 버티게 해 늘 상한에 붙어 있었다
+ * - 대사 0.001 → 0.0015, 이끼 한 칸 0.35 → 0.15: 하루 이끼 약 6칸이 필요해 이끼가 실제로 준다
+ * - 이끼는 e < 1.2(예전 1)일 때 10%(예전 8%) 확률로 먹는다
+ * - 피난처 두 가지가 없으면 이끼가 3~6일 만에 사라지고 다시 돌아오지 않았다:
+ *   냄새로는 낙엽만 찾고(이끼는 지나가다 만날 때만), 어린 이끼(e ≤ 0.85)는 먹지 않는다
+ */
 export const BUG = {
   moveChance: 0.3,
-  metabolism: 0.001,
+  metabolism: 0.0015,
   startEnergy: 1,
   maxEnergy: 2,
   /** 먹이: 낙엽 우선, 배가 덜 찼으면(e < hungry) 이끼·잎 */
   litterGain: 0.3,
   litterNutrient: 0.12,
-  hungry: 1,
-  mossChance: 0.08,
-  mossGain: 0.35,
+  hungry: 1.2,
+  mossChance: 0.1,
+  mossGain: 0.15,
+  /** 이 에너지 이하의 어린 이끼는 먹지 않는다 */
+  mossMinEnergy: 0.85,
   leafChance: 0.03,
   leafGain: 0.2,
-  /** 배고프면(e < sniffBelow) ±sniffRange 안의 낙엽·이끼 쪽으로 튼다 */
+  /** 배고프면(e < sniffBelow) ±sniffRange 안의 낙엽 쪽으로 튼다 */
   sniffBelow: 1.6,
   sniffRange: 8,
-  /** 지표 흙에서 보충 / 마른 흙 벌점 */
-  soilMinMoisture: 0.15,
-  soilMinNutrient: 0.15,
-  soilGainBelow: 1.2,
-  soilGain: 0.0005,
-  soilNutrientUse: 0.0004,
+  /** 마른 흙 위에서는 에너지를 더 잃는다 */
   dryMoisture: 0.12,
   dryPenalty: 0.0015,
   breedEnergy: 1.3,
   breedAge: 600,
   childEnergy: 0.5,
   breedCost: 0.7,
-  cap: 350,
+  /** 안전장치일 뿐, 평소에는 닿지 않는다 (M4 350의 2배) */
+  cap: 700,
   lifeMin: 5000,
   lifeSpread: 3000,
 } as const;
 
 export const SPIDER = {
   moveChance: 0.5,
-  metabolism: 0.0009,
+  /** SPEC 0.0009면 배부른 거미가 4일을 굶고도 버텨 쥐며느리가 줄어도 거미 수가 그대로였다 */
+  metabolism: 0.0015,
   startEnergy: 1.1,
   maxEnergy: 2.2,
   /** e < huntBelow일 때만 huntRange(맨해튼) 안 가장 가까운 쥐며느리를 쫓는다 */
@@ -309,10 +322,12 @@ export const SPIDER = {
   breedEnergy: 1.5,
   breedAge: 2500,
   /** 쥐며느리가 거미 수 × 이 값보다 많을 때만 번식 */
-  breedPreyRatio: 10,
+  /** SPEC 10이면 쥐며느리 300마리에 거미 30마리까지 늘어 상한에 붙었다 */
+  breedPreyRatio: 20,
   childEnergy: 0.7,
   breedCost: 0.75,
-  cap: 15,
+  /** 안전장치 (M4 15의 2배). 평소에는 breedPreyRatio가 쥐며느리 수에 맞춰 묶는다 */
+  cap: 30,
   lifeMin: 14000,
   lifeSpread: 6000,
 } as const;

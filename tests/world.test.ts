@@ -1,6 +1,24 @@
 import { describe, expect, it } from 'vitest';
+import { census } from '../src/sim/census';
 import { INITIAL } from '../src/sim/params';
-import { Cell, N, TOP, X, Y, Z, createWorld, daylight, idx, isInside, morningTick, xOf, yOf, zOf } from '../src/sim/world';
+import { run } from '../src/sim/step';
+import {
+  Cell,
+  N,
+  TOP,
+  X,
+  Y,
+  Z,
+  createWorld,
+  daylight,
+  idx,
+  isInside,
+  morningTick,
+  pondWaterLevel,
+  xOf,
+  yOf,
+  zOf,
+} from '../src/sim/world';
 
 const count = (t: Uint8Array, c: number) => t.reduce((n, v) => (v === c ? n + 1 : n), 0);
 
@@ -88,5 +106,14 @@ describe('점토 웅덩이', () => {
       for (const o of [-X * Z, 1, -1, X, -X]) expect(w.type[i + o]).not.toBe(Cell.SOIL);
     }
     expect(clay).toBeGreaterThan(100);
+  });
+
+  it('수면이 둘레 최저 지표를 넘지 않아 첫날 넘치지 않는다', () => {
+    const w = createWorld(1);
+    for (let i = 0; i < N; i++) if (w.type[i] === Cell.WATER) expect(yOf(i)).toBeLessThanOrEqual(pondWaterLevel());
+    // 비가 오기 전(습도가 응결 한도에 닿기 전) 60틱 동안 웅덩이 밖에 물이 생기지 않는다
+    run(w, 60);
+    const c = census(w);
+    expect(c.waterCells - c.pondWater).toBe(0);
   });
 });
