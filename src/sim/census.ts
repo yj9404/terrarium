@@ -1,9 +1,13 @@
 /** 집계: 화면 현황과 밸런스 스크립트가 같이 쓴다 */
 import { WATER } from './params';
-import { Cell, N, X, XZ, Z, type World, idx } from './world';
+import { Cell, H4, N, X, XZ, Z, type World, idx, isPondColumn } from './world';
 
 export interface Census {
   waterCells: number;
+  /** 처음 웅덩이 자리(열)에 있는 물 칸 */
+  pondWater: number;
+  /** 웅덩이 밖에서 서로 이어진 물 덩어리 수 (흩어진 물웅덩이) */
+  puddles: number;
   soilMoisture: number;
   humidity: number;
   /** 물 총량 = 물 칸 × 0.5 + 흙 수분 합 + 습도 */
@@ -34,9 +38,42 @@ export function waterTotal(w: World): number {
   return cells * WATER.cellAmount + soil + w.humidity;
 }
 
+const visited = new Uint8Array(N);
+const stack = new Int32Array(N);
+const NEIGHBORS = [...H4, XZ, -XZ];
+
+function pondColumn(i: number): boolean {
+  return isPondColumn(i % X, ((i / X) | 0) % Z);
+}
+
+/** 웅덩이 밖 물 칸을 6방향으로 이어 덩어리 수를 센다 */
+function countPuddles(type: Uint8Array): number {
+  visited.fill(0);
+  let bodies = 0;
+  for (let i = 0; i < N; i++) {
+    if (type[i] !== Cell.WATER || visited[i] || pondColumn(i)) continue;
+    bodies++;
+    let top = 0;
+    stack[top++] = i;
+    visited[i] = 1;
+    while (top > 0) {
+      const j = stack[--top];
+      for (let k = 0; k < NEIGHBORS.length; k++) {
+        const n = j + NEIGHBORS[k];
+        if (type[n] === Cell.WATER && !visited[n] && !pondColumn(n)) {
+          visited[n] = 1;
+          stack[top++] = n;
+        }
+      }
+    }
+  }
+  return bodies;
+}
+
 export function census(w: World): Census {
   const { type, moist, surface } = w;
   let waterCells = 0;
+  let pondWater = 0;
   let soilMoisture = 0;
   let moss = 0;
   let stems = 0;
@@ -46,8 +83,10 @@ export function census(w: World): Census {
   let litter = 0;
   for (let i = 0; i < N; i++) {
     const t = type[i];
-    if (t === Cell.WATER) waterCells++;
-    else if (t === Cell.SOIL) soilMoisture += moist[i];
+    if (t === Cell.WATER) {
+      waterCells++;
+      if (pondColumn(i)) pondWater++;
+    } else if (t === Cell.SOIL) soilMoisture += moist[i];
     else if (t === Cell.MOSS) moss++;
     else if (t === Cell.STEM) stems++;
     else if (t === Cell.LEAF) leaves++;
@@ -74,6 +113,8 @@ export function census(w: World): Census {
     }
   return {
     waterCells,
+    pondWater,
+    puddles: countPuddles(type),
     soilMoisture,
     humidity: w.humidity,
     waterTotal: waterCells * WATER.cellAmount + soilMoisture + w.humidity,

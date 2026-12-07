@@ -27,11 +27,16 @@ export const Cell = {
   DEAD: 8,
   SEED: 9,
   FUNG: 10,
+  /** 점토: 물을 빨아들이지도 퍼뜨리지도 않는 땅. 웅덩이 바닥과 둘레를 막아 물이 빠지지 않게 한다 */
+  CLAY: 11,
 } as const;
 export type CellType = (typeof Cell)[keyof typeof Cell];
 
 /** 식물(광합성하는 칸)인가. MOSS·STEM·LEAF가 연속된 값이라는 점에 기대고 있다. */
 export const isPlant = (t: number): boolean => t >= Cell.MOSS && t <= Cell.LEAF;
+
+/** 땅(지표가 될 수 있고 빛을 막고 식물을 받치는 칸): 흙, 돌, 점토 */
+export const isGround = (t: number): boolean => t === Cell.SOIL || t === Cell.ROCK || t === Cell.CLAY;
 
 // ---------- 인덱스 ----------
 /** i = (y*Z + z)*X + x */
@@ -56,7 +61,7 @@ export interface World {
   nutr: Float32Array;
   /** 식물·버섯 에너지 E. 낙엽·씨앗은 같은 칸을 타이머로 쓴다 */
   energy: Float32Array;
-  /** 열마다 가장 위의 SOIL/ROCK 높이 (없으면 0). 인덱스 z*X + x */
+  /** 열마다 가장 위의 땅(SOIL/ROCK/CLAY) 높이 (없으면 0). 인덱스 z*X + x */
   surface: Int16Array;
   /** 빛 L (0~1). 매 틱 다시 계산한다 */
   light: Float32Array;
@@ -111,8 +116,7 @@ export function updateSurface(w: World): void {
     for (let x = 0; x < X; x++) {
       let y = TOP;
       while (y > 0) {
-        const t = type[idx(x, y, z)];
-        if (t === Cell.SOIL || t === Cell.ROCK) break;
+        if (isGround(type[idx(x, y, z)])) break;
         y--;
       }
       surface[z * X + x] = y;
@@ -138,6 +142,9 @@ function terrainHeight(x: number, z: number): number {
 
 const pondDistance = (x: number, z: number): number =>
   Math.hypot(x - TERRAIN.pond.x, z - TERRAIN.pond.z);
+
+/** 처음 웅덩이를 판 열인가 */
+export const isPondColumn = (x: number, z: number): boolean => pondDistance(x, z) < TERRAIN.pond.radius;
 
 /** 지표 바로 위 칸 인덱스 */
 const aboveSurface = (w: World, x: number, z: number): number => idx(x, w.surface[z * X + x] + 1, z);
@@ -195,6 +202,7 @@ export function createWorld(seed: number): World {
         }
       }
 
+  sealPond(w);
   updateSurface(w);
 
   // 이끼: 웅덩이 밖 흙 지표의 일부
@@ -225,6 +233,26 @@ export function createWorld(seed: number): World {
   });
 
   return w;
+}
+
+/** 웅덩이 물에 닿은 흙(바로 밑 바닥과 옆 둘레 한 칸)을 점토로 바꾼다 */
+function sealPond(w: World): void {
+  const { type, moist, nutr } = w;
+  const touching = [XZ, ...H4];
+  const clay: number[] = [];
+  for (let i = XZ; i < N - XZ; i++) {
+    if (type[i] !== Cell.SOIL) continue;
+    for (const o of touching)
+      if (type[i + o] === Cell.WATER) {
+        clay.push(i);
+        break;
+      }
+  }
+  for (const i of clay) {
+    type[i] = Cell.CLAY;
+    moist[i] = 0;
+    nutr[i] = 0;
+  }
 }
 
 function scatter(

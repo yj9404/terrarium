@@ -56,6 +56,11 @@ function cellColor(i: number, t: number, v: number): THREE.Color {
       return rgb(124 + n * 12, 104 + n * 8, 84);
     case Cell.SEED:
       return rgb(214, 172, 110);
+    case Cell.CLAY: {
+      // 회청색 점토
+      const g = 112 + n * 16;
+      return rgb(g, g + 8, g + 22);
+    }
     case Cell.FUNG:
       return rgb(226 - 40 * n, 200 - 50 * v, 176 - 60 * v);
   }

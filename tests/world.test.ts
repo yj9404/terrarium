@@ -77,3 +77,16 @@ describe('world', () => {
     expect(day / 600).toBeLessThan(0.65);
   });
 });
+
+describe('점토 웅덩이', () => {
+  it('처음 웅덩이 물에 닿은 흙은 모두 점토다', () => {
+    const w = createWorld(1);
+    let clay = 0;
+    for (let i = X * Z; i < N - X * Z; i++) {
+      if (w.type[i] === Cell.CLAY) clay++;
+      if (w.type[i] !== Cell.WATER) continue;
+      for (const o of [-X * Z, 1, -1, X, -X]) expect(w.type[i + o]).not.toBe(Cell.SOIL);
+    }
+    expect(clay).toBeGreaterThan(100);
+  });
+});

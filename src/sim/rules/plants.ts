@@ -8,7 +8,7 @@ import { fungusCell } from './fungus';
 
 // import한 값을 지역 상수로 복사해 둔다. Vitest의 모듈 변환은 import를 getter 접근으로 바꾸는데,
 // 틱마다 수십만 번 도는 루프에서는 그것만으로 몇 배 느려진다 (브라우저 번들에는 영향 없음).
-const { AIR, SOIL, ROCK, MOSS, STEM, LEAF, DEAD, SEED, FUNG } = Cell;
+const { AIR, SOIL, ROCK, CLAY, MOSS, STEM, LEAF, DEAD, SEED, FUNG } = Cell;
 const xz = XZ;
 const n = N;
 const h4 = H4;
@@ -30,11 +30,11 @@ function nearStem(type: Uint8Array, i: number): boolean {
   return false;
 }
 
-/** 지지 조건: 이끼·줄기는 아래가 흙·돌·이끼·줄기, 잎은 가까이에 줄기 */
+/** 지지 조건: 이끼·줄기는 아래가 땅(흙·돌·점토)·이끼·줄기, 잎은 가까이에 줄기 */
 function supported(type: Uint8Array, t: number, i: number): boolean {
   if (t === LEAF) return nearStem(type, i);
   const b = type[i - xz];
-  return b === SOIL || b === ROCK || b === MOSS || b === STEM;
+  return b === SOIL || b === ROCK || b === CLAY || b === MOSS || b === STEM;
 }
 
 function place(w: World, j: number, t: number, e: number): void {
@@ -43,10 +43,10 @@ function place(w: World, j: number, t: number, e: number): void {
   w.moved[j] = w.tick;
 }
 
-/** 이끼가 j에 자랄 수 있는가: 아래가 흙·돌, 또는 흙 위 이끼(2겹까지, 낮은 확률) */
+/** 이끼가 j에 자랄 수 있는가: 아래가 땅(흙·돌·점토), 또는 흙 위 이끼(2겹까지, 낮은 확률) */
 function mossCanGrow(w: World, j: number): boolean {
   const b = w.type[j - xz];
-  if (b === SOIL || b === ROCK) return true;
+  if (b === SOIL || b === ROCK || b === CLAY) return true;
   return b === MOSS && w.type[j - 2 * xz] === SOIL && w.rng.chance(MOSS_SPREAD.stackChance);
 }
 

@@ -31,6 +31,8 @@ const SETTLE_DAY = Math.min(10, days);
 type Column = [string, (c: Census, prev: Census) => number, number];
 const COLUMNS: ReadonlyArray<Column> = [
   ['물칸', (c) => c.waterCells, 0],
+  ['웅덩이', (c) => c.pondWater, 0],
+  ['물웅덩', (c) => c.puddles, 0],
   ['습도', (c) => c.humidity, 0],
   ['표층M', (c) => c.topMoisture, 3],
   ['바닥M', (c) => c.bottomMoisture, 3],
