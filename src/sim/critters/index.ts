@@ -1,0 +1,116 @@
+/**
+ * 생물 한 틱 (틱 순서 7단계): 쥐며느리 → 거미 → 지렁이 → 달팽이, 그다음 번식과 죽음.
+ */
+import { BUG, INITIAL, SNAIL, SPIDER, WORM } from '../params';
+import { Cell, type Critter, X, type World, idx } from '../world';
+import { bugTick } from './bug';
+import { corpse, newCritter, reverse, walkable } from './common';
+import { snailTick } from './snail';
+import { spiderTick } from './spider';
+import { wormTick } from './worm';
+
+interface Breed {
+  breedEnergy: number;
+  breedAge: number;
+  childEnergy: number;
+  breedCost: number;
+  maxEnergy: number;
+  cap: number;
+  lifeMin: number;
+  lifeSpread: number;
+}
+
+/**
+ * 죽은 개체를 빼고(onDeath), 조건이 맞으면 새끼를 친다. canBreed는 종별 추가 조건(이번에 태어난 수를 받는다).
+ * 새끼는 부모 자리에서 반대 방향을 보고 태어난다.
+ */
+function lifecycle(
+  w: World,
+  list: Critter[],
+  p: Breed,
+  onDeath: (c: Critter) => void,
+  canBreed: (born: number) => boolean = () => true,
+): Critter[] {
+  const kids: Critter[] = [];
+  const alive: Critter[] = [];
+  for (const c of list) {
+    if (c.eaten) continue;
+    if (c.e <= 0 || c.age > c.maxAge) {
+      onDeath(c);
+      continue;
+    }
+    if (c.e > p.breedEnergy && c.age > p.breedAge && list.length + kids.length < p.cap && canBreed(kids.length)) {
+      c.e -= p.breedCost;
+      kids.push(newCritter(w, c.x, c.y, c.z, p.childEnergy, p, reverse(c.dir)));
+    }
+    if (c.e > p.maxEnergy) c.e = p.maxEnergy;
+    alive.push(c);
+  }
+  for (const k of kids) alive.push(k);
+  return alive;
+}
+
+export function updateCritters(w: World): void {
+  const cr = w.critters;
+  for (const b of cr.bugs) bugTick(w, b);
+  for (const s of cr.spiders) spiderTick(w, s);
+  cr.bugs = lifecycle(w, cr.bugs, BUG, (c) => corpse(w, c));
+  cr.spiders = lifecycle(
+    w,
+    cr.spiders,
+    SPIDER,
+    (c) => corpse(w, c),
+    (born) => cr.bugs.length > SPIDER.breedPreyRatio * (cr.spiders.length + born),
+  );
+  for (const v of cr.worms) wormTick(w, v);
+  for (const n of cr.snails) snailTick(w, n);
+  cr.worms = lifecycle(w, cr.worms, WORM, (c) => {
+    const i = idx(c.x, c.y, c.z);
+    if (w.type[i] === Cell.SOIL) w.nutr[i] = Math.min(1, w.nutr[i] + WORM.deathNutrient);
+  });
+  cr.snails = lifecycle(w, cr.snails, SNAIL, (c) => corpse(w, c));
+}
+
+// ---------- 처음 배치 ----------
+
+/** 지표 위 걸을 수 있는 칸에 둔다. 실패하면 null */
+function onSurface(w: World): [number, number, number] | null {
+  const span = X - 2 * INITIAL.critterMargin;
+  const x = INITIAL.critterMargin + w.rng.int(span);
+  const z = INITIAL.critterMargin + w.rng.int(span);
+  const y = w.surface[z * X + x] + 1;
+  return walkable(w.type[idx(x, y, z)]) ? [x, y, z] : null;
+}
+
+function underground(w: World): [number, number, number] | null {
+  const span = X - 2 * INITIAL.critterMargin;
+  const x = INITIAL.critterMargin + w.rng.int(span);
+  const z = INITIAL.critterMargin + w.rng.int(span);
+  const depth = INITIAL.wormDepthMin + w.rng.int(INITIAL.wormDepthMax - INITIAL.wormDepthMin + 1);
+  const y = w.surface[z * X + x] - depth;
+  return y >= 1 && w.type[idx(x, y, z)] === Cell.SOIL ? [x, y, z] : null;
+}
+
+function spawn(
+  w: World,
+  list: Critter[],
+  count: number,
+  where: (w: World) => [number, number, number] | null,
+  p: { startEnergy: number; lifeMin: number; lifeSpread: number },
+): void {
+  for (let attempt = 0, placed = 0; placed < count && attempt < count * 50; attempt++) {
+    const at = where(w);
+    if (!at) continue;
+    list.push(newCritter(w, at[0], at[1], at[2], p.startEnergy, p));
+    placed++;
+  }
+}
+
+/** SPEC 1절의 처음 생물 수만큼 놓는다 */
+export function populate(w: World): void {
+  const cr = w.critters;
+  spawn(w, cr.bugs, INITIAL.bugs, onSurface, BUG);
+  spawn(w, cr.spiders, INITIAL.spidersMin + w.rng.int(INITIAL.spidersExtra + 1), onSurface, SPIDER);
+  spawn(w, cr.snails, INITIAL.snails, onSurface, SNAIL);
+  spawn(w, cr.worms, INITIAL.worms, underground, WORM);
+}

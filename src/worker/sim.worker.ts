@@ -4,11 +4,11 @@
  * 스냅샷은 매 틱이 아니라 약 140ms마다 Transferable로 보낸다.
  */
 import { TIME } from '../sim/params';
+import { newWorld } from '../sim/setup';
 import { step } from '../sim/step';
-import { Cell, N, type World, createWorld, isPlant } from '../sim/world';
-import type { FromWorker, Snapshot, ToWorker } from './protocol';
+import { Cell, type Critter, Kind, N, TOP, type World, idx, isPlant } from '../sim/world';
+import { CRITTER_STRIDE, type FromWorker, SNAPSHOT_INTERVAL, type Snapshot, type ToWorker } from './protocol';
 
-const SNAPSHOT_INTERVAL = 140;
 const LOOP_INTERVAL = 8;
 /** 한 번의 루프에서 계산에 쓰는 최대 시간(ms). 느린 기기에서 메시지 처리가 밀리지 않게 한다 */
 const LOOP_BUDGET = 35;
@@ -30,6 +30,16 @@ let tps = 0;
 let tpsCount = 0;
 let tpsSince = performance.now();
 
+/**
+ * 걷는 생물은 이끼·낙엽·잎·씨앗 칸 안에도 설 수 있는데, 그 칸은 상자로 그려져 생물을 가린다.
+ * 화면에는 그 더미 위 첫 빈 칸에 올려 보인다 (시뮬레이션 위치는 그대로).
+ */
+function shownY(w: World, c: Critter): number {
+  let y = c.y;
+  while (y < TOP && w.type[idx(c.x, y, c.z)] !== Cell.AIR && w.type[idx(c.x, y, c.z)] !== Cell.WATER) y++;
+  return y;
+}
+
 function buildSnapshot(w: World): Snapshot {
   const cells = w.type.slice();
   const values = new Uint8Array(N);
@@ -38,11 +48,29 @@ function buildSnapshot(w: World): Snapshot {
     const v = t === Cell.SOIL ? w.moist[i] : isPlant(t) || t === Cell.FUNG ? w.energy[i] : 0;
     values[i] = v <= 0 ? 0 : v >= 1 ? 255 : (v * 255) | 0;
   }
-  return { type: 'snapshot', tick: w.tick, cells, values, tps };
+  const cr = w.critters;
+  const groups: Array<[Critter[], number]> = [
+    [cr.bugs, Kind.BUG],
+    [cr.spiders, Kind.SPIDER],
+    [cr.snails, Kind.SNAIL],
+    [cr.worms, Kind.WORM],
+  ];
+  const critters = new Int32Array(groups.reduce((n, [list]) => n + list.length, 0) * CRITTER_STRIDE);
+  let o = 0;
+  for (const [list, kind] of groups)
+    for (const c of list) {
+      critters[o++] = c.id;
+      critters[o++] = c.x;
+      critters[o++] = kind === Kind.WORM ? c.y : shownY(w, c);
+      critters[o++] = c.z;
+      critters[o++] = kind;
+      critters[o++] = c.dir;
+    }
+  return { type: 'snapshot', tick: w.tick, cells, values, critters, tps };
 }
 
 function post(msg: FromWorker): void {
-  ctx.postMessage(msg, [msg.cells.buffer, msg.values.buffer]);
+  ctx.postMessage(msg, [msg.cells.buffer, msg.values.buffer, msg.critters.buffer]);
 }
 
 function loop(): void {
@@ -76,7 +104,7 @@ ctx.onmessage = (e: MessageEvent<ToWorker>) => {
   const msg = e.data;
   switch (msg.type) {
     case 'init':
-      world = createWorld(msg.seed);
+      world = newWorld(msg.seed);
       lastPostedTick = -1;
       break;
     case 'running':

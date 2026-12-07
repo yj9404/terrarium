@@ -101,6 +101,17 @@ export const INITIAL = {
   /** 줄기·낙엽을 놓을 때 벽에서 띄우는 칸 수 */
   stemMargin: 4,
   litterMargin: 3,
+  /** 생물 처음 수 (2D 수를 넓이 비율로 늘린 값). 거미는 spidersMin~spidersMin+spidersExtra */
+  bugs: 30,
+  spidersMin: 2,
+  spidersExtra: 1,
+  snails: 6,
+  worms: 12,
+  /** 생물을 놓을 때 벽에서 띄우는 칸 수 */
+  critterMargin: 4,
+  /** 지렁이는 지표에서 이 범위 깊이에 놓는다 */
+  wormDepthMin: 2,
+  wormDepthMax: 7,
   /** 시작 공기 습도 */
   humidity: 20,
 } as const;
@@ -121,7 +132,8 @@ export const PLANT = {
   /** 유지비 × (nightShare + (1 − nightShare) × daylight). 밤엔 덜 쓴다 */
   upkeepMoss: 0.002,
   upkeepStem: 0.0015,
-  upkeepLeaf: 0.0025,
+  /** 잎: SPEC 시작값 0.0025, 3D 프로토타입 0.0035. 생물이 낙엽을 치우면 풀이 늘어 3D 값을 쓴다 */
+  upkeepLeaf: 0.0035,
   upkeepNightShare: 0.4,
   /** E가 이 값을 넘으면 틱마다 growChance 확률로 자라려 한다 */
   growEnergy: 0.75,
@@ -183,9 +195,10 @@ export const LEAF_GROW = {
 export const SEEDS = {
   /**
    * 젖은 흙(M > minMoisture) 위에서 틱마다 이 확률로 줄기가 된다.
-   * SPEC 시작값 0.004면 수명 안에 99%가 싹터 줄기가 계속 늘었다. 0.001이면 약 67%
+   * SPEC 시작값 0.004면 수명 안에 99%가 싹터 줄기가 계속 늘었다.
+   * 생물이 낙엽을 치워 씨앗이 흙에 더 많이 닿으므로 0.0001(수명 안에 약 10%)로 낮췄다
    */
-  germinateChance: 0.001,
+  germinateChance: 0.0001,
   minMoisture: 0.2,
   sproutEnergy: 0.5,
   /** 이만큼 지나면 사라진다 */
@@ -237,4 +250,131 @@ export const FUNGUS = {
   sporeCost: 0.3,
   /** 사라질 때 흙에 돌려주는 양분 */
   deathNutrient: 0.1,
+} as const;
+
+/**
+ * 생물 공통 (SPEC 6절). 이동: 진행 방향으로 한 칸, 막히면 한 칸 위로, 아니면 방향을 바꾼다.
+ * 상한은 2D 값에 처음 수와 같은 넓이 비율(×2.5)을 곱했다.
+ */
+export const CRITTER = {
+  /** 틱마다 무작위로 방향을 바꿀 확률 */
+  turnChance: 0.03,
+} as const;
+
+export const BUG = {
+  moveChance: 0.3,
+  metabolism: 0.001,
+  startEnergy: 1,
+  maxEnergy: 2,
+  /** 먹이: 낙엽 우선, 배가 덜 찼으면(e < hungry) 이끼·잎 */
+  litterGain: 0.3,
+  litterNutrient: 0.12,
+  hungry: 1,
+  mossChance: 0.08,
+  mossGain: 0.35,
+  leafChance: 0.03,
+  leafGain: 0.2,
+  /** 배고프면(e < sniffBelow) ±sniffRange 안의 낙엽·이끼 쪽으로 튼다 */
+  sniffBelow: 1.6,
+  sniffRange: 8,
+  /** 지표 흙에서 보충 / 마른 흙 벌점 */
+  soilMinMoisture: 0.15,
+  soilMinNutrient: 0.15,
+  soilGainBelow: 1.2,
+  soilGain: 0.0005,
+  soilNutrientUse: 0.0004,
+  dryMoisture: 0.12,
+  dryPenalty: 0.0015,
+  breedEnergy: 1.3,
+  breedAge: 600,
+  childEnergy: 0.5,
+  breedCost: 0.7,
+  cap: 350,
+  lifeMin: 5000,
+  lifeSpread: 3000,
+} as const;
+
+export const SPIDER = {
+  moveChance: 0.5,
+  metabolism: 0.0009,
+  startEnergy: 1.1,
+  maxEnergy: 2.2,
+  /** e < huntBelow일 때만 huntRange(맨해튼) 안 가장 가까운 쥐며느리를 쫓는다 */
+  huntBelow: 1.2,
+  huntRange: 15,
+  catchChance: 0.15,
+  catchGain: 0.55,
+  /** 길이 막히면 이만큼 사냥을 쉬고 돌아간다 (끼임 방지) */
+  blockedRest: 60,
+  breedEnergy: 1.5,
+  breedAge: 2500,
+  /** 쥐며느리가 거미 수 × 이 값보다 많을 때만 번식 */
+  breedPreyRatio: 10,
+  childEnergy: 0.7,
+  breedCost: 0.75,
+  cap: 15,
+  lifeMin: 14000,
+  lifeSpread: 6000,
+} as const;
+
+export const SNAIL = {
+  /** 밤(daylight < nightBelow)이거나 습할 때(습도 > humidMin) 더 자주 움직인다 */
+  moveChance: 0.03,
+  moveChanceActive: 0.14,
+  nightBelow: 0.15,
+  humidMin: 300,
+  metabolism: 0.0005,
+  startEnergy: 1,
+  maxEnergy: 2,
+  /** e < eatBelow일 때 eatChance 확률로 버섯·낙엽·잎, e < mossBelow면 이끼도 */
+  eatBelow: 1.3,
+  eatChance: 0.05,
+  fungusGain: 0.4,
+  foodGain: 0.25,
+  mossBelow: 0.8,
+  sniffBelow: 1.3,
+  sniffRange: 8,
+  dryMoisture: 0.15,
+  dryPenalty: 0.001,
+  breedEnergy: 1.5,
+  breedAge: 2000,
+  childEnergy: 0.6,
+  breedCost: 0.7,
+  cap: 50,
+  lifeMin: 12000,
+  lifeSpread: 6000,
+} as const;
+
+export const WORM = {
+  moveChance: 0.15,
+  /** 배고프면(e < hungry) upChance 확률로 지표 쪽으로 */
+  hungry: 1,
+  upChance: 0.3,
+  metabolism: 0.0006,
+  metabolismDry: 0.0016,
+  dryMoisture: 0.15,
+  startEnergy: 0.9,
+  maxEnergy: 2,
+  /** 바로 위 낙엽을 먹는다 */
+  eatBelow: 1.4,
+  eatChance: 0.1,
+  litterGain: 0.3,
+  litterNutrient: 0.25,
+  soilMinNutrient: 0.1,
+  soilGainBelow: 1.2,
+  /**
+   * SPEC 시작값 0.0004는 대사(0.0006)보다 작아, 낙엽을 자주 만나는 2D와 달리
+   * 3D에서는 10~18일 만에 모두 굶어 죽었다. 양분 있는 흙에서는 버틸 수 있게 올렸다
+   */
+  soilGain: 0.0007,
+  soilNutrientUse: 0.0003,
+  breedEnergy: 1.4,
+  breedAge: 1500,
+  childEnergy: 0.6,
+  breedCost: 0.7,
+  cap: 40,
+  lifeMin: 15000,
+  lifeSpread: 8000,
+  /** 죽으면 그 칸 흙 양분 += */
+  deathNutrient: 0.2,
 } as const;

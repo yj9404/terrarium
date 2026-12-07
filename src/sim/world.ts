@@ -78,6 +78,8 @@ export interface World {
   rng: Rng;
   /** 누적 사건 수. 관찰 일지와 밸런스 집계가 하루 차이로 쓴다 */
   counters: Counters;
+  /** 생물은 격자 칸이 아니라 별도 배열의 개체다 (SPEC 6절) */
+  critters: Critters;
 }
 
 export interface Counters {
@@ -85,6 +87,36 @@ export interface Counters {
   sprouts: number;
   /** 버섯이 새로 돋은 수 */
   fungi: number;
+  /** 거미가 쥐며느리를 잡은 수 */
+  hunts: number;
+}
+
+export const Kind = { BUG: 0, SPIDER: 1, SNAIL: 2, WORM: 3 } as const;
+export type KindId = (typeof Kind)[keyof typeof Kind];
+
+export interface Critter {
+  /** 화면에서 같은 개체를 이어 그리기 위한 번호 */
+  id: number;
+  x: number;
+  y: number;
+  z: number;
+  e: number;
+  age: number;
+  maxAge: number;
+  /** 진행 방향: 0 +x, 1 −x, 2 +z, 3 −z (짝끼리 반대) */
+  dir: number;
+  /** 거미: 길이 막혀 사냥을 쉬는 남은 틱 */
+  rest: number;
+  /** 잡아먹혀 이번 틱에 빠질 개체 */
+  eaten: boolean;
+}
+
+export interface Critters {
+  bugs: Critter[];
+  spiders: Critter[];
+  snails: Critter[];
+  worms: Critter[];
+  nextId: number;
 }
 
 export function daylight(tick: number): number {
@@ -162,7 +194,8 @@ export function createWorld(seed: number): World {
     lidOpen: false,
     tick: morningTick(),
     rng: new Rng(seed),
-    counters: { sprouts: 0, fungi: 0 },
+    counters: { sprouts: 0, fungi: 0, hunts: 0 },
+    critters: { bugs: [], spiders: [], snails: [], worms: [], nextId: 1 },
   };
   const { type, moist, nutr, energy, rng } = w;
 

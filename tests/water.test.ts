@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { census, waterTotal } from '../src/sim/census';
 import { TIME } from '../src/sim/params';
+import { newWorld } from '../src/sim/setup';
 import { run } from '../src/sim/step';
 import { Cell, N, createWorld } from '../src/sim/world';
 
@@ -8,8 +9,8 @@ import { Cell, N, createWorld } from '../src/sim/world';
 const LONG = 60_000;
 
 describe('물 순환', () => {
-  it('뚜껑을 닫은 채 3일 돌려도 물 총량이 1e-6 이내로 같다', () => {
-    const w = createWorld(7);
+  it('뚜껑을 닫은 채 3일 돌려도 물 총량이 1e-6 이내로 같다 (생물 포함)', () => {
+    const w = newWorld(7);
     const before = waterTotal(w);
     run(w, 3 * TIME.dayTicks);
     expect(Math.abs(waterTotal(w) - before)).toBeLessThan(1e-6);
@@ -23,14 +24,15 @@ describe('물 순환', () => {
     expect(waterTotal(w)).toBeLessThan(before - 1);
   });
 
-  it('같은 시드면 같은 결과가 나온다', () => {
-    const a = createWorld(11);
-    const b = createWorld(11);
+  it('같은 시드면 같은 결과가 나온다 (생물 포함)', () => {
+    const a = newWorld(11);
+    const b = newWorld(11);
     run(a, 300);
     run(b, 300);
     expect(a.type).toEqual(b.type);
     expect(a.moist).toEqual(b.moist);
     expect(a.humidity).toBe(b.humidity);
+    expect(a.critters).toEqual(b.critters);
   });
 
   it('흙 수분은 0~1을 벗어나지 않는다', () => {

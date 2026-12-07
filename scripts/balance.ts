@@ -6,8 +6,8 @@
 import { parseArgs } from 'node:util';
 import { type Census, census, waterTotal } from '../src/sim/census';
 import { TIME } from '../src/sim/params';
+import { newWorld } from '../src/sim/setup';
 import { step } from '../src/sim/step';
-import { createWorld } from '../src/sim/world';
 
 const { values } = parseArgs({
   options: {
@@ -33,17 +33,17 @@ const COLUMNS: ReadonlyArray<Column> = [
   ['물칸', (c) => c.waterCells, 0],
   ['웅덩이', (c) => c.pondWater, 0],
   ['물웅덩', (c) => c.puddles, 0],
-  ['습도', (c) => c.humidity, 0],
   ['표층M', (c) => c.topMoisture, 3],
-  ['바닥M', (c) => c.bottomMoisture, 3],
   ['이끼', (c) => c.moss, 0],
-  ['줄기', (c) => c.stems, 0],
   ['풀', (c) => c.plants, 0],
-  ['씨앗', (c) => c.seeds, 0],
   ['낙엽', (c) => c.litter, 0],
   ['버섯', (c) => c.fungi, 0],
-  ['+새싹', (c, p) => c.sprouts - p.sprouts, 0],
   ['+버섯', (c, p) => c.fungusSpawns - p.fungusSpawns, 0],
+  ['쥐며', (c) => c.bugs, 0],
+  ['거미', (c) => c.spiders, 0],
+  ['+사냥', (c, p) => c.hunts - p.hunts, 0],
+  ['달팽', (c) => c.snails, 0],
+  ['지렁', (c) => c.worms, 0],
 ];
 
 const pad = (s: string | number, n = 7) => String(s).padStart(n);
@@ -51,6 +51,7 @@ const header = (first: string) => pad(first, 4) + COLUMNS.map(([h]) => pad(h)).j
 const row = (label: string | number, c: Census, prev: Census) =>
   pad(label, 4) + COLUMNS.map(([, get, d]) => pad(get(c, prev).toFixed(d))).join('');
 
+type Range = [number, number];
 interface SeedResult {
   seed: number;
   final: Census;
@@ -58,21 +59,26 @@ interface SeedResult {
   drift: number;
   msPerTick: number;
   /** SETTLE_DAY 이후 범위 */
-  plants: [number, number];
-  moss: [number, number];
+  plants: Range;
+  moss: Range;
+  bugs: Range;
   /** 버섯이 하나라도 있던 날 수 */
   fungusDays: number;
+  /** 종별로 처음 0이 된 날 (없으면 0) */
+  extinct: { spiders: number; snails: number; worms: number; bugs: number; moss: number };
 }
 const results: SeedResult[] = [];
-const range = (xs: number[]): [number, number] => [Math.min(...xs), Math.max(...xs)];
+const range = (xs: number[]): Range => [Math.min(...xs), Math.max(...xs)];
 
 for (let s = firstSeed; s < firstSeed + seeds; s++) {
-  const w = createWorld(s);
+  const w = newWorld(s);
   const start = waterTotal(w);
   let prev = census(w);
   if (!values.quiet) console.log(`\n# 시드 ${s}\n${header('일')}\n${row(0, prev, prev)}`);
   const plants: number[] = [];
   const moss: number[] = [];
+  const bugs: number[] = [];
+  const extinct = { spiders: 0, snails: 0, worms: 0, bugs: 0, moss: 0 };
   let fungusDays = 0;
   let last = prev;
   const t0 = performance.now();
@@ -86,9 +92,12 @@ for (let s = firstSeed; s < firstSeed + seeds; s++) {
     if (fungusSeen) fungusDays++;
     prev = last;
     last = census(w);
+    for (const key of ['spiders', 'snails', 'worms', 'bugs', 'moss'] as const)
+      if (!extinct[key] && last[key] === 0) extinct[key] = d;
     if (d >= SETTLE_DAY) {
       plants.push(last.plants);
       moss.push(last.moss);
+      bugs.push(last.bugs);
     }
     if (!values.quiet) console.log(row(d, last, prev));
   }
@@ -101,18 +110,40 @@ for (let s = firstSeed; s < firstSeed + seeds; s++) {
     msPerTick,
     plants: range(plants),
     moss: range(moss),
+    bugs: range(bugs),
     fungusDays,
+    extinct,
   });
 }
 
+const fmt = (r: Range) => `${r[0]}~${r[1]}`;
+const gone = (d: number) => (d ? `${d}일` : '-');
 console.log(`\n# 요약: ${days}일 후 (시드 ${firstSeed}~${firstSeed + seeds - 1}), 범위는 ${SETTLE_DAY}일차부터`);
-console.log(header('시드') + pad('풀 범위', 12) + pad('이끼 범위', 12) + pad('버섯날', 6) + pad('물총량차', 10) + pad('ms/틱', 7));
-for (const r of results)
+console.log(
+  header('시드') +
+    pad('풀 범위', 11) +
+    pad('이끼 범위', 12) +
+    pad('쥐며 범위', 10) +
+    pad('버섯날', 6) +
+    pad('전멸(거미/달팽/지렁/쥐며/이끼)', 32) +
+    pad('물총량차', 9) +
+    pad('ms/틱', 6),
+);
+for (const r of results) {
+  const e = r.extinct;
   console.log(
     row(r.seed, r.final, r.prev) +
-      pad(`${r.plants[0]}~${r.plants[1]}`, 12) +
-      pad(`${r.moss[0]}~${r.moss[1]}`, 12) +
+      pad(fmt(r.plants), 11) +
+      pad(fmt(r.moss), 12) +
+      pad(fmt(r.bugs), 10) +
       pad(r.fungusDays, 6) +
-      pad(r.drift.toExponential(1), 10) +
-      pad(r.msPerTick.toFixed(2)),
+      pad([e.spiders, e.snails, e.worms, e.bugs, e.moss].map(gone).join('/'), 32) +
+      pad(r.drift.toExponential(1), 9) +
+      pad(r.msPerTick.toFixed(2), 6),
   );
+}
+const alive = (k: 'spiders' | 'moss' | 'snails' | 'worms' | 'bugs') => results.filter((r) => r.final[k] > 0).length;
+console.log(
+  `\n# 생존 (${days}일차): 거미 ${alive('spiders')}/${seeds}, 이끼 ${alive('moss')}/${seeds}, ` +
+    `달팽이 ${alive('snails')}/${seeds}, 지렁이 ${alive('worms')}/${seeds}, 쥐며느리 ${alive('bugs')}/${seeds}`,
+);

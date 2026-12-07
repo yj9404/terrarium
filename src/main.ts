@@ -1,6 +1,7 @@
 import '@fontsource/gowun-batang/700.css';
 import './style.css';
 import { createControls, type PixelScale, type Projection } from './render/controls';
+import { createCritters } from './render/critters';
 import { createStage } from './render/scene';
 import { createVoxels } from './render/voxels';
 import { TIME } from './sim/params';
@@ -33,6 +34,7 @@ const send = (m: ToWorker) => worker.postMessage(m);
 
 const stage = createStage(canvas);
 const voxels = createVoxels(stage.scene, stage.clipPlanes);
+const critters = createCritters(stage.scene, stage.clipPlanes);
 const view = createControls(stage.renderer, canvas, stage.clipPlanes, [...stage.materials, ...voxels.materials]);
 
 let snap: Snapshot | null = null;
@@ -68,6 +70,7 @@ applySky(morningTick());
 worker.onmessage = (e: MessageEvent<FromWorker>) => {
   snap = e.data;
   dirty = true;
+  critters.setSnapshot(snap, performance.now());
   msg.hidden = true;
   dayEl.textContent = `${Math.floor(snap.tick / TIME.dayTicks) + 1}일차`;
   phaseEl.textContent = phaseName(snap.tick, daylight(snap.tick));
@@ -132,6 +135,7 @@ function frame(now: number): void {
     dirty = false;
     lastBuild = now;
   }
+  critters.update(now);
   if (snap) applySky(snap.tick);
   stage.renderer.render(stage.scene, view.camera);
 

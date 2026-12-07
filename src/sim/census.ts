@@ -22,9 +22,14 @@ export interface Census {
   fungi: number;
   seeds: number;
   litter: number;
+  bugs: number;
+  spiders: number;
+  snails: number;
+  worms: number;
   /** 누적 사건 수 */
   sprouts: number;
   fungusSpawns: number;
+  hunts: number;
 }
 
 export function waterTotal(w: World): number {
@@ -126,7 +131,12 @@ export function census(w: World): Census {
     fungi,
     seeds,
     litter,
+    bugs: w.critters.bugs.length,
+    spiders: w.critters.spiders.length,
+    snails: w.critters.snails.length,
+    worms: w.critters.worms.length,
     sprouts: w.counters.sprouts,
     fungusSpawns: w.counters.fungi,
+    hunts: w.counters.hunts,
   };
 }
