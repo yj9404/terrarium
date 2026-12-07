@@ -63,6 +63,7 @@ const COLUMNS: ReadonlyArray<Column> = [
   ['거미', (c) => c.spiders, 0],
   ['+사냥', (c, p) => c.hunts - p.hunts, 0],
   ['달팽', (c) => c.snails, 0],
+  ['+달팽', (c, p) => c.snailBirths - p.snailBirths, 0],
   ['지렁', (c) => c.worms, 0],
 ];
 
@@ -155,6 +156,7 @@ console.log(
     pad('상한80%날', 9) +
     pad('감소·반등', 9) +
     pad('버섯날', 6) +
+    pad('달팽새끼', 8) +
     pad('전멸(거미/달팽/지렁/쥐며/이끼)', 32) +
     pad('물총량차', 9) +
     pad('ms/틱', 6),
@@ -169,6 +171,7 @@ for (const r of results) {
       pad(r.nearCapDays, 9) +
       pad(r.crash ? `-${Math.round(r.crash * 100)}%` : '없음', 9) +
       pad(r.fungusDays, 6) +
+      pad(r.final.snailBirths, 8) +
       pad([e.spiders, e.snails, e.worms, e.bugs, e.moss].map(gone).join('/'), 32) +
       pad(r.drift.toExponential(1), 9) +
       pad(r.msPerTick.toFixed(2), 6),

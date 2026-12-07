@@ -89,6 +89,8 @@ export interface Counters {
   fungi: number;
   /** 거미가 쥐며느리를 잡은 수 */
   hunts: number;
+  /** 종별로 태어난 새끼 수 */
+  births: { bugs: number; spiders: number; snails: number; worms: number };
 }
 
 export const Kind = { BUG: 0, SPIDER: 1, SNAIL: 2, WORM: 3 } as const;
@@ -221,7 +223,7 @@ export function createWorld(seed: number): World {
     lidOpen: false,
     tick: morningTick(),
     rng: new Rng(seed),
-    counters: { sprouts: 0, fungi: 0, hunts: 0 },
+    counters: { sprouts: 0, fungi: 0, hunts: 0, births: { bugs: 0, spiders: 0, snails: 0, worms: 0 } },
     critters: { bugs: [], spiders: [], snails: [], worms: [], nextId: 1 },
   };
   const { type, moist, nutr, energy, rng } = w;

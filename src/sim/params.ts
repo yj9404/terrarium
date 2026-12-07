@@ -136,6 +136,11 @@ export const PLANT = {
   nutrientUse: 0.003,
   /** 유지비 × (nightShare + (1 − nightShare) × daylight). 밤엔 덜 쓴다 */
   upkeepMoss: 0.002,
+  /**
+   * 줄기: SPEC 0.0015에서는 60일 동안 풀이 시드 2·4에서 약 2배로 는다(맨흙에 새 풀이 서서).
+   * 0.0018은 증가를 1.5배로 줄이지만 시드 1에서 쥐며느리·거미가 사라지고, 0.002는 풀이 거의 사라진다.
+   * 잎 유지비(0.0045·0.0055)와 줄기 높이 제한(5+5)도 증가를 막지 못해 SPEC 값을 둔다
+   */
   upkeepStem: 0.0015,
   /** 잎: SPEC 시작값 0.0025, 3D 프로토타입 0.0035. 생물이 낙엽을 치우면 풀이 늘어 3D 값을 쓴다 */
   upkeepLeaf: 0.0035,
@@ -341,17 +346,23 @@ export const SNAIL = {
   metabolism: 0.0005,
   startEnergy: 1,
   maxEnergy: 2,
-  /** e < eatBelow일 때 eatChance 확률로 버섯·낙엽·잎, e < mossBelow면 이끼도 */
+  /**
+   * e < eatBelow일 때 eatChance 확률로 버섯·낙엽·잎, e < mossBelow면 다 자란 이끼(e > mossMinEnergy)도.
+   * SPEC 이끼 조건 e < 0.8이면 이끼가 남아도 굶어 30일 안에 3/5 시드에서 전멸해 1.3으로 완화했다.
+   * 어린 이끼를 남기는 건 쥐며느리와 같은 피난처 규칙이다
+   */
   eatBelow: 1.3,
   eatChance: 0.05,
   fungusGain: 0.4,
   foodGain: 0.25,
-  mossBelow: 0.8,
+  mossBelow: 1.3,
+  mossMinEnergy: 0.85,
   sniffBelow: 1.3,
   sniffRange: 8,
   dryMoisture: 0.15,
   dryPenalty: 0.001,
-  breedEnergy: 1.5,
+  /** SPEC 1.5면 거의 번식하지 못하고 처음 개체가 수명(20~30일)으로 함께 죽었다 */
+  breedEnergy: 1.3,
   breedAge: 2000,
   childEnergy: 0.6,
   breedCost: 0.7,

@@ -12,7 +12,7 @@ function eat(w: World, n: Critter): void {
   const i = cellOf(n);
   for (const j of [i, i - xz, i + H4[0], i + H4[1], i + H4[2], i + H4[3], i + xz]) {
     const t = type[j];
-    if (t === FUNG || t === LEAF || t === DEAD || (t === MOSS && n.e < SNAIL.mossBelow)) {
+    if (t === FUNG || t === LEAF || t === DEAD || (t === MOSS && n.e < SNAIL.mossBelow && energy[j] > SNAIL.mossMinEnergy)) {
       type[j] = AIR;
       energy[j] = 0;
       n.e += t === FUNG ? SNAIL.fungusGain : SNAIL.foodGain;

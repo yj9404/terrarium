@@ -30,6 +30,8 @@ export interface Census {
   sprouts: number;
   fungusSpawns: number;
   hunts: number;
+  /** 달팽이 새끼 누적 */
+  snailBirths: number;
 }
 
 export function waterTotal(w: World): number {
@@ -138,5 +140,6 @@ export function census(w: World): Census {
     sprouts: w.counters.sprouts,
     fungusSpawns: w.counters.fungi,
     hunts: w.counters.hunts,
+    snailBirths: w.counters.births.snails,
   };
 }

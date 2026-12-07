@@ -2,7 +2,7 @@
  * 생물 한 틱 (틱 순서 7단계): 쥐며느리 → 거미 → 지렁이 → 달팽이, 그다음 번식과 죽음.
  */
 import { BUG, INITIAL, SNAIL, SPIDER, WORM } from '../params';
-import { Cell, type Critter, X, type World, idx } from '../world';
+import { Cell, type Counters, type Critter, X, type World, idx } from '../world';
 import { bugTick } from './bug';
 import { corpse, newCritter, reverse, walkable } from './common';
 import { snailTick } from './snail';
@@ -26,6 +26,7 @@ interface Breed {
  */
 function lifecycle(
   w: World,
+  species: keyof Counters['births'],
   list: Critter[],
   p: Breed,
   onDeath: (c: Critter) => void,
@@ -47,6 +48,7 @@ function lifecycle(
     alive.push(c);
   }
   for (const k of kids) alive.push(k);
+  w.counters.births[species] += kids.length;
   return alive;
 }
 
@@ -54,9 +56,10 @@ export function updateCritters(w: World): void {
   const cr = w.critters;
   for (const b of cr.bugs) bugTick(w, b);
   for (const s of cr.spiders) spiderTick(w, s);
-  cr.bugs = lifecycle(w, cr.bugs, BUG, (c) => corpse(w, c));
+  cr.bugs = lifecycle(w, 'bugs', cr.bugs, BUG, (c) => corpse(w, c));
   cr.spiders = lifecycle(
     w,
+    'spiders',
     cr.spiders,
     SPIDER,
     (c) => corpse(w, c),
@@ -64,11 +67,11 @@ export function updateCritters(w: World): void {
   );
   for (const v of cr.worms) wormTick(w, v);
   for (const n of cr.snails) snailTick(w, n);
-  cr.worms = lifecycle(w, cr.worms, WORM, (c) => {
+  cr.worms = lifecycle(w, 'worms', cr.worms, WORM, (c) => {
     const i = idx(c.x, c.y, c.z);
     if (w.type[i] === Cell.SOIL) w.nutr[i] = Math.min(1, w.nutr[i] + WORM.deathNutrient);
   });
-  cr.snails = lifecycle(w, cr.snails, SNAIL, (c) => corpse(w, c));
+  cr.snails = lifecycle(w, 'snails', cr.snails, SNAIL, (c) => corpse(w, c));
 }
 
 // ---------- 처음 배치 ----------
