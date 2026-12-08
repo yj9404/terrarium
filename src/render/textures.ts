@@ -85,6 +85,19 @@ const clayPx: Px = (_x, _y, v, pv) =>
 const litterPx: Px = (_x, _y, v, pv) =>
   pv > 0.86 ? [106, 72, 44] : v > 0.66 ? [143, 90, 46] : v > 0.33 ? [138, 109, 52] : [124, 63, 42];
 
+/**
+ * 클로버 덮개: 짙은 초록 바탕에 8×8 칸마다 세 잎(동그란 잎 셋)과 옅은 무늬. models.ts cloverPatch와 같은 색.
+ * 이끼보다 푸르고 밝아 멀리서도 이끼 판과 갈린다
+ */
+const CLOVER_CENTER: Rgb = [54, 124, 62];
+const cloverPx = calmed((x, y, v) => {
+  const qx = x & 7;
+  const qy = y & 7;
+  const leaf = (cx: number, cy: number) => (qx - cx) ** 2 + (qy - cy) ** 2 <= 2.3;
+  if (leaf(2.5, 2.5) || leaf(5.5, 2.5) || leaf(4, 5)) return qx === 4 && qy >= 3 && qy <= 4 ? [163, 214, 149] : v > 0.7 ? [104, 186, 104] : [88, 173, 92];
+  return v > 0.6 ? [54, 124, 62] : [47, 112, 55];
+}, CLOVER_CENTER);
+
 export interface TerrainTextures {
   soilSide: THREE.Texture;
   soilTop: THREE.Texture;
@@ -95,6 +108,7 @@ export interface TerrainTextures {
   mossSide: THREE.Texture;
   clay: THREE.Texture;
   litter: THREE.Texture;
+  cloverTop: THREE.Texture;
 }
 
 export function createTerrainTextures(): TerrainTextures {
@@ -111,5 +125,6 @@ export function createTerrainTextures(): TerrainTextures {
     rockTop: texture((x, y, v, pv) => (pv > 0.9 ? calm([150, 150, 155], ROCK_CENTER) : rockPx(x, y, v, pv)), 6),
     clay: texture(clayPx, 7),
     litter: texture(litterPx, 8),
+    cloverTop: texture(cloverPx, 9),
   };
 }

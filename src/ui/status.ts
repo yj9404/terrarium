@@ -11,7 +11,7 @@ import { eventText, isMajor } from './text';
 
 type Key = Exclude<keyof Sample, 'tick' | 'water'>;
 
-/** 고정 순서. 색은 이 순서대로 팔레트 칸을 받는다 */
+/** 그래프에 선으로 그리는 종. 고정 순서이고, 색은 이 순서대로 팔레트 칸을 받는다 (팔레트가 7색이라 7종까지) */
 const SERIES: ReadonlyArray<readonly [Key, string]> = [
   ['bugs', '쥐며느리'],
   ['snails', '달팽이'],
@@ -21,6 +21,14 @@ const SERIES: ReadonlyArray<readonly [Key, string]> = [
   ['moss', '이끼'],
   ['spiders', '거미'],
 ];
+/** 목록에 숫자로만 보이는 종 (선이 7개를 넘으면 서로 구분되지 않아 그래프에는 넣지 않는다) */
+const LISTED: ReadonlyArray<readonly [Key, string]> = [
+  ['ferns', '고사리'],
+  ['succulents', '다육'],
+  ['clover', '클로버'],
+  ['flowers', '꽃'],
+];
+const ROWS = [...SERIES, ...LISTED];
 const COLORS = {
   light: ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2'],
   dark: ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef'],
@@ -56,7 +64,7 @@ export function createStatus(root: HTMLElement): StatusPanel {
   const tip = el('div', 'tip');
   tip.hidden = true;
   fig.append(canvas, tip);
-  const cap = el('p', 'cap', '최근 12일 추이 · 선마다 자기 최댓값 기준');
+  const cap = el('p', 'cap', '최근 12일 추이 · 선마다 자기 최댓값 기준 · 색 표시가 없는 종은 숫자만');
   const meta = el('p', 'meta');
   const logTitle = el('h2', undefined, '관찰 일지');
   const log = el('ul', 'log');
@@ -64,8 +72,8 @@ export function createStatus(root: HTMLElement): StatusPanel {
   root.append(pop, fig, cap, meta, logTitle, log, local);
 
   // 목록 줄은 한 번 만들고 숫자만 바꾼다
-  const rows = SERIES.map(([, name]) => {
-    const key = el('span', 'key');
+  const rows = ROWS.map(([, name], k) => {
+    const key = el('span', k < SERIES.length ? 'key' : 'key none');
     const label = el('span', 'name', name);
     const n = el('span', 'n');
     const value = el('b');
@@ -80,7 +88,9 @@ export function createStatus(root: HTMLElement): StatusPanel {
 
   function paintKeys(): void {
     const colors = COLORS[tone()];
-    rows.forEach((r, k) => (r.key.style.background = colors[k]));
+    rows.forEach((r, k) => {
+      if (k < SERIES.length) r.key.style.background = colors[k];
+    });
   }
 
   function chartSamples(): Sample[] {
@@ -179,7 +189,7 @@ export function createStatus(root: HTMLElement): StatusPanel {
       last = s;
       // 하루 전 기록과 비교
       const ago = s.samples.length > PER_DAY ? s.samples[s.samples.length - 1 - PER_DAY] : null;
-      SERIES.forEach(([k], i) => {
+      ROWS.forEach(([k], i) => {
         const v = s.now[k];
         rows[i].value.textContent = String(v);
         if (ago) {

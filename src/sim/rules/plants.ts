@@ -1,23 +1,27 @@
 /**
- * 식물: 이끼, 줄기, 잎 (SPEC 4절). 버섯도 같은 훑기에서 처리한다 (틱 순서 6단계).
+ * 식물 (SPEC 4절, SPEC-v2 1절): 이끼, 줄기, 잎, 고사리, 다육, 클로버, 꽃. 버섯도 같은 훑기에서 처리한다 (틱 순서 6단계).
  * 뿌리는 그 열의 지표 흙 칸이다. 광합성으로 에너지를 얻고 유지비를 내며, 남으면 자란다.
+ * 종마다 다른 빛 반응·자라는 방식은 종별 파일(fern, succulent, clover, flower)에 있다.
  */
-import { LEAF_GROW, MOSS_SPREAD, PLANT, STEM_GROW } from '../params';
+import { CLOVER, FERN, FLOWER, LEAF_GROW, MOSS_SPREAD, PLANT, STEM_GROW, SUCC } from '../params';
 import { Cell, H4, N, TOP, X, XZ, Z, type World, addMoist, idx } from '../world';
+import { cloverResponse, growClover } from './clover';
+import { fernBurn, fernResponse, growFern } from './fern';
+import { COVER_DIRS, place, randomSurface, stemLimit } from './flora';
+import { flowerCell, tryBloom } from './flower';
 import { fungusCell } from './fungus';
+import { growSucc } from './succulent';
 
 // import한 값을 지역 상수로 복사해 둔다. Vitest의 모듈 변환은 import를 getter 접근으로 바꾸는데,
 // 틱마다 수십만 번 도는 루프에서는 그것만으로 몇 배 느려진다 (브라우저 번들에는 영향 없음).
-const { AIR, SOIL, ROCK, CLAY, MOSS, STEM, LEAF, DEAD, SEED, FUNG } = Cell;
+const { AIR, SOIL, ROCK, CLAY, MOSS, STEM, LEAF, DEAD, SEED, FUNG, FERN: FERN_CELL, SUCC: SUCC_CELL, CLOVER: CLOVER_CELL, FLOWER: FLOWER_CELL } =
+  Cell;
 const xz = XZ;
 const n = N;
 const h4 = H4;
 const add = addMoist;
 const fungus = fungusCell;
-
-/** 이끼 성장 방향: 수평 4방향 × 위·같은 높이·아래 */
-const MOSS_DIRS: number[] = [];
-for (const dy of [-1, 0, 1]) for (const o of H4) MOSS_DIRS.push(dy * XZ + o);
+const flower = flowerCell;
 
 /** 잎을 지탱하는 줄기 탐색 범위 (수평 반경 × 수직 반경) */
 const LEAF_REACH: number[] = [];
@@ -30,17 +34,17 @@ function nearStem(type: Uint8Array, i: number): boolean {
   return false;
 }
 
-/** 지지 조건: 이끼·줄기는 아래가 땅(흙·돌·점토)·이끼·줄기, 잎은 가까이에 줄기 */
+/**
+ * 지지 조건: 이끼는 아래가 땅(흙·돌·점토)·이끼·줄기, 줄기는 거기에 클로버까지(클로버 위 씨앗이 싹튼다),
+ * 고사리·다육·클로버는 땅, 잎은 가까이에 줄기
+ */
 function supported(type: Uint8Array, t: number, i: number): boolean {
   if (t === LEAF) return nearStem(type, i);
   const b = type[i - xz];
-  return b === SOIL || b === ROCK || b === CLAY || b === MOSS || b === STEM;
-}
-
-function place(w: World, j: number, t: number, e: number): void {
-  w.type[j] = t;
-  w.energy[j] = e;
-  w.moved[j] = w.tick;
+  const ground = b === SOIL || b === ROCK || b === CLAY;
+  if (t === MOSS) return ground || b === MOSS || b === STEM;
+  if (t === STEM) return ground || b === MOSS || b === STEM || b === CLOVER_CELL;
+  return ground;
 }
 
 /** 이끼가 j에 자랄 수 있는가: 아래가 땅(흙·돌·점토), 또는 흙 위 이끼(2겹까지, 낮은 확률) */
@@ -52,19 +56,15 @@ function mossCanGrow(w: World, j: number): boolean {
 
 function growMoss(w: World, i: number, x: number, z: number): void {
   const { type, energy, rng } = w;
-  const j = i + MOSS_DIRS[rng.int(MOSS_DIRS.length)];
+  const j = i + COVER_DIRS[rng.int(COVER_DIRS.length)];
   if (type[j] === AIR && mossCanGrow(w, j)) {
     place(w, j, MOSS, MOSS_SPREAD.childEnergy);
     energy[i] -= MOSS_SPREAD.parentCost;
     return;
   }
   if (!rng.chance(MOSS_SPREAD.sporeChance)) return;
-  const r = MOSS_SPREAD.sporeRange;
-  const x2 = Math.min(X - 2, Math.max(1, x + Math.round((rng.next() - 0.5) * 2 * r)));
-  const z2 = Math.min(Z - 2, Math.max(1, z + Math.round((rng.next() - 0.5) * 2 * r)));
-  const sy = w.surface[z2 * X + x2];
-  if (sy + 1 > TOP) return;
-  const s = idx(x2, sy, z2);
+  const s = randomSurface(w, x, z, MOSS_SPREAD.sporeRange);
+  if (s < 0) return;
   const k = s + xz;
   if (type[k] === AIR && type[s] === SOIL && w.moist[s] > MOSS_SPREAD.sporeMinMoisture) {
     place(w, k, MOSS, MOSS_SPREAD.sporeEnergy);
@@ -77,8 +77,7 @@ function growStem(w: World, i: number, x: number, y: number, z: number): void {
   const h = y - w.surface[z * X + x];
   if (rng.chance(STEM_GROW.upShare)) {
     const up = i + xz;
-    const limit = STEM_GROW.heightBase + ((x * 7 + z * 13) % STEM_GROW.heightSpread);
-    if (type[up] === AIR && y < TOP - STEM_GROW.ceilingGap && h < limit) {
+    if (type[up] === AIR && y < TOP - STEM_GROW.ceilingGap && h < stemLimit(x, z)) {
       place(w, up, STEM, STEM_GROW.upEnergy);
       energy[i] -= STEM_GROW.upCost;
     }
@@ -138,6 +137,9 @@ export function updatePlants(w: World, dl: number): void {
   const upMoss = PLANT.upkeepMoss * night;
   const upStem = PLANT.upkeepStem * night;
   const upLeaf = PLANT.upkeepLeaf * night;
+  const upFern = FERN.upkeep * night;
+  const upSucc = SUCC.upkeep * night;
+  const upClover = CLOVER.upkeep * night;
   const { photoRate, effMoss, effStem, effLeaf, dryMoisture, nutrientBase, transpiration, nutrientUse, growEnergy, growChance } =
     PLANT;
 
@@ -148,7 +150,11 @@ export function updatePlants(w: World, dl: number): void {
       fungus(w, i);
       continue;
     }
-    if (t < MOSS || t > LEAF) continue;
+    if (t === FLOWER_CELL) {
+      flower(w, i);
+      continue;
+    }
+    if (!((t >= MOSS && t <= LEAF) || (t >= FERN_CELL && t <= CLOVER_CELL))) continue;
 
     if (!supported(type, t, i)) {
       type[i] = DEAD;
@@ -159,29 +165,60 @@ export function updatePlants(w: World, dl: number): void {
     const x = i % X;
     const z = ((i / X) | 0) % Z;
     const s = idx(x, surface[z * X + x], z);
+    const l = light[i];
     let gain = 0;
+    /** 광합성과 상관없이 깎이는 에너지 (고사리 잎 탐, 다육 썩음) */
+    let loss = 0;
+    let up: number;
+    let use: number = transpiration;
+    if (t === MOSS) up = upMoss;
+    else if (t === STEM) up = upStem;
+    else if (t === LEAF) up = upLeaf;
+    else if (t === FERN_CELL) up = upFern;
+    else if (t === SUCC_CELL) {
+      up = upSucc;
+      use = SUCC.transpiration;
+    } else up = upClover;
     if (type[s] === SOIL) {
       const wet = moist[s];
-      const eff = t === LEAF ? effLeaf : t === MOSS ? effMoss : effStem;
-      gain = light[i] * eff * photoRate * Math.min(1, wet / dryMoisture) * (nutrientBase + nutr[s]);
+      const nu = nutrientBase + nutr[s];
+      if (t === FERN_CELL) {
+        if (wet > FERN.minMoisture) gain = fernResponse(l) * FERN.eff * photoRate * nu;
+      } else if (t === SUCC_CELL) {
+        gain = l * SUCC.eff * photoRate * Math.min(1, wet / SUCC.dryMoisture) * nu;
+        if (wet > SUCC.rotMoisture) loss = SUCC.rot;
+      } else if (t === CLOVER_CELL) {
+        gain = cloverResponse(l) * CLOVER.eff * photoRate * Math.min(1, wet / dryMoisture) * nu;
+        nutr[s] = Math.min(1, nutr[s] + CLOVER.nitrogen);
+      } else {
+        const eff = t === LEAF ? effLeaf : t === MOSS ? effMoss : effStem;
+        gain = l * eff * photoRate * Math.min(1, wet / dryMoisture) * nu;
+      }
       if (gain > 0) {
         // 증산: 뿌리 흙의 물이 습도로 간다
-        w.humidity -= add(w, s, -Math.min(wet, gain * transpiration));
+        w.humidity -= add(w, s, -Math.min(wet, gain * use));
         nutr[s] = Math.max(0, nutr[s] - gain * nutrientUse);
       }
     }
+    if (t === FERN_CELL) loss = fernBurn(l);
 
-    const e = Math.min(1, energy[i] + gain - (t === LEAF ? upLeaf : t === MOSS ? upMoss : upStem));
+    const e = Math.min(1, energy[i] + gain - up - loss);
     energy[i] = e;
     if (e <= 0) {
       type[i] = DEAD;
       energy[i] = 0;
       continue;
     }
-    if (e > growEnergy && rng.chance(growChance)) {
+    if (t === STEM && e > FLOWER.minEnergy && tryBloom(w, i, x, (i / xz) | 0, z)) continue;
+    if (e <= growEnergy) continue;
+    if (t === SUCC_CELL) {
+      if (rng.chance(SUCC.childChance)) growSucc(w, i, x, z);
+    } else if (rng.chance(growChance)) {
       if (t === MOSS) growMoss(w, i, x, z);
       else if (t === STEM) growStem(w, i, x, (i / xz) | 0, z);
-      else growLeaf(w, i);
+      else if (t === LEAF) growLeaf(w, i);
+      else if (t === FERN_CELL) growFern(w, i, x, z, dl);
+      else growClover(w, i, x, z, dl);
     }
   }
 }

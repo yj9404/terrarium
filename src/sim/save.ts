@@ -12,8 +12,11 @@ import { SAVE, TIME } from './params';
 import { Rng } from './rng';
 import { type Counters, type Critter, type Critters, type Journal, N, type World, createWorld, updateSurface } from './world';
 
-/** 형식을 바꾸면 올린다. 버전이 다른 저장은 버리고 새로 시작한다 */
-export const SAVE_VERSION = 1;
+/**
+ * 형식을 바꾸면 올린다. 버전이 다른 저장은 버리고 새로 시작한다.
+ * 2: 식물 4종(셀 타입 12~15), 집계 기록의 새 식물 수, 꽃 핀 수 (SPEC-v2 1절)
+ */
+export const SAVE_VERSION = 2;
 
 const MOIST_SCALE = 255;
 const NUTR_SCALE = 255;

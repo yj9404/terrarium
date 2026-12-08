@@ -4,7 +4,7 @@
 import { FUNGUS } from '../params';
 import { Cell, H4, TOP, X, XZ, Z, type World, idx } from '../world';
 
-const { AIR, SOIL, ROCK, CLAY, MOSS, DEAD, FUNG } = Cell;
+const { AIR, SOIL, ROCK, CLAY, MOSS, CLOVER, DEAD, FUNG } = Cell;
 const xz = XZ;
 
 /** 분해할 낙엽을 찾는 이웃: 수평 4, 아래, 아래 대각선 4, 위 대각선 4 */
@@ -23,7 +23,7 @@ export function sproutFungus(w: World, j: number): void {
 export function fungusCell(w: World, i: number): void {
   const { type, energy, moist, nutr, rng } = w;
   const b = type[i - xz];
-  if (!(b === SOIL || b === DEAD || b === MOSS || b === ROCK || b === CLAY || b === FUNG)) {
+  if (!(b === SOIL || b === DEAD || b === MOSS || b === CLOVER || b === ROCK || b === CLAY || b === FUNG)) {
     type[i] = DEAD;
     energy[i] = 0;
     return;

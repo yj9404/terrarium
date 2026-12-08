@@ -2,7 +2,8 @@
  * 스냅샷 → 칸 그리기 (SPEC 8절).
  * - 땅(흙·돌·점토)과 묻힌 낙엽: 16×16 도트 텍스처를 면별 재질(윗면/옆면)로 입힌 상자.
  *   노출된 면이 있는 칸만 그린다. 단면 보기 중에는 자르는 면 바로 뒤 칸도 그린다.
- * - 이끼·줄기·잎·버섯·낙엽·씨앗: 종류별로 미리 합친 미니 복셀 모델(models.ts)을 인스턴스로 놓는다.
+ * - 이끼·줄기·잎·버섯·낙엽·씨앗·고사리·다육·클로버·꽃: 종류별로 미리 합친 미니 복셀 모델(models.ts)을 인스턴스로 놓는다.
+ *   이끼·클로버는 멀리서 텍스처 판, 가까이서 덩어리 모델(LOD).
  *   모양 변형(크기, 방향, 색 조합)은 칸 위치 해시로 고르므로 같은 칸은 늘 같은 모습이다.
  *   보이는 면에는 모서리 음영(정점 AO, ao.ts)을 입힌다.
  * - 물: 고인 물은 반투명 상자, 떨어지는 빗방울은 작은 반투명 물방울.
@@ -14,14 +15,19 @@ import { FACE_DIR, addAoFace, fillOcclusion, packAo, withAo } from './ao';
 import { Instances } from './instances';
 import {
   BROWN_MUSHROOM,
+  FLOWER_COLORS,
   LEAF_BACK,
   LEAF_LITTER,
   SEED,
   STEM,
+  cloverPatch,
   deadLeaf,
+  fernBundle,
+  flowerHead,
   leafPlate,
   mossClumps,
   redMushroom,
+  succRosette,
   voxGeometry,
 } from './models';
 import { CENTER } from './scene';
@@ -48,7 +54,21 @@ for (let y = 0; y < Y; y++)
 
 /** 이 타입이 이웃이면 그쪽 면이 보인다 (속이 비치거나 꽉 차지 않은 칸) */
 const SEE_THROUGH = new Uint8Array(256);
-for (const t of [Cell.AIR, Cell.OUT, Cell.WATER, Cell.MOSS, Cell.STEM, Cell.LEAF, Cell.DEAD, Cell.SEED, Cell.FUNG])
+for (const t of [
+  Cell.AIR,
+  Cell.OUT,
+  Cell.WATER,
+  Cell.MOSS,
+  Cell.STEM,
+  Cell.LEAF,
+  Cell.DEAD,
+  Cell.SEED,
+  Cell.FUNG,
+  Cell.FERN,
+  Cell.SUCC,
+  Cell.CLOVER,
+  Cell.FLOWER,
+])
   SEE_THROUGH[t] = 1;
 
 /** 낙엽 칸 위가 비어 있지 않으면 더미 속이라 잎 한 장 대신 낙엽 더미 상자로 그린다 */
@@ -91,6 +111,11 @@ const lin = (v: number) => SRGB_TO_LINEAR[v <= 0 ? 0 : v >= 255 ? 255 * LUT_STEP
  */
 const MOSS_FULL = [lin(67), lin(138), lin(40)];
 const LEAF_FULL = [lin(80), lin(176), lin(58)];
+/**
+ * 새 식물(고사리·다육·클로버) 에너지 색: 가득하면 모델 색 그대로, 바닥이면 누런 갈색 쪽으로 (선형 배율).
+ * 초록 정점 색에 곱하면 빨강이 늘고 파랑이 줄어 시든 잎 색이 된다
+ */
+const FADE = [0.9, -0.1, -0.55];
 
 /**
  * 땅 상자: 윗면(재질 1)과 나머지 다섯 면(재질 0)을 그룹 두 개로 묶어 그리기 호출을 줄인다.
@@ -142,6 +167,7 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Vox
   const litterMat = terrain(tx.litter);
   // 이끼 판은 이끼 윗면 텍스처를 쓰되 AO 속성이 없으니 AO 없는 재질로
   const mossPlateMat = textured(tx.mossTop);
+  const cloverPlateMat = textured(tx.cloverTop);
   const modelMat = new THREE.MeshLambertMaterial({ vertexColors: true, clippingPlanes: clipPlanes });
   const waterMat = new THREE.MeshLambertMaterial({
     color: 0x50a0d7,
@@ -174,9 +200,34 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Vox
   const brownShroom = new Instances(scene, voxGeometry(BROWN_MUSHROOM), modelMat, false);
   const dead = LEAF_LITTER.map((_, p) => new Instances(scene, voxGeometry(deadLeaf(p)), modelMat, false));
   const seed = new Instances(scene, voxGeometry(SEED), modelMat, false);
+  const fern = new Instances(scene, voxGeometry(fernBundle()), modelMat, true);
+  const succ = new Instances(scene, voxGeometry(succRosette()), modelMat, true);
+  const cloverPlate = new Instances(scene, mossPlateGeometry(), cloverPlateMat, true);
+  const cloverClump = new Instances(scene, voxGeometry(cloverPatch()), modelMat, true);
+  const flower = FLOWER_COLORS.map((_, p) => new Instances(scene, voxGeometry(flowerHead(p)), modelMat, false));
   const drop = new Instances(scene, new THREE.BoxGeometry(DROP_W, DROP_H, DROP_W), dropMat, false);
   drop.mesh.renderOrder = 1;
-  const all = [soil, rock, mossSoil, clay, litter, mossPlate, mossClump, stem, leaf, redShroom, brownShroom, ...dead, seed, drop];
+  const all = [
+    soil,
+    rock,
+    mossSoil,
+    clay,
+    litter,
+    mossPlate,
+    mossClump,
+    stem,
+    leaf,
+    redShroom,
+    brownShroom,
+    ...dead,
+    seed,
+    fern,
+    succ,
+    cloverPlate,
+    cloverClump,
+    ...flower,
+    drop,
+  ];
 
   const water = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), waterMat, INTERIOR);
   water.renderOrder = 1;
@@ -193,6 +244,14 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Vox
     detail = on;
     mossPlate.visible = !on;
     mossClump.visible = on;
+    cloverPlate.visible = !on;
+    cloverClump.visible = on;
+  };
+  /** 마지막으로 더한 인스턴스에 에너지 색(v 0~1)과 칸 노이즈 n을 입힌다 */
+  const fade = (layer: Instances, v: number, n: number) => {
+    const k = 1 - v;
+    const b = 1 + (n - 0.5) * CELL_NOISE;
+    layer.color((1 + FADE[0] * k) * b, (1 + FADE[1] * k) * b, (1 + FADE[2] * k) * b);
   };
   showDetail(false);
 
@@ -247,7 +306,7 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Vox
   }
 
   return {
-    materials: [...soilMat, ...rockMat, ...mossSoilMat, clayMat, litterMat, mossPlateMat, modelMat, waterMat, dropMat],
+    materials: [...soilMat, ...rockMat, ...mossSoilMat, clayMat, litterMat, mossPlateMat, cloverPlateMat, modelMat, waterMat, dropMat],
     rebuild(snap, cut) {
       const T = snap.cells;
       const V = snap.values;
@@ -340,6 +399,25 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Vox
               }
               case Cell.STEM:
                 stem.push(wx, yb, wz);
+                continue;
+              case Cell.FERN:
+                fern.push(wx, yb, wz, hash(x, y + 4.4, z) * TAU, 0.9 + 0.2 * n);
+                fade(fern, V[i] / 255, n);
+                continue;
+              case Cell.SUCC:
+                succ.push(wx, yb, wz, Math.floor(hash(x + 3.1, y, z) * 4) * (Math.PI / 2), 0.7 + 0.3 * hash(x, y, z + 6.2));
+                fade(succ, V[i] / 255, n);
+                continue;
+              case Cell.CLOVER: {
+                const v = V[i] / 255;
+                cloverPlate.push(wx, yb, wz);
+                fade(cloverPlate, v, n);
+                cloverClump.push(wx, yb, wz, Math.floor(hash(x, y + 2.3, z) * 4) * (Math.PI / 2));
+                fade(cloverClump, v, n);
+                continue;
+              }
+              case Cell.FLOWER:
+                flower[Math.floor(hash(x, y, z + 7.7) * 3)].push(wx, yb, wz, hash(x + 1.7, y, z) * TAU, 0.9);
                 continue;
               case Cell.LEAF: {
                 const dir = awayFromStem(T, x, y, z);

@@ -29,11 +29,22 @@ export const Cell = {
   FUNG: 10,
   /** 점토: 물을 빨아들이지도 퍼뜨리지도 않는 땅. 웅덩이 바닥과 둘레를 막아 물이 빠지지 않게 한다 */
   CLAY: 11,
+  /** 고사리: 그늘지고 젖은 지표 (SPEC-v2 1절) */
+  FERN: 12,
+  /** 다육: 마른 지표 */
+  SUCC: 13,
+  /** 클로버: 햇빛 드는 맨흙을 이끼처럼 덮는다 */
+  CLOVER: 14,
+  /** 꽃: 다 자란 줄기 끝 칸이 피운다. 에너지 칸은 남은 개화 일수로 쓴다 */
+  FLOWER: 15,
 } as const;
 export type CellType = (typeof Cell)[keyof typeof Cell];
 
-/** 식물(광합성하는 칸)인가. MOSS·STEM·LEAF가 연속된 값이라는 점에 기대고 있다. */
-export const isPlant = (t: number): boolean => t >= Cell.MOSS && t <= Cell.LEAF;
+/** 식물(광합성하는 칸)인가. MOSS·STEM·LEAF와 FERN·SUCC·CLOVER가 각각 연속된 값이라는 점에 기대고 있다. 꽃은 광합성하지 않는다 */
+export const isPlant = (t: number): boolean => (t >= Cell.MOSS && t <= Cell.LEAF) || (t >= Cell.FERN && t <= Cell.CLOVER);
+
+/** 지표 덮개: 물이 스며 지나가고, 낙엽·씨앗이 그 아래 흙에 닿고, 생물이 그 안을 걷는다 */
+export const isCover = (t: number): boolean => t === Cell.MOSS || t === Cell.CLOVER;
 
 /** 땅(지표가 될 수 있고 빛을 막고 식물을 받치는 칸): 흙, 돌, 점토 */
 export const isGround = (t: number): boolean => t === Cell.SOIL || t === Cell.ROCK || t === Cell.CLAY;
@@ -85,6 +96,8 @@ export interface World {
 }
 
 export type Species = 'bugs' | 'spiders' | 'snails' | 'worms';
+/** 사라지면 일지에 남기는 식물 무리. 꽃은 피고 지는 게 일상이라 넣지 않는다 */
+export type Flora = 'moss' | 'plants' | 'ferns' | 'succulents' | 'clover';
 
 /** 30틱마다 남기는 집계. 화면의 현황·추이 그래프가 쓴다 */
 export interface Sample {
@@ -93,6 +106,10 @@ export interface Sample {
   /** 줄기 + 잎 */
   plants: number;
   fungi: number;
+  ferns: number;
+  succulents: number;
+  clover: number;
+  flowers: number;
   bugs: number;
   spiders: number;
   snails: number;
@@ -115,7 +132,7 @@ export type LogEvent =
       hunts: number;
       fungi: number;
     }
-  | { day: number; kind: 'extinct'; what: Species | 'moss' | 'plants' }
+  | { day: number; kind: 'extinct'; what: Species | Flora }
   | { day: number; kind: 'tool'; tool: Tool }
   | { day: number; kind: 'lid'; open: boolean }
   /** 다시 열었을 때 자리 비운 동안을 따라잡은 날 수 */
@@ -135,6 +152,8 @@ export interface Counters {
   fungi: number;
   /** 거미가 쥐며느리를 잡은 수 */
   hunts: number;
+  /** 꽃이 핀 수 */
+  blooms: number;
   /** 종별로 태어난 새끼 수와 죽은 수 (잡아먹힘 포함) */
   births: Record<Species, number>;
   deaths: Record<Species, number>;
@@ -274,6 +293,7 @@ export function createWorld(seed: number): World {
       sprouts: 0,
       fungi: 0,
       hunts: 0,
+      blooms: 0,
       births: { bugs: 0, spiders: 0, snails: 0, worms: 0 },
       deaths: { bugs: 0, spiders: 0, snails: 0, worms: 0 },
     },
@@ -352,8 +372,68 @@ export function createWorld(seed: number): World {
     energy[i] = 0;
     return true;
   });
+  placeNewPlants(w);
 
   return w;
+}
+
+/**
+ * 고사리·다육·클로버 처음 배치 (SPEC-v2 1절). 사는 곳은 params.ts INITIAL 설명 참고.
+ * 고사리는 낮은 땅의 줄기 둘레에 먼저 두고, 그런 줄기가 모자라면 낮은 땅 아무 데나 둔다.
+ */
+function placeNewPlants(w: World): void {
+  const { type, energy, rng } = w;
+  const I = INITIAL;
+  const height = (x: number, z: number) => w.surface[z * X + x];
+  const bare = (i: number) => type[i] === Cell.AIR && type[i - XZ] === Cell.SOIL;
+  const plant = (i: number, t: number) => {
+    type[i] = t;
+    energy[i] = I.newPlantEnergy;
+  };
+
+  const stems: number[] = [];
+  for (let i = XZ; i < N - XZ; i++) if (type[i] === Cell.STEM) stems.push(i);
+  let ferns = 0;
+  for (let attempt = 0; ferns < I.ferns && attempt < I.ferns * 50; attempt++) {
+    let x: number;
+    let z: number;
+    if (stems.length && attempt < I.ferns * 25) {
+      const st = stems[rng.int(stems.length)];
+      const r = I.fernNearStem;
+      x = xOf(st) + rng.int(2 * r + 1) - r;
+      z = zOf(st) + rng.int(2 * r + 1) - r;
+    } else {
+      x = 1 + rng.int(X - 2);
+      z = 1 + rng.int(Z - 2);
+    }
+    if (x < 1 || x > X - 2 || z < 1 || z > Z - 2 || height(x, z) > I.fernMaxHeight || height(x, z) + 1 > TOP) continue;
+    if (pondDistance(x, z) < TERRAIN.pondMossClear) continue;
+    const i = aboveSurface(w, x, z);
+    if (!bare(i)) continue;
+    plant(i, Cell.FERN);
+    ferns++;
+  }
+
+  scatter(w, I.succulents, I.stemMargin, (i, x, z) => {
+    if (height(x, z) < I.succMinHeight || !bare(i)) return false;
+    plant(i, Cell.SUCC);
+    return true;
+  });
+
+  const r = I.cloverPatchRadius;
+  scatter(w, I.cloverPatches, I.litterMargin, (i, x, z) => {
+    if (pondDistance(x, z) < TERRAIN.pondMossClear || !bare(i)) return false;
+    for (let dz = -r; dz <= r; dz++)
+      for (let dx = -r; dx <= r; dx++) {
+        if (dx * dx + dz * dz > r * r) continue;
+        const a = x + dx;
+        const b = z + dz;
+        if (a < 1 || a > X - 2 || b < 1 || b > Z - 2 || height(a, b) + 1 > TOP) continue;
+        const j = aboveSurface(w, a, b);
+        if (bare(j)) plant(j, Cell.CLOVER);
+      }
+    return true;
+  });
 }
 
 /** 웅덩이 물에 닿은 흙(바로 밑 바닥과 옆 둘레 한 칸)을 점토로 바꾼다 */

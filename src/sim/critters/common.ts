@@ -5,7 +5,7 @@ import { CRITTER } from '../params';
 import { Cell, type Critter, TOP, X, XZ, Z, type World, idx } from '../world';
 
 // import한 값을 지역 상수로 복사해 둔다 (Vitest의 getter 변환이 hot path를 느리게 만든다)
-const { AIR, MOSS, DEAD, SEED, LEAF, WATER } = Cell;
+const { AIR, MOSS, DEAD, SEED, LEAF, WATER, CLOVER, FERN } = Cell;
 const xz = XZ;
 
 /** 방향 0..3: +x, −x, +z, −z. d ^ 1이 반대 방향이다 */
@@ -13,8 +13,12 @@ export const DX = [1, -1, 0, 0] as const;
 export const DZ = [0, 0, 1, -1] as const;
 export const reverse = (d: number): number => d ^ 1;
 
-/** 걸을 수 있는 칸: 빈 칸, 이끼, 낙엽, 씨앗, 잎 */
-export const walkable = (t: number): boolean => t === AIR || t === MOSS || t === DEAD || t === SEED || t === LEAF;
+/**
+ * 걸을 수 있는 칸: 빈 칸, 이끼, 낙엽, 씨앗, 잎, 클로버, 고사리(잎 다발 아래로 지나간다).
+ * 다육(통통한 포기)과 꽃(줄기 끝)은 막힌 칸이다
+ */
+export const walkable = (t: number): boolean =>
+  t === AIR || t === MOSS || t === DEAD || t === SEED || t === LEAF || t === CLOVER || t === FERN;
 
 export const cellOf = (c: Critter): number => idx(c.x, c.y, c.z);
 
@@ -84,7 +88,7 @@ export function sniff(w: World, c: Critter, range: number, food: (t: number) => 
 /** 죽은 자리에 낙엽(사체)을 남긴다 */
 export function corpse(w: World, c: Critter): void {
   const i = cellOf(c);
-  if (w.type[i] === AIR || w.type[i] === MOSS) {
+  if (w.type[i] === AIR || w.type[i] === MOSS || w.type[i] === CLOVER) {
     w.type[i] = DEAD;
     w.energy[i] = 0;
   }

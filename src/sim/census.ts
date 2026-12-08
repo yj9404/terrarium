@@ -1,6 +1,6 @@
 /** 집계: 화면 현황과 밸런스 스크립트가 같이 쓴다 */
 import { WATER } from './params';
-import { Cell, H4, N, X, XZ, Z, type World, idx, isPondColumn } from './world';
+import { Cell, H4, N, X, XZ, Z, type World, daylight, idx, isPondColumn } from './world';
 
 export interface Census {
   waterCells: number;
@@ -22,6 +22,18 @@ export interface Census {
   fungi: number;
   seeds: number;
   litter: number;
+  ferns: number;
+  succulents: number;
+  clover: number;
+  flowers: number;
+  /**
+   * 사는 곳 (SPEC-v2 1절): 고사리·다육 칸이 받는 빛의 그늘 비율(L / 햇빛) 평균과 뿌리 흙 수분 평균.
+   * 햇빛이 없을 때(밤)나 그 종이 없으면 NaN
+   */
+  fernLight: number;
+  fernMoisture: number;
+  succLight: number;
+  succMoisture: number;
   bugs: number;
   spiders: number;
   snails: number;
@@ -88,8 +100,22 @@ export function census(w: World): Census {
   let fungi = 0;
   let seeds = 0;
   let litter = 0;
+  let clover = 0;
+  let flowers = 0;
+  const dl = daylight(w.tick);
+  const fern = { n: 0, light: 0, moist: 0 };
+  const succ = { n: 0, light: 0, moist: 0 };
   for (let i = 0; i < N; i++) {
     const t = type[i];
+    if (t === Cell.FERN || t === Cell.SUCC) {
+      const h = t === Cell.FERN ? fern : succ;
+      h.n++;
+      h.light += dl > 0 ? w.light[i] / dl : NaN;
+      if (type[i - XZ] === Cell.SOIL) h.moist += moist[i - XZ];
+      continue;
+    }
+    if (t === Cell.CLOVER) clover++;
+    else if (t === Cell.FLOWER) flowers++;
     if (t === Cell.WATER) {
       waterCells++;
       if (pondColumn(i)) pondWater++;
@@ -133,6 +159,14 @@ export function census(w: World): Census {
     fungi,
     seeds,
     litter,
+    ferns: fern.n,
+    succulents: succ.n,
+    clover,
+    flowers,
+    fernLight: fern.n ? fern.light / fern.n : NaN,
+    fernMoisture: fern.n ? fern.moist / fern.n : NaN,
+    succLight: succ.n ? succ.light / succ.n : NaN,
+    succMoisture: succ.n ? succ.moist / succ.n : NaN,
     bugs: w.critters.bugs.length,
     spiders: w.critters.spiders.length,
     snails: w.critters.snails.length,

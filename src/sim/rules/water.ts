@@ -41,9 +41,9 @@ export function waterCell(w: World, i: number, dl: number): void {
 
   // 1. 떨어진다
   if (below === Cell.AIR) return moveCell(w, i, b);
-  // 2. 아래 흙이 빨아들인다. 이끼는 물이 스며 지나간다 (최대 2겹)
+  // 2. 아래 흙이 빨아들인다. 이끼·클로버는 물이 스며 지나간다 (이끼는 최대 2겹)
   if (absorb(w, i, b)) return;
-  if (below === Cell.MOSS) {
+  if (below === Cell.MOSS || below === Cell.CLOVER) {
     if (absorb(w, i, b - XZ)) return;
     if (type[b - XZ] === Cell.MOSS && absorb(w, i, b - 2 * XZ)) return;
   }

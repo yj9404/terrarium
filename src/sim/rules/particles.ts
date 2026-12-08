@@ -9,7 +9,7 @@ import { moveCell, swapCells, waterCell } from './water';
 
 // import한 값을 지역 상수로 복사해 둔다. Vitest의 모듈 변환은 import를 getter 접근으로 바꾸는데,
 // 틱마다 수십만 번 도는 루프에서는 그것만으로 몇 배 느려진다 (브라우저 번들에는 영향 없음).
-const { AIR, WATER, DEAD, SEED, SOIL, MOSS, STEM } = Cell;
+const { AIR, WATER, DEAD, SEED, SOIL, MOSS, CLOVER, STEM } = Cell;
 const top = TOP;
 const xz = XZ;
 const h4 = H4;
@@ -50,8 +50,8 @@ function grain(w: World, i: number, t: number): void {
   const o = h4[w.rng.int(4)];
   if (type[b + o] === AIR && type[i + o] === AIR) return move(w, i, b + o);
 
-  // 밑의 흙: 바로 아래, 또는 이끼 아래
-  const s = below === SOIL ? b : below === MOSS && type[b - xz] === SOIL ? b - xz : -1;
+  // 밑의 흙: 바로 아래, 또는 이끼·클로버 아래
+  const s = below === SOIL ? b : (below === MOSS || below === CLOVER) && type[b - xz] === SOIL ? b - xz : -1;
   if (t === DEAD) {
     if (s >= 0) tryLitterFungus(w, i, s);
     energy[i] += s >= 0 ? LITTER.onSoilBase + LITTER.onSoilWet * moist[s] : LITTER.offSoil;

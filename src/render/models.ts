@@ -264,3 +264,108 @@ export const SEED: Vox[] = [
   [-0.5, 0, -0.5, '#d6c393'],
   [0.5, 0, -0.5, '#4a3424'],
 ];
+
+// ---------- 새 식물 (SPEC-v2 1절) ----------
+
+/** 칸 가운데 기준 작은 칸 중심 (a, y, d)를 수평으로 q번 90° 돌린 Vox (최소 모서리 = 중심 − 0.5) */
+function turned(a: number, y: number, d: number, q: number, color: string): Vox {
+  let x = a;
+  let z = d;
+  for (let k = 0; k < q; k++) [x, z] = [z, -x];
+  return [x - 0.5, y, z - 0.5, color];
+}
+
+/**
+ * 고사리: 가운데 순에서 네 방향으로 솟았다가 휘어 처지는 잎 다발. 잎자루 양옆에 작은 잎.
+ * 풀 잎(#5fae3a)보다 푸른 초록이라 풀숲 아래에서도 갈린다.
+ */
+export function fernBundle(): Vox[] {
+  const L: Vox[] = [];
+  const rib = '#2f7a4c';
+  const leaflet = '#3f9461';
+  const tip = '#6fbf86';
+  L.push([-0.5, 0, -0.5, '#2a5e3c'], [-0.5, 1, -0.5, rib]);
+  // 잎자루: (앞으로 d, 높이 y). 끝은 처진다
+  const path = [
+    [1, 2],
+    [2, 2],
+    [3, 2],
+    [4, 1],
+  ] as const;
+  for (let q = 0; q < 4; q++) {
+    // 잎마다 길이를 조금 달리한다
+    const len = q % 2 ? 3 : 4;
+    for (let k = 0; k < len; k++) {
+      const [d, y] = path[k];
+      L.push(turned(0, y, d, q, k === len - 1 ? tip : rib));
+      if (k >= 1 && k < len - 1) L.push(turned(-1, y, d, q, leaflet), turned(1, y, d, q, leaflet));
+    }
+  }
+  return L;
+}
+
+/** 다육: 아래가 넓고 위로 좁아지는 통통한 로제트. 바깥 잎 끝 몇 개는 분홍빛 */
+export function succRosette(): Vox[] {
+  const L: Vox[] = [];
+  const layers = [
+    { r: 3, c: '#5f9a80' },
+    { r: 2, c: '#7cb597' },
+    { r: 1, c: '#a6d4b4' },
+  ];
+  layers.forEach(({ r, c }, y) => {
+    for (let x = -3; x <= 2; x++)
+      for (let z = -3; z <= 2; z++) {
+        const d = Math.abs(x + 0.5) + Math.abs(z + 0.5);
+        if (d > r) continue;
+        const edge = d > r - 1;
+        L.push([x, y, z, y === 0 && edge && hash(x, 7, z) > 0.6 ? '#c98a96' : edge ? c : layers[Math.min(2, y + 1)].c]);
+      }
+  });
+  return L;
+}
+
+/**
+ * 클로버(가까이서): 짙은 바닥 위에 사분면마다 세 잎(ㄱ자 세 칸)이 하나씩. 잎 하나엔 옅은 무늬.
+ * 이끼(#4e8a2e 누런 초록)보다 푸르고 밝다.
+ */
+export function cloverPatch(): Vox[] {
+  const L: Vox[] = [];
+  for (let x = -2; x < 2; x++) for (let z = -2; z < 2; z++) L.push([x, 0, z, hash(x, 0, z) > 0.5 ? '#2f7037' : '#367c3e']);
+  for (const [qx, qz] of [
+    [-2, -2],
+    [0, -2],
+    [-2, 0],
+    [0, 0],
+  ] as const) {
+    // 빈 칸 하나를 뺀 세 칸이 세 잎. 사분면마다 빠지는 칸을 바꿔 무늬가 반복돼 보이지 않게 한다
+    const skip = Math.floor(hash(qx, 3, qz) * 4);
+    let k = 0;
+    for (const [dx, dz] of [
+      [0, 0],
+      [1, 0],
+      [0, 1],
+      [1, 1],
+    ] as const) {
+      if (k++ === skip) continue;
+      L.push([qx + dx, 1, qz + dz, k === ((skip + 2) & 3) + 1 ? '#a3d695' : '#58ad5c']);
+    }
+  }
+  return L;
+}
+
+/** 꽃 색 세 가지 (꽃잎, 꽃잎 끝, 가운데): 노랑, 하양, 분홍 */
+export const FLOWER_COLORS = [
+  ['#f2c838', '#f7dc6a', '#b8661c'],
+  ['#f3efe3', '#ffffff', '#f2c230'],
+  ['#ee8fb0', '#f6b6cc', '#f2c230'],
+] as const;
+
+/** 꽃: 줄기 끝 칸에 짧은 줄기와 십자 꽃잎, 가운데 꽃술 */
+export function flowerHead(palette: number): Vox[] {
+  const [petal, tipC, center] = FLOWER_COLORS[palette];
+  const L: Vox[] = [[-0.5, 0, -0.5, '#3f6b2a'], [-0.5, 1, -0.5, '#3f6b2a'], [-0.5, 2, -0.5, center], [-0.5, 3, -0.5, center]];
+  for (let q = 0; q < 4; q++) {
+    L.push(turned(0, 2, 1, q, petal), turned(1, 2, 1, q, petal), turned(0, 2, 2, q, tipC));
+  }
+  return L;
+}

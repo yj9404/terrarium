@@ -6,7 +6,7 @@ import { JOURNAL, TIME, WATER } from './params';
 import { Cell, type LogEvent, N, type Sample, type World } from './world';
 
 // import한 값을 지역 상수로 복사해 둔다 (Vitest의 getter 변환이 큰 루프를 느리게 만든다)
-const { WATER: W, SOIL, MOSS, STEM, LEAF, FUNG } = Cell;
+const { WATER: W, SOIL, MOSS, STEM, LEAF, FUNG, FERN, SUCC, CLOVER, FLOWER } = Cell;
 const n = N;
 
 /** 지금의 개체 수 (격자 한 번 훑기) */
@@ -15,6 +15,10 @@ export function sample(w: World): Sample {
   let moss = 0;
   let plants = 0;
   let fungi = 0;
+  let ferns = 0;
+  let succulents = 0;
+  let clover = 0;
+  let flowers = 0;
   let water = 0;
   let soil = 0;
   for (let i = 0; i < n; i++) {
@@ -22,6 +26,10 @@ export function sample(w: World): Sample {
     if (t === MOSS) moss++;
     else if (t === STEM || t === LEAF) plants++;
     else if (t === FUNG) fungi++;
+    else if (t === FERN) ferns++;
+    else if (t === SUCC) succulents++;
+    else if (t === CLOVER) clover++;
+    else if (t === FLOWER) flowers++;
     else if (t === W) water++;
     else if (t === SOIL) soil += moist[i];
   }
@@ -31,6 +39,10 @@ export function sample(w: World): Sample {
     moss,
     plants,
     fungi,
+    ferns,
+    succulents,
+    clover,
+    flowers,
     bugs: cr.bugs.length,
     spiders: cr.spiders.length,
     snails: cr.snails.length,
@@ -60,7 +72,7 @@ export function openJournal(w: World): void {
   note(w, { day: dayOf(w.tick), kind: 'start' });
 }
 
-const WATCHED = ['bugs', 'spiders', 'snails', 'worms', 'moss', 'plants'] as const;
+const WATCHED = ['bugs', 'spiders', 'snails', 'worms', 'moss', 'plants', 'ferns', 'succulents', 'clover'] as const;
 
 export function updateJournal(w: World): void {
   const j = w.journal;

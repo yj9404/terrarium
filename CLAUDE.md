@@ -2,7 +2,7 @@
 
 웹에서 돌려 보는 복셀 테라리움. 유리 상자 안에서 물·식물·생물이 정해진 규칙대로 살아가고, 사용자는 주로 구경하며 가끔 개입한다. 탭을 닫아도 다시 열면 지난 시간만큼 따라잡는다.
 
-자세한 규칙과 수치는 `docs/SPEC.md`, 작업 순서는 `docs/MILESTONES.md`에 있다. 동작 기준이 애매하면 `docs/prototypes/`의 HTML을 기준으로 삼는다.
+자세한 규칙과 수치는 `docs/SPEC.md`(식물 4종·도감·따라가기는 `docs/SPEC-v2.md`), 작업 순서는 `docs/MILESTONES.md`에 있다. 동작 기준이 애매하면 `docs/prototypes/`의 HTML을 기준으로 삼는다.
 
 - `docs/prototypes/terrarium-2d.html`: 생태계 규칙의 원본. 8종 생물과 밸런스 수치를 검증한 2D 버전
 - `docs/prototypes/terrarium-cube.html`: 렌더링·조작·Worker 구조의 원본. 64×64×30 정육면체 3D 버전

@@ -41,8 +41,8 @@ const GOAL = {
   plantTrend: 0.2,
   /** 상한 80% 이상인 날이 전체의 20% 이하 (쥐며느리·달팽이·지렁이) */
   nearCapShare: 0.2,
-  /** 시드 중 이 비율 이상에서 생존 (5시드면 거미·이끼 3, 달팽이·지렁이 4) */
-  survive: { spiders: 0.6, moss: 0.6, snails: 0.8, worms: 0.8 },
+  /** 시드 중 이 비율 이상에서 생존 (5시드면 거미·이끼 3, 달팽이·지렁이·새 식물 4종 4) */
+  survive: { spiders: 0.6, moss: 0.6, snails: 0.8, worms: 0.8, ferns: 0.8, succulents: 0.8, clover: 0.8, flowers: 0.8 },
 } as const;
 /** 먹이·포식으로 조절되는지: 최고점에서 이만큼 줄었다가 바닥에서 REBOUND만큼 다시 늘었는가 */
 const CRASH = 0.3;
@@ -74,6 +74,10 @@ const COLUMNS: ReadonlyArray<Column> = [
   ['풀', (c) => c.plants, 0],
   ['낙엽', (c) => c.litter, 0],
   ['버섯', (c) => c.fungi, 0],
+  ['고사리', (c) => c.ferns, 0],
+  ['다육', (c) => c.succulents, 0],
+  ['클로버', (c) => c.clover, 0],
+  ['꽃', (c) => c.flowers, 0],
   ['+버섯', (c, p) => c.fungusSpawns - p.fungusSpawns, 0],
   ['쥐며', (c) => c.bugs, 0],
   ['거미', (c) => c.spiders, 0],
@@ -109,7 +113,15 @@ interface SeedResult {
   fungusDays: number;
   /** 종별로 처음 0이 된 날 (없으면 0) */
   extinct: { spiders: number; snails: number; worms: number; bugs: number; moss: number };
+  /** SETTLE_DAY 이후 하루 끝 값들의 평균: 고사리·다육 칸의 그늘 비율(L/햇빛)과 뿌리 흙 수분 */
+  habitat: { fernLight: number; fernMoisture: number; succLight: number; succMoisture: number };
 }
+const HABITAT_KEYS = ['fernLight', 'fernMoisture', 'succLight', 'succMoisture'] as const;
+/** NaN(그날 그 종이 없음)을 뺀 평균 */
+const meanOf = (xs: number[]) => {
+  const ok = xs.filter((v) => !Number.isNaN(v));
+  return ok.length ? ok.reduce((a, b) => a + b, 0) / ok.length : NaN;
+};
 const results: SeedResult[] = [];
 const nearCap = (xs: number[], k: Capped) => xs.slice(1).filter((v) => v >= NEAR_CAP * CAPS[k]).length;
 const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
@@ -131,6 +143,7 @@ for (let s = firstSeed; s < firstSeed + seeds; s++) {
   const daily: Record<Capped, number[]> = { bugs: [prev.bugs], snails: [prev.snails], worms: [prev.worms] };
   const plantsDaily: number[] = [];
   const extinct = { spiders: 0, snails: 0, worms: 0, bugs: 0, moss: 0 };
+  const habitat: Record<(typeof HABITAT_KEYS)[number], number[]> = { fernLight: [], fernMoisture: [], succLight: [], succMoisture: [] };
   let fungusDays = 0;
   let last = prev;
   const t0 = performance.now();
@@ -152,6 +165,7 @@ for (let s = firstSeed; s < firstSeed + seeds; s++) {
       plants.push(last.plants);
       moss.push(last.moss);
       bugs.push(last.bugs);
+      for (const k of HABITAT_KEYS) habitat[k].push(last[k]);
     }
     if (!values.quiet) console.log(row(d, last, prev));
   }
@@ -174,6 +188,12 @@ for (let s = firstSeed; s < firstSeed + seeds; s++) {
     crash: crashAndRebound(daily.bugs),
     fungusDays,
     extinct,
+    habitat: {
+      fernLight: meanOf(habitat.fernLight),
+      fernMoisture: meanOf(habitat.fernMoisture),
+      succLight: meanOf(habitat.succLight),
+      succMoisture: meanOf(habitat.succMoisture),
+    },
   });
 }
 
@@ -212,12 +232,22 @@ for (const r of results) {
       pad(r.msPerTick.toFixed(2), 6),
   );
 }
-const alive = (k: 'spiders' | 'moss' | 'snails' | 'worms' | 'bugs') => results.filter((r) => r.final[k] > 0).length;
+type Alive = 'spiders' | 'moss' | 'snails' | 'worms' | 'bugs' | 'ferns' | 'succulents' | 'clover' | 'flowers';
+const alive = (k: Alive) => results.filter((r) => r.final[k] > 0).length;
 console.log(
   `
 # 생존 (${days}일차): 거미 ${alive('spiders')}/${seeds}, 이끼 ${alive('moss')}/${seeds}, ` +
-    `달팽이 ${alive('snails')}/${seeds}, 지렁이 ${alive('worms')}/${seeds}, 쥐며느리 ${alive('bugs')}/${seeds}`,
+    `달팽이 ${alive('snails')}/${seeds}, 지렁이 ${alive('worms')}/${seeds}, 쥐며느리 ${alive('bugs')}/${seeds}, ` +
+    `고사리 ${alive('ferns')}/${seeds}, 다육 ${alive('succulents')}/${seeds}, 클로버 ${alive('clover')}/${seeds}, 꽃 ${alive('flowers')}/${seeds}`,
 );
+const f2 = (v: number) => (Number.isNaN(v) ? '-' : v.toFixed(2));
+console.log(`
+# 사는 곳 (${SETTLE_DAY}일차부터 하루 끝 평균): 그늘 비율 L/햇빛, 뿌리 흙 수분`);
+console.log(pad('시드', 4) + pad('고사리 빛', 10) + pad('다육 빛', 10) + pad('고사리 M', 10) + pad('다육 M', 10));
+for (const r of results) {
+  const h = r.habitat;
+  console.log(pad(r.seed, 4) + pad(f2(h.fernLight), 10) + pad(f2(h.succLight), 10) + pad(f2(h.fernMoisture), 10) + pad(f2(h.succMoisture), 10));
+}
 
 // ---------- 목표 판정 ----------
 const total = days * seeds;
@@ -244,9 +274,15 @@ for (const [k, name] of [['bugs', '쥐며느리'], ['snails', '달팽이'], ['wo
 }
 const crashed = results.filter((r) => r.crash > 0).length;
 goals.push([`쥐며느리 감소(최고점 -${CRASH * 100}%)·반등 시드마다`, crashed === seeds, `${crashed}/${seeds}`]);
-for (const [k, name] of [['spiders', '거미'], ['moss', '이끼']] as const) {
+for (const [k, name] of [['spiders', '거미'], ['moss', '이끼'], ['ferns', '고사리'], ['succulents', '다육'], ['clover', '클로버'], ['flowers', '꽃']] as const) {
   goals.push([`${name} 생존 ${need(k)}/${seeds} 이상`, alive(k) >= need(k), `${alive(k)}/${seeds}`]);
 }
+// 사는 곳이 갈리는지: 시드마다 고사리 칸이 더 어둡고, 다육 칸 흙이 더 마른가 (둘 중 하나라도 없는 시드는 뺀다)
+const split = results.filter((r) => !Number.isNaN(r.habitat.fernLight) && !Number.isNaN(r.habitat.succLight));
+const splitOk = split.filter(
+  (r) => r.habitat.fernLight < r.habitat.succLight && r.habitat.succMoisture < r.habitat.fernMoisture,
+).length;
+goals.push(['고사리·다육 사는 곳이 갈림 (고사리 빛 < 다육 빛, 다육 M < 고사리 M)', split.length > 0 && splitOk === split.length, `${splitOk}/${split.length}`]);
 console.log(`
 # 목표 (${days}일 × ${seeds}시드)`);
 for (const [what, ok, got] of goals) console.log(`${mark(ok)}  ${what}: ${got}`);

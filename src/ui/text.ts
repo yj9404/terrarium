@@ -1,6 +1,6 @@
 /** 화면에 쓰는 문장. 시뮬레이션은 사실(숫자·종류)만 넘기고 문장은 여기서 만든다 */
 import type { CellInfo } from '../sim/tools';
-import { Cell, type LogEvent, type Species, type Tool } from '../sim/world';
+import { Cell, type Flora, type LogEvent, type Species, type Tool } from '../sim/world';
 
 export const CELL_NAMES: Record<number, string> = {
   [Cell.AIR]: '빈 공간',
@@ -15,15 +15,22 @@ export const CELL_NAMES: Record<number, string> = {
   [Cell.SEED]: '씨앗',
   [Cell.FUNG]: '버섯',
   [Cell.CLAY]: '점토',
+  [Cell.FERN]: '고사리',
+  [Cell.SUCC]: '다육',
+  [Cell.CLOVER]: '클로버',
+  [Cell.FLOWER]: '꽃',
 };
 
-export const SPECIES_NAMES: Record<Species | 'moss' | 'plants', string> = {
+export const SPECIES_NAMES: Record<Species | Flora, string> = {
   bugs: '쥐며느리',
   spiders: '거미',
   snails: '달팽이',
   worms: '지렁이',
   moss: '이끼',
   plants: '풀',
+  ferns: '고사리',
+  succulents: '다육',
+  clover: '클로버',
 };
 
 export const TOOL_NAMES: Record<Tool | 'look', string> = {
@@ -47,6 +54,12 @@ const TOOL_DONE: Record<Tool, string> = {
   spider: '거미를 넣었습니다',
 };
 
+/** 받침 있는 글자로 끝나면 '이', 아니면 '가' */
+function subject(word: string): string {
+  const c = word.charCodeAt(word.length - 1) - 0xac00;
+  return c >= 0 && c < 11172 && c % 28 !== 0 ? '이' : '가';
+}
+
 const pct = (v: number) => `${Math.round(Math.max(0, Math.min(1, v)) * 100)}%`;
 
 export function eventText(e: LogEvent): string {
@@ -62,11 +75,7 @@ export function eventText(e: LogEvent): string {
       return parts.length ? parts.join(' · ') : '조용한 하루';
     }
     case 'extinct':
-      return e.what === 'moss'
-        ? '이끼가 모두 사라졌습니다'
-        : e.what === 'plants'
-          ? '풀이 모두 사라졌습니다'
-          : `${SPECIES_NAMES[e.what]}가 모두 사라졌습니다`;
+      return `${SPECIES_NAMES[e.what]}${subject(SPECIES_NAMES[e.what])} 모두 사라졌습니다`;
     case 'tool':
       return TOOL_DONE[e.tool];
     case 'lid':
@@ -90,7 +99,12 @@ export function infoText(info: CellInfo): string {
     case Cell.STEM:
     case Cell.LEAF:
     case Cell.FUNG:
+    case Cell.FERN:
+    case Cell.SUCC:
+    case Cell.CLOVER:
       return `${name} · 에너지 ${pct(info.energy)} · 받는 빛 ${pct(info.light)}`;
+    case Cell.FLOWER:
+      return `${name} · ${info.energy >= 1 ? `${Math.floor(info.energy)}일 더 핌` : '곧 시듦'}`;
     default:
       return name;
   }

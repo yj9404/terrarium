@@ -98,7 +98,7 @@ function standY(cells: Uint8Array, x: number, y: number, z: number): number {
     i += XZ;
   }
   const t = cells[i];
-  return yy - 0.5 + (t === Cell.MOSS ? MOSS_PLATE : t === Cell.DEAD ? LEAF_TOP : 0);
+  return yy - 0.5 + (t === Cell.MOSS || t === Cell.CLOVER ? MOSS_PLATE : t === Cell.DEAD ? LEAF_TOP : 0);
 }
 
 /** clipPlanes는 controls가 단면을 켜고 끌 때 채우고 비우는 배열 (비었으면 단면 없음) */

@@ -22,6 +22,9 @@ export const LIGHT = {
   shadeLeaf: 1,
   shadeStem: 0.35,
   shadeMoss: 0.2,
+  /** 클로버는 이끼처럼 지표를 덮는 낮은 잎, 꽃은 줄기 끝의 꽃잎 */
+  shadeClover: 0.2,
+  shadeFlower: 0.5,
 } as const;
 
 /** 물 칸 (SPEC 3절) */
@@ -119,6 +122,25 @@ export const INITIAL = {
   wormDepthMax: 7,
   /** 시작 공기 습도 */
   humidity: 20,
+  /**
+   * 새 식물 처음 배치 (SPEC-v2 1절). 지형은 시드와 상관없이 같아서 지표 수분이 높이로 갈린다
+   * (15일차 시드 1: 지표 높이 3~6은 M 0.50~0.54, 11~15는 0.41~0.45).
+   * 고사리는 낮은 땅의 줄기 둘레(곧 잎 그늘이 생김), 다육은 높은 땅, 클로버는 맨흙 몇 군데에 덩어리로 둔다
+   */
+  ferns: 16,
+  fernMaxHeight: 8,
+  /** 고사리를 줄기에서 이 수평 거리 안에 둔다 */
+  fernNearStem: 2,
+  succulents: 12,
+  succMinHeight: 11,
+  /**
+   * 클로버 덩어리 수와 반지름. 6 × 반지름 2(약 60칸)는 첫 주 쥐며느리 급증(3~5일차 600~700마리)에 모두 먹혔다.
+   * 이끼는 1000칸에서 시작해 버틴다
+   */
+  cloverPatches: 12,
+  cloverPatchRadius: 3,
+  /** 상자가 열리는 아침부터 땡볕 한낮을 넘기도록 가득 채워 둔다 (FERN 설명) */
+  newPlantEnergy: 1,
 } as const;
 
 /** 식물 공통 (SPEC 4절). 인덱스 순서는 MOSS, STEM, LEAF */
@@ -228,6 +250,110 @@ export const SEEDS = {
   sproutEnergy: 0.5,
   /** 이만큼 지나면 사라진다 */
   lifetime: 1100,
+} as const;
+
+/**
+ * 고사리 (SPEC-v2 1절): 그늘의 식물. 빛 반응은 L 0.2~0.5에서 1, 0.5~0.7에서 0으로 줄고,
+ * L > burnFrom이면 (L − burnFrom)/(1 − burnFrom) × burn만큼 에너지가 깎인다(잎 탐).
+ * 하루 평균 빛 반응(햇빛 곡선 적분): 땡볕 −0.23, 잎 한 장 그늘(L ×0.64) +0.31, 두 장(×0.41) +0.53.
+ * 에너지 상한(1) 때문에 아침·저녁에 채운 에너지를 한낮(햇빛 > 0.7, 약 250틱)에 잃는 하루 주기가 된다.
+ * 단일 개체 계산(양분 0.3, 아침 E 1): burn 0.002면 땡볕에서 한낮 최저 E 0.2로 겨우 버티고, 잎 그늘에서는 0.85 아래로
+ * 내려가지 않는다. 0.003이면 땡볕에서 하루 남짓에 죽는다. 상자는 아침에 열리고 첫날엔 잎 그늘이 없어
+ * 처음 둔 고사리가 버티려면 땡볕 한낮을 넘겨야 한다(유지비가 SPEC 잎 값 0.0025면 첫날 한낮에 모두 죽었다)
+ */
+export const FERN = {
+  /** 광합성 gain = 빛 반응 × eff × PLANT.photoRate × (nutrientBase + nu) */
+  eff: 0.6,
+  lowLight: 0.2,
+  highLight: 0.5,
+  zeroLight: 0.7,
+  burnFrom: 0.7,
+  burn: 0.002,
+  /** 뿌리 흙 수분이 이 값 이하면 광합성하지 못한다. SPEC 시작값 0.35는 지표 어디나(0.39~0.56) 넘어 0.45로 */
+  minMoisture: 0.45,
+  upkeep: 0.0015,
+  /** 포자: E > PLANT.growEnergy일 때 PLANT.growChance 확률로 ±sporeRange 안의 그늘진(L/햇빛 < sporeMaxLight) 젖은 지표에 */
+  sporeRange: 8,
+  sporeMaxLight: 0.7,
+  /** 햇빛이 이보다 약하면(밤) 그늘인지 알 수 없어 포자를 날리지 않는다 */
+  sporeMinDaylight: 0.3,
+  sporeEnergy: 0.4,
+  sporeCost: 0.4,
+} as const;
+
+/**
+ * 다육 (SPEC-v2 1절): 마른 땅의 식물. 유지비·물 사용량이 다른 식물의 1/4이고 아주 마른 흙에서도 광합성한다.
+ * 흙이 젖어 있으면(M > rotMoisture) 틱마다 rot만큼 썩는다: 다 찬 포기(E 1)도 약 하루면 낙엽이 된다.
+ * SPEC은 "M > 0.7이 하루 이상"이지만 닫힌 상자 지표는 0.39~0.56에 머물러 0.7은 비가 떨어진 칸에서만 잠깐 넘는다.
+ * 낮은 땅(0.5 이상)을 젖은 곳으로 본다
+ */
+export const SUCC = {
+  eff: 0.2,
+  /** 이 수분까지 광합성이 비례해서 줄어든다 (다른 식물은 PLANT.dryMoisture 0.2) */
+  dryMoisture: 0.05,
+  upkeep: 0.0005,
+  transpiration: 0.0125,
+  rotMoisture: 0.5,
+  rot: 0.002,
+  /**
+   * 새끼 포기: E > PLANT.growEnergy일 때 틱마다 이 확률로, 수평 ±childRange 안 마른 지표에.
+   * 다육은 마른 땅에서 늘 에너지가 차 있어 0.002면 이틀마다 두 배로 늘었다(7일에 13 → 99)
+   */
+  childChance: 0.0004,
+  childRange: 2,
+  childEnergy: 0.4,
+  childCost: 0.4,
+  /** 자리 둘레 수평 반경 crowdRadius 안에 다육이 crowdMax 포기 이상이면 새끼를 두지 않는다 */
+  crowdRadius: 2,
+  crowdMax: 2,
+} as const;
+
+/**
+ * 클로버 (SPEC-v2 1절): 이끼처럼 지표를 덮지만 빛을 더 바란다. 빛 반응 (L/fullLight)², L ≥ fullLight면 1.
+ * 하루 평균 빛 반응: 땡볕 0.49(이끼 0.46), 잎 한 장 그늘 0.43(0.30), 두 장 0.19(0.19).
+ * eff를 이끼와 같은 0.6으로 두면 급증 뒤 몇 칸만 남아 이끼에 자리를 다 내주고 60일 안에 5시드 모두 사라졌다.
+ * 해 드는 곳에서 이끼보다 빨리 차오르고(eff 0.9), 번진 직후의 이끼(E 0.3~0.45)를 차지할 수 있어야(takeMossBelow 0.5)
+ * 이끼와 함께 오르내린다
+ */
+export const CLOVER = {
+  eff: 0.9,
+  fullLight: 0.6,
+  upkeep: 0.0025,
+  /** 질소 고정: 틱마다 아래 흙 양분 += */
+  nitrogen: 0.00004,
+  childEnergy: 0.45,
+  parentCost: 0.45,
+  /** 이 에너지보다 낮은 이끼 칸을 차지할 수 있다 */
+  takeMossBelow: 0.5,
+  /** 옆으로 못 번지면 이 확률로 ±sporeRange 안의 햇빛 드는(L/햇빛 > sporeMinLight) 맨흙 지표에 */
+  sporeChance: 0.05,
+  sporeRange: 10,
+  sporeMinLight: 0.8,
+  sporeMinMoisture: 0.25,
+  sporeEnergy: 0.4,
+  sporeCost: 0.4,
+} as const;
+
+/**
+ * 꽃 (SPEC-v2 1절): 다 자란(높이 제한에 닿은) 줄기 끝 칸이 에너지·양분·빛이 넉넉하면 틱마다 낮은 확률로 꽃이 된다.
+ * 줄기 칸에는 나이가 없어 "일정 나이"를 높이 제한 도달과 확률로 대신한다.
+ * 꽃 칸의 에너지는 남은 개화 일수다. 다 피면 씨앗을 떨구고 시들어 사라진다 (flower.ts)
+ */
+export const FLOWER = {
+  minEnergy: 0.8,
+  minNutrient: 0.3,
+  minLight: 0.5,
+  /**
+   * 풀은 자리 간격(SEEDS.spacing) 때문에 줄기 기둥이 15개 안팎이라 꽃이 필 수 있는 끝 칸도 그만큼이다.
+   * 0.0005면 하루 1송이 남짓 피어 꽃이 0~1송이였다
+   */
+  chance: 0.002,
+  bloomDaysMin: 2,
+  bloomDaysSpread: 1,
+  seedsMin: 3,
+  seedsSpread: 3,
+  /** 씨앗은 꽃 아래 수평 ±seedRange 칸 안에 떨어진다 */
+  seedRange: 2,
 } as const;
 
 /** 낙엽 분해 (SPEC 5절) */

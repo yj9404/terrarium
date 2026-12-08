@@ -1,12 +1,12 @@
 /**
- * 쥐며느리 (SPEC 6절): 낙엽을 먼저 먹고, 배가 덜 차면 이끼·잎도 먹는다.
- * 배고프면 냄새로 낙엽을 찾는다. 이끼는 찾아가지 않고 지나가다 만난 다 자란 것만 먹는다 (이끼의 피난처)
+ * 쥐며느리 (SPEC 6절): 낙엽을 먼저 먹고, 배가 덜 차면 이끼·클로버·잎도 먹는다.
+ * 배고프면 냄새로 낙엽을 찾는다. 이끼·클로버는 찾아가지 않고 지나가다 만난 다 자란 것만 먹는다 (피난처)
  */
 import { BUG } from '../params';
 import { Cell, type Critter, H4, XZ, type World } from '../world';
 import { cellOf, maybeTurn, reverse, shouldFall, sniff, surfaceSoil, tryMove, unstick } from './common';
 
-const { AIR, MOSS, LEAF, DEAD } = Cell;
+const { AIR, MOSS, CLOVER, LEAF, DEAD } = Cell;
 const xz = XZ;
 const isLitter = (t: number) => t === DEAD;
 
@@ -26,7 +26,7 @@ function eat(w: World, b: Critter): void {
   if (b.e > BUG.hungry) return;
   if (rng.chance(BUG.mossChance))
     for (const j of spots)
-      if (type[j] === MOSS && energy[j] > BUG.mossMinEnergy) {
+      if ((type[j] === MOSS || type[j] === CLOVER) && energy[j] > BUG.mossMinEnergy) {
         type[j] = AIR;
         energy[j] = 0;
         b.e += BUG.mossGain;
