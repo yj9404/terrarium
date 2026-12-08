@@ -127,11 +127,11 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
   }
   if (m.type === 'started') {
     if (m.from === 'old-version') showInfo('저장 형식이 바뀌어 새 상자로 시작합니다');
-    if (m.catchUp > 0) showCatchUp(0, m.catchUp);
+    if (m.catchUp > 0) showCatchUp(0, m.catchUp, false);
     return;
   }
   if (m.type === 'catch-up') {
-    showCatchUp(m.done, m.total);
+    showCatchUp(m.done, m.total, m.skipping);
     return;
   }
   snap = m;
@@ -145,10 +145,24 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
     showLid(m.status.lidOpen);
   }
 };
-function showCatchUp(done: number, total: number): void {
+// ---------- 따라잡기: 빨리 감기로 보여 주고, 건너뛰면 화면 갱신 없이 끝낸다 ----------
+const catchUpBox = $('catchup');
+const catchUpText = $('catchup-text');
+const catchUpSkip = $<HTMLButtonElement>('catchup-skip');
+catchUpSkip.addEventListener('click', () => send({ type: 'skip-catch-up' }));
+function showCatchUp(done: number, total: number, skipping: boolean): void {
+  if (done >= total) {
+    catchUpBox.hidden = true;
+    return;
+  }
   const days = Math.max(1, Math.round(total / TIME.dayTicks));
-  msg.textContent = `자리를 비운 사이 ${days}일을 따라잡는 중… ${Math.floor((done / total) * 100)}%`;
-  msg.hidden = false;
+  const pct = Math.floor((done / total) * 100);
+  catchUpText.textContent = skipping
+    ? `남은 시간을 건너뛰는 중… ${pct}%`
+    : `자리를 비운 사이 ${days}일을 빨리 감는 중… ${pct}%`;
+  catchUpSkip.disabled = skipping;
+  catchUpSkip.hidden = skipping;
+  catchUpBox.hidden = false;
 }
 
 // 저장이 있으면 이어서, 없으면 새로 시작한다. 시드는 새로 시작할 때만 쓰며 매번 새로 뽑는다

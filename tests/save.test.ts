@@ -68,7 +68,7 @@ describe('저장과 불러오기', () => {
     expect(deserialize('{}')).toBeNull();
   });
 
-  it('자리 비운 1분은 하루, 최대 20일까지 따라잡는다', () => {
+  it('자리 비운 1분은 하루, 최대 7일까지 따라잡는다', () => {
     expect(catchUpTicks(0, 0)).toBe(0);
     expect(catchUpTicks(1000, 0)).toBe(0);
     expect(catchUpTicks(0, 60_000)).toBe(SAVE.ticksPerAwayMinute);

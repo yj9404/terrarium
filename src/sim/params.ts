@@ -467,6 +467,6 @@ export const TOOLS = {
 export const SAVE = {
   /** 자리 비운 1분마다 따라잡는 틱 수 (하루) */
   ticksPerAwayMinute: 600,
-  /** 따라잡는 최대 날 수 */
-  maxCatchUpDays: 20,
+  /** 따라잡는 최대 날 수. 빨리 감기로 보여 주므로 기다릴 만한 길이로 둔다 (i5 노트북 브라우저: 빨리 감기 약 60초, 건너뛰기 약 47초) */
+  maxCatchUpDays: 7,
 } as const;

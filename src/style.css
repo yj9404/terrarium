@@ -305,6 +305,19 @@ button.corner {
   display: none;
 }
 
+/* 따라잡기 진행: 상자를 가리지 않게 아래 독 위에 둔다. 버튼이 숨어도 높이가 그대로이게 글줄도 44px */
+.catchup-text {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 12px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.catchup button[hidden] {
+  display: none;
+}
+
 /* ---------- 아래: 유리 독 ---------- */
 .dock-wrap {
   position: fixed;

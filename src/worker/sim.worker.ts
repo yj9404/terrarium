@@ -22,8 +22,12 @@ const TPS_WINDOW = 1000;
 const EVENTS_SHOWN = 40;
 /** 이 간격(ms)마다 저장해 메인에 보낸다 (SPEC 10절) */
 const SAVE_INTERVAL = 10_000;
-/** 따라잡을 때 한 번의 루프에서 계산에 쓰는 시간(ms)과 진행률을 보내는 간격 */
+/**
+ * 따라잡을 때 한 번의 루프에서 계산에 쓰는 시간(ms)과 진행률을 보내는 간격.
+ * 따라잡는 동안에도 스냅샷을 보내 빨리 감기로 보여 주고, 건너뛰면 스냅샷 없이 더 길게 돌린다.
+ */
 const CATCH_UP_BUDGET = 60;
+const SKIP_BUDGET = 200;
 const CATCH_UP_POST = 150;
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
@@ -44,9 +48,10 @@ let changed = true;
 /** 마지막으로 보낸 현황의 기준: 마지막 기록 틱과 마지막 일지 사건 */
 let sentSampleTick = -1;
 let sentEvent: unknown = null;
-/** 따라잡기: 남은 틱과 전체 틱 */
+/** 따라잡기: 남은 틱과 전체 틱, 건너뛰는 중인지 */
 let catchUpLeft = 0;
 let catchUpTotal = 0;
+let skipping = false;
 let lastCatchUpPost = 0;
 let lastSave = performance.now();
 
@@ -109,23 +114,35 @@ function save(w: World): void {
   lastSave = performance.now();
 }
 
-/** 자리 비운 시간을 화면 없이 돌린다. 끝나면 true */
-function catchUp(w: World, now: number): boolean {
-  while (catchUpLeft > 0 && performance.now() - now < CATCH_UP_BUDGET) {
+function postCatchUp(): void {
+  ctx.postMessage({ type: 'catch-up', done: catchUpTotal - catchUpLeft, total: catchUpTotal, skipping } satisfies FromWorker);
+}
+
+/** 자리 비운 시간을 속도와 상관없이 할 수 있는 만큼 돌린다. 끝나면 저장한다 */
+function catchUp(w: World, now: number): void {
+  const budget = skipping ? SKIP_BUDGET : CATCH_UP_BUDGET;
+  while (catchUpLeft > 0 && performance.now() - now < budget) {
     step(w);
     catchUpLeft--;
+    tpsCount++;
   }
   if (catchUpLeft > 0) {
     if (now - lastCatchUpPost >= CATCH_UP_POST) {
-      ctx.postMessage({ type: 'catch-up', done: catchUpTotal - catchUpLeft, total: catchUpTotal } satisfies FromWorker);
+      postCatchUp();
       lastCatchUpPost = now;
     }
-    return false;
+    return;
   }
+  postCatchUp();
   catchUpTotal = 0;
+  skipping = false;
   changed = true;
   save(w);
-  return true;
+}
+
+function stopCatchUp(): void {
+  catchUpLeft = catchUpTotal = 0;
+  skipping = false;
 }
 
 function start(msg: Extract<ToWorker, { type: 'init' }>): void {
@@ -136,7 +153,7 @@ function start(msg: Extract<ToWorker, { type: 'init' }>): void {
     if (catchUpTotal > 0) note(world, { day: dayOf(world.tick), kind: 'away', days: catchUpTotal / TIME.dayTicks });
   } else {
     world = newWorld(msg.seed);
-    catchUpLeft = catchUpTotal = 0;
+    stopCatchUp();
     // 옛 형식 저장이 남아 있지 않게 바로 덮어쓴다
     save(world);
   }
@@ -149,19 +166,17 @@ function loop(): void {
   const now = performance.now();
   const dt = Math.min(250, now - last);
   last = now;
-  if (world && catchUpLeft > 0) {
-    // 따라잡는 동안에는 화면을 보내지 않는다
-    if (!catchUp(world, now)) {
-      setTimeout(loop, LOOP_INTERVAL);
-      return;
-    }
-  } else if (world && now - lastSave >= SAVE_INTERVAL) save(world);
-  if (world && running) {
-    backlog = Math.min(MAX_BACKLOG, backlog + (dt * speed * TIME.ticksPerSecond) / 1000);
-    while (backlog >= 1 && performance.now() - now < LOOP_BUDGET) {
-      step(world);
-      backlog--;
-      tpsCount++;
+  // 따라잡는 동안에는 일시정지·속도와 상관없이 돌리고, 저장은 끝난 뒤에 한다 (중간 저장은 남은 시간을 잃는다)
+  if (world && catchUpLeft > 0) catchUp(world, now);
+  else if (world) {
+    if (now - lastSave >= SAVE_INTERVAL) save(world);
+    if (running) {
+      backlog = Math.min(MAX_BACKLOG, backlog + (dt * speed * TIME.ticksPerSecond) / 1000);
+      while (backlog >= 1 && performance.now() - now < LOOP_BUDGET) {
+        step(world);
+        backlog--;
+        tpsCount++;
+      }
     }
   }
   if (now - tpsSince >= TPS_WINDOW) {
@@ -169,15 +184,20 @@ function loop(): void {
     tpsCount = 0;
     tpsSince = now;
   }
-  // 멈춰 있으면 바뀐 게 없으니 보내지 않는다 (틱 수 표시가 바뀔 때만 한 번 더 보낸다)
-  if (world && now - lastPost >= SNAPSHOT_INTERVAL && (changed || world.tick !== lastPostedTick || tps !== lastPostedTps)) {
+  // 멈춰 있으면 바뀐 게 없으니 보내지 않는다 (틱 수 표시가 바뀔 때만 한 번 더 보낸다). 건너뛰는 동안은 보내지 않는다
+  if (
+    world &&
+    !skipping &&
+    now - lastPost >= SNAPSHOT_INTERVAL &&
+    (changed || world.tick !== lastPostedTick || tps !== lastPostedTps)
+  ) {
     post(buildSnapshot(world));
     changed = false;
     lastPost = now;
     lastPostedTick = world.tick;
     lastPostedTps = tps;
   }
-  setTimeout(loop, LOOP_INTERVAL);
+  setTimeout(loop, skipping ? 0 : LOOP_INTERVAL);
 }
 
 ctx.onmessage = (e: MessageEvent<ToWorker>) => {
@@ -188,12 +208,22 @@ ctx.onmessage = (e: MessageEvent<ToWorker>) => {
       break;
     case 'reset':
       world = newWorld(msg.seed);
-      catchUpLeft = catchUpTotal = 0;
+      if (catchUpLeft > 0) {
+        catchUpLeft = 0;
+        postCatchUp();
+      }
+      stopCatchUp();
       changed = true;
       save(world);
       break;
     case 'save-now':
       if (world && catchUpLeft === 0) save(world);
+      break;
+    case 'skip-catch-up':
+      if (catchUpLeft > 0) {
+        skipping = true;
+        postCatchUp();
+      }
       break;
     case 'running':
       running = msg.running;

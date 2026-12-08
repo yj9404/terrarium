@@ -13,6 +13,8 @@ export type ToWorker =
   | { type: 'init'; seed: number; save: string | null; now: number }
   /** 지금 상태를 저장해 보내 달라 (탭을 숨길 때) */
   | { type: 'save-now' }
+  /** 남은 따라잡기를 화면 갱신 없이 최대 속도로 끝낸다 */
+  | { type: 'skip-catch-up' }
   | { type: 'running'; running: boolean }
   | { type: 'speed'; speed: number }
   | { type: 'tool'; tool: Tool; x: number; y: number; z: number }
@@ -76,11 +78,13 @@ export interface Started {
   catchUp: number;
 }
 
-/** 따라잡기 진행 (done/total 틱) */
+/** 따라잡기 진행 (done/total 틱). 끝나면 done === total로 한 번 더 보낸다 */
 export interface CatchUp {
   type: 'catch-up';
   done: number;
   total: number;
+  /** 건너뛰는 중 (화면 갱신 없이 돌리는 중) */
+  skipping: boolean;
 }
 
 export type FromWorker = Snapshot | InfoReply | ToolFailed | Saved | Started | CatchUp;
