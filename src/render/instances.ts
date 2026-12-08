@@ -1,6 +1,8 @@
 /**
  * 개수가 매번 바뀌는 InstancedMesh. 스냅샷마다 처음부터 채우고(begin → push… → end), 모자라면 두 배로 늘린다.
  * 칸 종류마다 상한(내부 칸 수 11만)만큼 미리 잡으면 행렬만 종류당 7MB라 필요한 만큼만 쓴다.
+ * withAo면 지형 모서리 음영 묶음(ao.ts의 aoPack, vec2)도 인스턴스마다 둔다. 인스턴스 속성은 지오메트리에
+ * 달리므로 그런 레이어는 지오메트리를 다른 레이어와 같이 쓰면 안 된다.
  */
 import * as THREE from 'three';
 
@@ -12,12 +14,15 @@ export class Instances {
   n = 0;
   private m!: Float32Array;
   private c: Float32Array | null = null;
+  private a: Float32Array | null = null;
+  private aoAttr: THREE.InstancedBufferAttribute | null = null;
 
   constructor(
     private readonly scene: THREE.Object3D,
     private readonly geometry: THREE.BufferGeometry,
     private readonly material: THREE.Material | THREE.Material[],
     private readonly colored: boolean,
+    private readonly withAo = false,
   ) {
     this.mesh = this.make(START);
   }
@@ -32,6 +37,14 @@ export class Instances {
       mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 3), 3);
       mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
       this.c = mesh.instanceColor.array as Float32Array;
+    }
+    if (this.withAo) {
+      const old = this.aoAttr;
+      this.aoAttr = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 2), 2);
+      this.aoAttr.setUsage(THREE.DynamicDrawUsage);
+      this.a = this.aoAttr.array as Float32Array;
+      if (old) this.a.set(old.array);
+      this.geometry.setAttribute('aoPack', this.aoAttr);
     }
     this.m = mesh.instanceMatrix.array as Float32Array;
     this.scene.add(mesh);
@@ -105,6 +118,14 @@ export class Instances {
     c[o + 2] = b;
   }
 
+  /** 마지막으로 더한 것의 AO 묶음 (ao.ts packAo 결과) */
+  ao(pack: Float32Array): void {
+    const o = (this.n - 1) * 2;
+    const a = this.a!;
+    a[o] = pack[0];
+    a[o + 1] = pack[1];
+  }
+
   /** 개수를 확정하고 쓴 앞부분만 GPU에 올린다 */
   end(): void {
     const n = this.n;
@@ -116,6 +137,7 @@ export class Instances {
     };
     upload(this.mesh.instanceMatrix);
     if (this.mesh.instanceColor) upload(this.mesh.instanceColor);
+    if (this.aoAttr) upload(this.aoAttr);
   }
 
   set visible(v: boolean) {

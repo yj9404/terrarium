@@ -40,12 +40,34 @@ function texture(px: Px, seed: number): THREE.DataTexture {
   return t;
 }
 
+/**
+ * 배경을 차분하게: 흙·이끼·돌은 프로토타입 색을 그대로 쓰지 않고, 무늬 색을 바탕색 쪽으로 당겨 대비를 줄이고
+ * (CALM_CONTRAST) 밝기는 두고 채도만 줄인다(CALM_SATURATION). 생물이 바탕 무늬에 묻히지 않게 하려는 것.
+ * 바탕색(center)은 팔레트마다 따로 둔다. 이끼 덮인 흙 옆면처럼 두 팔레트가 섞인 텍스처가 서로 물들지 않게.
+ */
+const CALM_CONTRAST = 0.7;
+const CALM_SATURATION = 0.75;
+function calm(c: Rgb, center: Rgb): Rgb {
+  const k = [0, 1, 2].map((j) => center[j] + (c[j] - center[j]) * CALM_CONTRAST);
+  const l = 0.2126 * k[0] + 0.7152 * k[1] + 0.0722 * k[2];
+  const [r, g, b] = k.map((v) => Math.round(Math.min(255, Math.max(0, l + (v - l) * CALM_SATURATION))));
+  return [r, g, b];
+}
+const calmed = (px: Px, center: Rgb): Px => (x, y, v, pv) => calm(px(x, y, v, pv), center);
+
 // 흙: 채도를 낮춘 짙은 흙색에 알갱이와 회색 돌 조각
-const soilPx: Px = (_x, _y, v, pv) =>
+const SOIL_CENTER: Rgb = [81, 59, 44];
+const soilRaw: Px = (_x, _y, v, pv) =>
   pv > 0.94 ? [138, 132, 122] : pv > 0.84 ? [56, 40, 31] : v > 0.6 ? [92, 68, 50] : v > 0.25 ? [81, 59, 44] : [70, 51, 38];
-const mossPx: Px = (_x, _y, v) => (v > 0.88 ? [155, 196, 90] : v > 0.6 ? [106, 163, 60] : v > 0.25 ? [78, 138, 46] : [62, 115, 38]);
+const soilPx = calmed(soilRaw, SOIL_CENTER);
+const MOSS_CENTER: Rgb = [78, 138, 46];
+const mossPx = calmed(
+  (_x, _y, v) => (v > 0.88 ? [155, 196, 90] : v > 0.6 ? [106, 163, 60] : v > 0.25 ? [78, 138, 46] : [62, 115, 38]),
+  MOSS_CENTER,
+);
 // 돌: 흙과 같은 방식의 회색. 밝은 결정, 짙은 금, 세 단계 바탕
-const rockPx: Px = (_x, _y, v, pv) =>
+const ROCK_CENTER: Rgb = [127, 127, 133];
+const rockRaw: Px = (_x, _y, v, pv) =>
   pv > 0.93
     ? [168, 168, 170]
     : pv > 0.83
@@ -55,6 +77,7 @@ const rockPx: Px = (_x, _y, v, pv) =>
         : v > 0.25
           ? [127, 127, 133]
           : [114, 114, 121];
+const rockPx = calmed(rockRaw, ROCK_CENTER);
 // 점토: 지금 색(회청색)을 같은 방식으로
 const clayPx: Px = (_x, _y, v, pv) =>
   pv > 0.9 ? [98, 106, 122] : v > 0.6 ? [126, 134, 150] : v > 0.25 ? [116, 124, 140] : [108, 116, 132];
@@ -78,14 +101,14 @@ export function createTerrainTextures(): TerrainTextures {
   const n = TEX;
   return {
     soilSide: texture(soilPx, 1),
-    soilTop: texture((x, y, v, pv) => (pv > 0.9 ? [100, 76, 57] : soilPx(x, y, v, pv)), 2),
+    soilTop: texture((x, y, v, pv) => (pv > 0.9 ? calm([100, 76, 57], SOIL_CENTER) : soilPx(x, y, v, pv)), 2),
     mossTop: texture(mossPx, 3),
     mossSide: texture((x, y, v, pv) => {
       const e = Math.round(((2 + hash(Math.floor((x * 8) / n), 9, 4) * 3) * n) / 8);
-      return y < e ? mossPx(x, y, v, pv) : y < e + n / 8 && v > 0.5 ? [62, 115, 38] : soilPx(x, y, v, pv);
+      return y < e ? mossPx(x, y, v, pv) : y < e + n / 8 && v > 0.5 ? calm([62, 115, 38], MOSS_CENTER) : soilPx(x, y, v, pv);
     }, 4),
     rockSide: texture(rockPx, 5),
-    rockTop: texture((x, y, v, pv) => (pv > 0.9 ? [150, 150, 155] : rockPx(x, y, v, pv)), 6),
+    rockTop: texture((x, y, v, pv) => (pv > 0.9 ? calm([150, 150, 155], ROCK_CENTER) : rockPx(x, y, v, pv)), 6),
     clay: texture(clayPx, 7),
     litter: texture(litterPx, 8),
   };

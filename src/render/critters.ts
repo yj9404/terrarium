@@ -5,6 +5,7 @@
  * 몸통과 따로 움직이는 부분은 각각 하나의 InstancedMesh다.
  * 단면은 재질의 clipping 대신 개체마다 처리한다: 잘린 쪽 생물은 숨기고,
  * 흙 속 지렁이는 단면 뒤 몇 칸까지 단면 앞으로 끌어내 개미 관찰통처럼 보이게 한다.
+ * 모델은 CRITTER_SCALE로 줄여 그리고, 걷는 생물 발밑에는 반투명한 둥근 그림자를 깐다.
  */
 import * as THREE from 'three';
 import { Cell, Kind, TOP, XZ, idx } from '../sim/world';
@@ -30,13 +31,27 @@ import {
 import { CENTER } from './scene';
 import { isBuriedLitter, MOSS_PLATE } from './voxels';
 
+/**
+ * 모델 크기 배율. 쥐며느리 몸길이(더듬이 빼고 작은 칸 6개 = 1.5칸)가 칸의 약 60%가 되게 하고,
+ * 다른 생물도 같은 배율로 줄여 서로의 크기 비는 그대로 둔다
+ */
+const CRITTER_SCALE = 0.4;
+const K = CRITTER_SCALE;
+/** 줄인 뒤 작은 칸 한 변 */
+const SK = S * K;
+/** 발밑 그림자 반지름 (칸): 줄인 몸 바닥을 조금 넘게 */
+const SHADOW_R = { [Kind.BUG]: 0.34, [Kind.SNAIL]: 0.38, [Kind.SPIDER]: 0.46 } as Record<number, number>;
+const SHADOW_OPACITY = 0.35;
+/** 그림자를 바닥보다 이만큼 띄운다 (깊이 겹침 방지는 polygonOffset이 주로 맡는다) */
+const SHADOW_LIFT = 0.01;
+
 /** 이보다 멀리 옮겨 간 개체(갓 태어났거나 크게 떨어짐)는 보간하지 않고 바로 옮긴다 */
 const TELEPORT = 2.5;
 /** 단면 뒤 이 깊이(칸)까지의 지렁이를 단면에 보인다 */
 const WORM_SECTION_DEPTH = 3;
 /** 지렁이: 마디 수, 마디 간격(칸), 기억해 두는 지난 칸 수 */
 const WORM_SEGMENTS = 12;
-const WORM_SPACING = 0.13;
+const WORM_SPACING = 0.13 * K;
 const WORM_TRAIL = 6;
 /** 몸을 돌리는 빠르기: 1ms마다 남은 각도의 이 비율 */
 const TURN_RATE = 0.012;
@@ -90,7 +105,19 @@ function standY(cells: Uint8Array, x: number, y: number, z: number): number {
 export function createCritters(scene: THREE.Scene, clipPlanes: readonly THREE.Plane[]): CritterLayer {
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
   const layer = (list: Parameters<typeof voxGeometry>[0], colored = false) =>
-    new Instances(scene, voxGeometry(list), mat, colored);
+    new Instances(scene, voxGeometry(list).scale(K, K, K), mat, colored);
+  // 그림자: 반지름 1인 바닥 원을 개체마다 SHADOW_R배로 키워 놓는다. 생물보다 먼저(불투명 다음, 물보다 앞) 그린다
+  const shadowMat = new THREE.MeshBasicMaterial({
+    color: 0x000000,
+    transparent: true,
+    opacity: SHADOW_OPACITY,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -4,
+  });
+  const shadow = new Instances(scene, new THREE.CircleGeometry(1, 16).rotateX(-Math.PI / 2), shadowMat, false);
+  const snailEyesPivot = SNAIL_EYES_PIVOT.clone().multiplyScalar(K);
   const bug = layer(bugBody());
   const bugLegsA = layer(BUG_LEGS_A);
   const bugLegsB = layer(BUG_LEGS_B);
@@ -101,7 +128,7 @@ export function createCritters(scene: THREE.Scene, clipPlanes: readonly THREE.Pl
   const legBack = layer(spiderLeg(-1));
   const wormHead = layer(WORM_HEAD);
   const wormBody = layer(WORM_SEGMENT, true);
-  const all = [bug, bugLegsA, bugLegsB, snail, snailEyes, spider, legFwd, legBack, wormHead, wormBody];
+  const all = [shadow, bug, bugLegsA, bugLegsB, snail, snailEyes, spider, legFwd, legBack, wormHead, wormBody];
   const wormColors = Array.from({ length: WORM_SEGMENTS }, (_, k) => new THREE.Color(wormSegmentColor(k)));
 
   let tracks = new Map<number, Track>();
@@ -139,7 +166,7 @@ export function createCritters(scene: THREE.Scene, clipPlanes: readonly THREE.Pl
     if (dHead < 0 || dHead >= WORM_SECTION_DEPTH) return;
     const n = cut.normal;
     // 단면(d = 0) 바로 앞으로
-    const flat = (v: THREE.Vector3) => v.addScaledVector(n, -cut.distanceToPoint(v) - S / 2 - 0.02);
+    const flat = (v: THREE.Vector3) => v.addScaledVector(n, -cut.distanceToPoint(v) - SK / 2 - 0.02);
     let count = 0;
     flat(path[count++].copy(pos));
     for (let p = 0; p < t.trail.length && count < path.length; p += 3) {
@@ -214,7 +241,7 @@ export function createCritters(scene: THREE.Scene, clipPlanes: readonly THREE.Pl
         const tx = cx - CENTER;
         const tz = cz - CENTER;
         // 지렁이는 흙 속 칸 가운데쯤, 걷는 생물은 그 칸에 그려진 것 위에
-        const ty = kind === Kind.WORM ? cy - S / 2 : standY(snap.cells, cx, cy, cz);
+        const ty = kind === Kind.WORM ? cy - SK / 2 : standY(snap.cells, cx, cy, cz);
         const prev = tracks.get(id);
         let fx = tx;
         let fy = ty;
@@ -274,10 +301,11 @@ export function createCritters(scene: THREE.Scene, clipPlanes: readonly THREE.Pl
         const ph = t.phase;
         const sin = Math.sin(yaw);
         const cos = Math.cos(yaw);
+        shadow.push(pos.x, pos.y + SHADOW_LIFT, pos.z, 0, SHADOW_R[t.kind]);
         if (t.kind === Kind.BUG) {
           // 걷는 동안 몸이 살짝 들썩이고 다리 두 묶음이 번갈아 앞뒤로
-          const bob = moving ? Math.abs(Math.sin(time * 9 + ph)) * 0.02 : 0;
-          const w = moving ? Math.sin(time * 14 + ph) * 0.06 : 0;
+          const bob = moving ? Math.abs(Math.sin(time * 9 + ph)) * 0.02 * K : 0;
+          const w = moving ? Math.sin(time * 14 + ph) * 0.06 * K : 0;
           bug.pushSinCos(pos.x, pos.y + bob, pos.z, sin, cos);
           bugLegsA.pushSinCos(pos.x + sin * w, pos.y + bob, pos.z + cos * w, sin, cos);
           bugLegsB.pushSinCos(pos.x - sin * w, pos.y + bob, pos.z - cos * w, sin, cos);
@@ -285,7 +313,7 @@ export function createCritters(scene: THREE.Scene, clipPlanes: readonly THREE.Pl
           snail.pushSinCos(pos.x, pos.y, pos.z, sin, cos);
           // 눈자루: 기어가는 동안 크게, 멈춰 있으면 살짝 흔들린다
           const swing = Math.sin(time * 1.7 + ph) * (moving ? 0.25 : 0.08);
-          snailEyes.pushMatrix(part(yaw, SNAIL_EYES_PIVOT, m2.makeRotationX(swing)));
+          snailEyes.pushMatrix(part(yaw, snailEyesPivot, m2.makeRotationX(swing)));
         } else {
           spider.pushSinCos(pos.x, pos.y, pos.z, sin, cos);
           // 다리 8개: 오른쪽은 +x로 뻗은 다리, 왼쪽은 반대로 꺾인 다리를 반 바퀴 돌려 쓴다.
@@ -294,7 +322,7 @@ export function createCritters(scene: THREE.Scene, clipPlanes: readonly THREE.Pl
             for (let k = 0; k < 4; k++) {
               const legPh = (k + (side > 0 ? 0 : 1)) % 2;
               const swing = moving ? Math.sin(time * 16 + ph + legPh * Math.PI) * 0.35 : 0;
-              legPivot.set(side * SPIDER_LEG_X, SPIDER_LEG_Y, (2 - k + 0.5) * S);
+              legPivot.set(side * SPIDER_LEG_X * K, SPIDER_LEG_Y * K, (2 - k + 0.5) * SK);
               const mesh = side > 0 === k < 2 ? legFwd : legBack;
               mesh.pushMatrix(part(yaw, legPivot, m2.makeRotationY((side > 0 ? 0 : Math.PI) + swing)));
             }

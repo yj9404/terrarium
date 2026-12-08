@@ -4,11 +4,13 @@
  *   노출된 면이 있는 칸만 그린다. 단면 보기 중에는 자르는 면 바로 뒤 칸도 그린다.
  * - 이끼·줄기·잎·버섯·낙엽·씨앗: 종류별로 미리 합친 미니 복셀 모델(models.ts)을 인스턴스로 놓는다.
  *   모양 변형(크기, 방향, 색 조합)은 칸 위치 해시로 고르므로 같은 칸은 늘 같은 모습이다.
- * - 물: 반투명 상자.
+ *   보이는 면에는 모서리 음영(정점 AO, ao.ts)을 입힌다.
+ * - 물: 고인 물은 반투명 상자, 떨어지는 빗방울은 작은 반투명 물방울.
  */
 import * as THREE from 'three';
-import { Cell, N, TOP, X, XZ, Y, Z, idx } from '../sim/world';
+import { Cell, N, TOP, X, XZ, Y, Z, idx, isGround } from '../sim/world';
 import type { Snapshot } from '../worker/protocol';
+import { FACE_DIR, addAoFace, fillOcclusion, packAo, withAo } from './ao';
 import { Instances } from './instances';
 import {
   BROWN_MUSHROOM,
@@ -34,6 +36,9 @@ export const MOSS_PLATE = 0.25;
 const MOSS_DETAIL_PX = 12;
 /** 잎이 줄기를 찾는 거리 (칸) */
 const LEAF_STEM_RADIUS = 2;
+/** 빗방울: 칸의 약 1/4 크기 (폭, 높이) */
+const DROP_W = 0.2;
+const DROP_H = 0.3;
 
 /** 칸마다 고정된 0~1 노이즈. 같은 칸은 늘 같은 색 차이를 갖는다 */
 const NOISE = new Float32Array(N);
@@ -87,7 +92,10 @@ const lin = (v: number) => SRGB_TO_LINEAR[v <= 0 ? 0 : v >= 255 ? 255 * LUT_STEP
 const MOSS_FULL = [lin(67), lin(138), lin(40)];
 const LEAF_FULL = [lin(80), lin(176), lin(58)];
 
-/** 땅 상자: 윗면(재질 1)과 나머지 다섯 면(재질 0)을 그룹 두 개로 묶어 그리기 호출을 줄인다 */
+/**
+ * 땅 상자: 윗면(재질 1)과 나머지 다섯 면(재질 0)을 그룹 두 개로 묶어 그리기 호출을 줄인다.
+ * AO 인스턴스 속성이 지오메트리에 달리므로 레이어마다 따로 만든다.
+ */
 function terrainGeometry(): THREE.BufferGeometry {
   const g = new THREE.BoxGeometry(1, 1, 1);
   // BoxGeometry 면 순서: +x, −x, +y, −y, +z, −z (면마다 인덱스 6개)
@@ -97,6 +105,7 @@ function terrainGeometry(): THREE.BufferGeometry {
   g.clearGroups();
   g.addGroup(0, 6, 1);
   g.addGroup(6, 30, 0);
+  addAoFace(g);
   return g;
 }
 
@@ -125,13 +134,14 @@ export interface VoxelLayer {
 export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[]): VoxelLayer {
   const tx = createTerrainTextures();
   const textured = (map: THREE.Texture) => new THREE.MeshLambertMaterial({ map, clippingPlanes: clipPlanes });
-  const soilMat = [textured(tx.soilSide), textured(tx.soilTop)];
-  const rockMat = [textured(tx.rockSide), textured(tx.rockTop)];
-  const mossSoilMat = [textured(tx.mossSide), textured(tx.mossTop)];
-  const clayMat = textured(tx.clay);
-  const litterMat = textured(tx.litter);
-  // 이끼 판은 윗면 재질(이끼 윗면 텍스처)을 그대로 쓴다
-  const mossPlateMat = mossSoilMat[1];
+  const terrain = (map: THREE.Texture) => withAo(textured(map));
+  const soilMat = [terrain(tx.soilSide), terrain(tx.soilTop)];
+  const rockMat = [terrain(tx.rockSide), terrain(tx.rockTop)];
+  const mossSoilMat = [terrain(tx.mossSide), terrain(tx.mossTop)];
+  const clayMat = terrain(tx.clay);
+  const litterMat = terrain(tx.litter);
+  // 이끼 판은 이끼 윗면 텍스처를 쓰되 AO 속성이 없으니 AO 없는 재질로
+  const mossPlateMat = textured(tx.mossTop);
   const modelMat = new THREE.MeshLambertMaterial({ vertexColors: true, clippingPlanes: clipPlanes });
   const waterMat = new THREE.MeshLambertMaterial({
     color: 0x50a0d7,
@@ -140,14 +150,22 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Vox
     depthWrite: false,
     clippingPlanes: clipPlanes,
   });
+  // 빗방울: 고인 물보다 밝고 더 비친다
+  const dropMat = new THREE.MeshLambertMaterial({
+    color: 0x9ccff0,
+    transparent: true,
+    opacity: 0.55,
+    depthWrite: false,
+    clippingPlanes: clipPlanes,
+  });
 
-  const box = terrainGeometry();
-  const soil = new Instances(scene, box, soilMat, true);
-  const rock = new Instances(scene, box, rockMat, true);
-  const mossSoil = new Instances(scene, box, mossSoilMat, true);
+  const ground = (mat: THREE.Material | THREE.Material[]) => new Instances(scene, terrainGeometry(), mat, true, true);
+  const soil = ground(soilMat);
+  const rock = ground(rockMat);
+  const mossSoil = ground(mossSoilMat);
   // 면이 모두 같은 재질이면 배열 대신 하나만 줘서 그리기 호출 하나로 끝낸다
-  const clay = new Instances(scene, box, clayMat, true);
-  const litter = new Instances(scene, box, litterMat, true);
+  const clay = ground(clayMat);
+  const litter = ground(litterMat);
   const mossPlate = new Instances(scene, mossPlateGeometry(), mossPlateMat, true);
   const mossClump = new Instances(scene, voxGeometry(mossClumps()), modelMat, true);
   const stem = new Instances(scene, voxGeometry(STEM), modelMat, false);
@@ -156,7 +174,9 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Vox
   const brownShroom = new Instances(scene, voxGeometry(BROWN_MUSHROOM), modelMat, false);
   const dead = LEAF_LITTER.map((_, p) => new Instances(scene, voxGeometry(deadLeaf(p)), modelMat, false));
   const seed = new Instances(scene, voxGeometry(SEED), modelMat, false);
-  const all = [soil, rock, mossSoil, clay, litter, mossPlate, mossClump, stem, leaf, redShroom, brownShroom, ...dead, seed];
+  const drop = new Instances(scene, new THREE.BoxGeometry(DROP_W, DROP_H, DROP_W), dropMat, false);
+  drop.mesh.renderOrder = 1;
+  const all = [soil, rock, mossSoil, clay, litter, mossPlate, mossClump, stem, leaf, redShroom, brownShroom, ...dead, seed, drop];
 
   const water = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), waterMat, INTERIOR);
   water.renderOrder = 1;
@@ -175,6 +195,25 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Vox
     mossClump.visible = on;
   };
   showDetail(false);
+
+  const aoOut = new Float32Array(2);
+  const occ = new Uint8Array(N);
+  /**
+   * 땅 칸 i의 보이는 면 비트 (면 f가 보이면 1 << f, 면 순서는 ao.ts FACE_DIR). 이웃이 속이 비치는 칸이면 보인다.
+   * 단면 바로 뒤 칸(cutD = 칸 중심의 단면 거리가 0~1)은 잘려 나간 쪽 면도 보인다.
+   */
+  function openFaces(T: Uint8Array, i: number, cutD: number, nx: number, nz: number): number {
+    let open =
+      SEE_THROUGH[T[i + 1]] |
+      (SEE_THROUGH[T[i - 1]] << 1) |
+      (SEE_THROUGH[T[i + XZ]] << 2) |
+      (SEE_THROUGH[T[i - XZ]] << 3) |
+      (SEE_THROUGH[T[i + X]] << 4) |
+      (SEE_THROUGH[T[i - X]] << 5);
+    if (cutD > 0 && cutD < 1)
+      for (let f = 0; f < 6; f++) if (cutD + nx * FACE_DIR[f][0] + nz * FACE_DIR[f][2] < 0) open |= 1 << f;
+    return open;
+  }
 
   /** 잎 칸 (x, y, z)에서 가장 가까운 줄기로부터 잎 쪽으로 향하는 수평 방향 (없으면 null) */
   function awayFromStem(T: Uint8Array, x: number, y: number, z: number): [number, number] | null {
@@ -208,10 +247,13 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Vox
   }
 
   return {
-    materials: [...soilMat, ...rockMat, ...mossSoilMat, clayMat, litterMat, modelMat, waterMat],
+    materials: [...soilMat, ...rockMat, ...mossSoilMat, clayMat, litterMat, mossPlateMat, modelMat, waterMat, dropMat],
     rebuild(snap, cut) {
       const T = snap.cells;
       const V = snap.values;
+      const cnx = cut ? cut.nx : 0;
+      const cnz = cut ? cut.nz : 0;
+      fillOcclusion(T, occ, cut, CENTER);
       let nw = 0;
       for (const l of all) l.begin();
       for (let y = 1; y <= TOP; y++)
@@ -227,6 +269,20 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Vox
             const yb = y - 0.5;
             switch (t) {
               case Cell.WATER: {
+                // 받쳐 주는 땅·물이 아래에 없고 옆에도 물이 없으면 떨어지는 빗방울이다
+                const below = T[i - XZ];
+                const pooled =
+                  below === Cell.WATER ||
+                  below === Cell.OUT ||
+                  isGround(below) ||
+                  T[i + 1] === Cell.WATER ||
+                  T[i - 1] === Cell.WATER ||
+                  T[i + X] === Cell.WATER ||
+                  T[i - X] === Cell.WATER;
+                if (!pooled) {
+                  drop.push(wx, y, wz);
+                  continue;
+                }
                 const o = nw++ * 16;
                 waterM[o + 12] = wx;
                 waterM[o + 13] = y;
@@ -236,36 +292,34 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Vox
               case Cell.SOIL:
               case Cell.ROCK:
               case Cell.CLAY: {
-                let show =
-                  SEE_THROUGH[T[i + 1]] === 1 ||
-                  SEE_THROUGH[T[i - 1]] === 1 ||
-                  SEE_THROUGH[T[i + X]] === 1 ||
-                  SEE_THROUGH[T[i - X]] === 1 ||
-                  SEE_THROUGH[T[i + XZ]] === 1 ||
-                  SEE_THROUGH[T[i - XZ]] === 1;
-                if (!show && cut) {
-                  const d = cut.nx * wx + cut.nz * wz;
-                  show = d > -0.2 && d < 1.2;
-                }
-                if (!show) continue;
+                const d = cnx * wx + cnz * wz;
+                const open = openFaces(T, i, d, cnx, cnz);
+                if (!open) continue;
                 const jitter = 1 + (n - 0.5) * CELL_NOISE;
+                let layer: Instances;
                 if (t === Cell.SOIL) {
-                  const layer = T[i + XZ] === Cell.MOSS ? mossSoil : soil;
+                  layer = T[i + XZ] === Cell.MOSS ? mossSoil : soil;
                   layer.push(wx, y, wz);
                   const b = SOIL_BRIGHT[V[i]] * jitter;
                   layer.color(b, b, b);
                 } else {
-                  const layer = t === Cell.ROCK ? rock : clay;
+                  layer = t === Cell.ROCK ? rock : clay;
                   layer.push(wx, y, wz);
                   layer.color(jitter, jitter, jitter);
                 }
+                packAo(occ, i, open, aoOut);
+                layer.ao(aoOut);
                 continue;
               }
               case Cell.DEAD:
                 if (isBuriedLitter(T, i)) {
+                  const d = cnx * wx + cnz * wz;
+                  const open = openFaces(T, i, d, cnx, cnz);
                   const b = 1 + (n - 0.5) * CELL_NOISE;
                   litter.push(wx, y, wz);
                   litter.color(b, b, b);
+                  packAo(occ, i, open, aoOut);
+                  litter.ao(aoOut);
                 } else {
                   dead[Math.floor(hash(x, y, z + 5.3) * 3)].push(wx, yb, wz, hash(x + 2.1, y, z) * TAU);
                 }
