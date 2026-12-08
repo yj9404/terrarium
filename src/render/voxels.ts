@@ -31,12 +31,30 @@ for (const t of [Cell.AIR, Cell.OUT, Cell.WATER, Cell.MOSS, Cell.STEM, Cell.LEAF
 const SOIL_CONTRAST = 2.5;
 const soilShade = (m: number) => Math.min(1, Math.max(0, 0.5 + (m - 0.5) * SOIL_CONTRAST));
 
-const col = new THREE.Color();
-/** 프로토타입 색 공식(sRGB 0~255)을 그대로 쓴다 */
-const rgb = (r: number, g: number, b: number) => col.setRGB(r / 255, g / 255, b / 255, THREE.SRGBColorSpace);
+/**
+ * sRGB 0~255 → 선형 (three.js 작업 색공간). 칸마다 pow를 세 번 부르지 않게 0.25 단위 표로 바꾼다.
+ * 140ms마다 만 칸 넘게 색을 다시 매기므로 휴대폰에서는 이 차이가 프레임 하나를 좌우한다.
+ */
+const LUT_STEP = 4;
+const SRGB_TO_LINEAR = new Float32Array(255 * LUT_STEP + 1);
+for (let k = 0; k < SRGB_TO_LINEAR.length; k++) {
+  const c = k / LUT_STEP / 255;
+  SRGB_TO_LINEAR[k] = c < 0.04045 ? c * 0.0773993808 : Math.pow(c * 0.9478672986 + 0.0521327014, 2.4);
+}
+const lin = (v: number) => SRGB_TO_LINEAR[v <= 0 ? 0 : v >= 255 ? 255 * LUT_STEP : (v * LUT_STEP + 0.5) | 0];
 
-/** v: 흙은 수분, 식물·버섯은 에너지 (0~1) */
-function cellColor(i: number, t: number, v: number): THREE.Color {
+/** 색을 쓸 자리 (instanceColor 배열)와 위치 */
+let out: Float32Array = new Float32Array(0);
+let at = 0;
+/** 프로토타입 색 공식(sRGB 0~255)을 그대로 쓴다 */
+const rgb = (r: number, g: number, b: number) => {
+  out[at] = lin(r);
+  out[at + 1] = lin(g);
+  out[at + 2] = lin(b);
+};
+
+/** v: 흙은 수분, 식물·버섯은 에너지 (0~1). 색은 out[at..at+2]에 쓴다 */
+function cellColor(i: number, t: number, v: number): void {
   const n = NOISE[i];
   switch (t) {
     case Cell.SOIL:
@@ -94,10 +112,12 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Vox
     scene.add(m);
   }
   // instanceColor 버퍼를 미리 만들어 둔다
-  solid.setColorAt(0, col.set(0xffffff));
+  solid.setColorAt(0, new THREE.Color(0xffffff));
   solid.instanceColor!.setUsage(THREE.DynamicDrawUsage);
-
-  const mtx = new THREE.Matrix4();
+  // 행렬은 이동만 있다. InstancedMesh가 처음에 단위 행렬로 채워 두므로 이동 칸(12~14)만 고쳐 쓴다
+  const solidM = solid.instanceMatrix.array as Float32Array;
+  const waterM = water.instanceMatrix.array as Float32Array;
+  const colors = solid.instanceColor!.array as Float32Array;
 
   return {
     materials: [solidMat, waterMat],
@@ -106,15 +126,18 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Vox
       const V = snap.values;
       let ns = 0;
       let nw = 0;
+      out = colors;
       for (let y = 1; y <= TOP; y++)
         for (let z = 1; z < Z - 1; z++)
           for (let x = 1; x < X - 1; x++) {
             const i = idx(x, y, z);
             const t = T[i];
             if (t === Cell.AIR) continue;
-            mtx.makeTranslation(x - CENTER, y, z - CENTER);
             if (t === Cell.WATER) {
-              water.setMatrixAt(nw++, mtx);
+              const o = nw++ * 16;
+              waterM[o + 12] = x - CENTER;
+              waterM[o + 13] = y;
+              waterM[o + 14] = z - CENTER;
               continue;
             }
             let show =
@@ -130,15 +153,25 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Vox
               show = d > -0.2 && d < 1.2;
             }
             if (!show) continue;
-            solid.setMatrixAt(ns, mtx);
-            solid.setColorAt(ns, cellColor(i, t, V[i] / 255));
+            const o = ns * 16;
+            solidM[o + 12] = x - CENTER;
+            solidM[o + 13] = y;
+            solidM[o + 14] = z - CENTER;
+            at = ns * 3;
+            cellColor(i, t, V[i] / 255);
             ns++;
           }
       solid.count = ns;
       water.count = nw;
-      solid.instanceMatrix.needsUpdate = true;
-      solid.instanceColor!.needsUpdate = true;
-      water.instanceMatrix.needsUpdate = true;
+      // 버퍼는 내부 칸 수만큼 크다 (행렬만 7MB). 쓴 앞부분만 GPU에 올린다
+      const upload = (a: THREE.BufferAttribute, n: number) => {
+        a.clearUpdateRanges();
+        a.addUpdateRange(0, Math.max(1, n) * a.itemSize);
+        a.needsUpdate = true;
+      };
+      upload(solid.instanceMatrix, ns);
+      upload(solid.instanceColor!, ns);
+      upload(water.instanceMatrix, nw);
     },
   };
 }
