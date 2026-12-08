@@ -1,5 +1,5 @@
 /**
- * 생물 공통 (SPEC 6절): 걸을 수 있는 칸, 떨어지기, 4방향 이동, 냄새 맡기, 사체.
+ * 생물 공통 (SPEC 6절): 걸을 수 있는 칸, 떨어지기, 4방향 이동, 냄새 맡기, 사체, 물에서 나오기.
  */
 import { CRITTER } from '../params';
 import { Cell, type Critter, TOP, X, XZ, Z, type World, idx } from '../world';
@@ -33,10 +33,20 @@ export function unstick(w: World, c: Critter): void {
   while (c.y < TOP && !walkable(w.type[cellOf(c)])) c.y++;
 }
 
+/** 발을 디딜 수 있는 아래 칸: 빈 칸·씨앗(떨어진다)과 물(물 위에 놓인다)이 아닌 것 */
+const support = (t: number): boolean => t !== AIR && t !== SEED && t !== WATER;
+
+/** i 칸으로 걸어 들어가면 결국 물 위에 놓이는지: 바로 아래가 물이거나, 떨어져 닿는 곳이 물 */
+function leadsToWater(type: Uint8Array, i: number): boolean {
+  let j = i - xz;
+  while (j >= xz && (type[j] === AIR || type[j] === SEED)) j -= xz;
+  return type[j] === WATER;
+}
+
 /**
  * 진행 방향으로 한 칸. 막히면 한 칸 위로 올라갈 수 있으면 오른다.
  * climb이면(거미) 앞이 막혔을 때 벽을 타고 위로 올라간다.
- * 물 위(발밑이 물인 칸)로는 걸어 들어가지 않는다: 물가에서 돌아선다.
+ * 물 위로는 걸어 들어가지 않는다 (바로 아래가 물이거나, 낭떠러지 아래가 물인 칸): 물가에서 돌아선다.
  */
 export function tryMove(w: World, c: Critter, dir: number, climb: boolean): boolean {
   const { type } = w;
@@ -45,13 +55,14 @@ export function tryMove(w: World, c: Critter, dir: number, climb: boolean): bool
   if (nx < 1 || nx > X - 2 || nz < 1 || nz > Z - 2) return false;
   const here = cellOf(c);
   const ahead = idx(nx, c.y, nz);
-  if (walkable(type[ahead]) && type[ahead - xz] !== WATER) {
+  if (walkable(type[ahead]) && !leadsToWater(type, ahead)) {
     c.x = nx;
     c.z = nz;
     return true;
   }
   const headroom = c.y < TOP && walkable(type[here + xz]);
-  if (headroom && walkable(type[ahead + xz]) && type[ahead] !== WATER) {
+  // 오르는 것은 앞 칸이 디딜 만할 때만: 물가에서 물 위 빈 칸으로 '올라서' 떨어지는 일을 막는다
+  if (headroom && walkable(type[ahead + xz]) && support(type[ahead])) {
     c.x = nx;
     c.z = nz;
     c.y++;
@@ -62,6 +73,85 @@ export function tryMove(w: World, c: Critter, dir: number, climb: boolean): bool
     return true;
   }
   return false;
+}
+
+/** 발밑이 물이다 (물 위에 놓임) */
+export const onWater = (w: World, c: Critter): boolean => w.type[cellOf(c) - xz] === WATER;
+
+/** 반경 shoreRange 안에서 가장 가까운 물가(같은 높이나 한 칸 위에 디딜 곳이 있는 칸) 쪽 방향 두 개: 먼 축, 가까운 축. 없으면 null */
+function shoreDirs(w: World, c: Critter): [number, number] | null {
+  const { type } = w;
+  const r = CRITTER.shoreRange;
+  let bestD = Infinity;
+  let bx = 0;
+  let bz = 0;
+  for (let dz = -r; dz <= r; dz++)
+    for (let dx = -r; dx <= r; dx++) {
+      const d = Math.abs(dx) + Math.abs(dz);
+      if (d === 0 || d >= bestD) continue;
+      const x = c.x + dx;
+      const z = c.z + dz;
+      if (x < 1 || x > X - 2 || z < 1 || z > Z - 2) continue;
+      for (let y = c.y; y <= c.y + 1 && y <= TOP; y++) {
+        const i = idx(x, y, z);
+        if (walkable(type[i]) && support(type[i - xz])) {
+          bestD = d;
+          bx = dx;
+          bz = dz;
+          break;
+        }
+      }
+    }
+  if (bestD === Infinity) return null;
+  const xDir = bx > 0 ? 0 : bx < 0 ? 1 : -1;
+  const zDir = bz > 0 ? 2 : bz < 0 ? 3 : -1;
+  return Math.abs(bx) >= Math.abs(bz) ? [xDir, zDir] : [zDir, xDir];
+}
+
+/** 물 위에서 한 칸 헤엄친다: 앞 칸이 걸을 수 있으면 아래가 물이어도 들어가고, 막혔으면 한 칸 위로 오른다 */
+function swim(w: World, c: Critter, dir: number): boolean {
+  if (dir < 0) return false;
+  const { type } = w;
+  const nx = c.x + DX[dir];
+  const nz = c.z + DZ[dir];
+  if (nx < 1 || nx > X - 2 || nz < 1 || nz > Z - 2) return false;
+  const ahead = idx(nx, c.y, nz);
+  if (walkable(type[ahead])) {
+    c.x = nx;
+    c.z = nz;
+    return true;
+  }
+  if (c.y < TOP && walkable(type[cellOf(c) + xz]) && walkable(type[ahead + xz])) {
+    c.x = nx;
+    c.z = nz;
+    c.y++;
+    return true;
+  }
+  return false;
+}
+
+/**
+ * 물 위에 놓인 생물: 그 틱에는 먹거나 사냥하지 않고 가장 가까운 물가로 헤엄친다.
+ * drownTicks 넘게 못 나오면 에너지가 0이 되어 이번 틱 끝에 죽는다 (사체는 낙엽).
+ * 물 위였으면 true
+ */
+export function escapeWater(w: World, c: Critter): boolean {
+  if (!onWater(w, c)) {
+    c.wet = 0;
+    return false;
+  }
+  if (++c.wet > CRITTER.drownTicks) {
+    if (c.e > 0) w.counters.drowned++;
+    c.e = 0;
+    return true;
+  }
+  if (!w.rng.chance(CRITTER.swimChance)) return true;
+  const dirs = shoreDirs(w, c);
+  if (dirs) {
+    if (swim(w, c, dirs[0])) c.dir = dirs[0];
+    else if (swim(w, c, dirs[1])) c.dir = dirs[1];
+  } else if (!swim(w, c, c.dir)) c.dir = w.rng.int(4);
+  return true;
 }
 
 /** 진행하다가 3% 확률로 무작위 방향 */
@@ -119,6 +209,7 @@ export function newCritter(
     maxAge: life.lifeMin + w.rng.next() * life.lifeSpread,
     dir,
     rest: 0,
+    wet: 0,
     eaten: false,
   };
 }

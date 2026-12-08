@@ -14,7 +14,7 @@ import { type Counters, type Critter, type Critters, type Journal, N, type World
 
 /**
  * 형식을 바꾸면 올린다. 버전이 다른 저장은 버리고 새로 시작한다.
- * 2: 식물 4종(셀 타입 12~15), 집계 기록의 새 식물 수, 꽃 핀 수 (SPEC-v2 1절)
+ * 2: 식물 4종(셀 타입 12~15), 집계 기록의 새 식물 수, 꽃 핀 수 (SPEC-v2 1절), 생물이 물 위에 있던 틱과 익사 수
  */
 export const SAVE_VERSION = 2;
 
@@ -23,8 +23,11 @@ const NUTR_SCALE = 255;
 const ENERGY_SCALE = 50;
 const U16_MAX = 65535;
 
-/** 생물 한 마리: [id, x, y, z, e, age, maxAge, dir, rest] */
-type CritterRow = [number, number, number, number, number, number, number, number, number];
+/**
+ * 생물 한 마리: [id, x, y, z, e, age, maxAge, dir, rest, wet]. id는 개체마다 고유하고 불러와도 그대로라
+ * 화면이 따라가던 개체를 이어 따라간다. wet은 나중에 더해서 없으면 0으로 읽는다
+ */
+type CritterRow = [number, number, number, number, number, number, number, number, number, number?];
 
 interface SaveData {
   v: number;
@@ -114,8 +117,8 @@ function unpackEnergy(s: string, dst: Float32Array): void {
 }
 
 // ---------- 생물 ----------
-const toRow = (c: Critter): CritterRow => [c.id, c.x, c.y, c.z, c.e, c.age, c.maxAge, c.dir, c.rest];
-const fromRow = ([id, x, y, z, e, age, maxAge, dir, rest]: CritterRow): Critter => ({
+const toRow = (c: Critter): CritterRow => [c.id, c.x, c.y, c.z, c.e, c.age, c.maxAge, c.dir, c.rest, c.wet];
+const fromRow = ([id, x, y, z, e, age, maxAge, dir, rest, wet = 0]: CritterRow): Critter => ({
   id,
   x,
   y,
@@ -125,6 +128,7 @@ const fromRow = ([id, x, y, z, e, age, maxAge, dir, rest]: CritterRow): Critter 
   maxAge,
   dir,
   rest,
+  wet,
   eaten: false,
 });
 
@@ -194,7 +198,8 @@ export function deserialize(text: string): Loaded | null {
   w.lidOpen = d.lidOpen;
   w.rng = new Rng(0);
   w.rng.state = d.rng;
-  w.counters = d.counters;
+  // 나중에 더한 집계는 빈 세계의 0을 기본값으로 둔다
+  w.counters = { ...w.counters, ...d.counters };
   w.critters = {
     bugs: d.critters.bugs.map(fromRow),
     spiders: d.critters.spiders.map(fromRow),

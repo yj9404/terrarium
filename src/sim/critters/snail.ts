@@ -1,7 +1,7 @@
 /** 달팽이 (SPEC 6절): 밤이나 습할 때 활발하다. 버섯을 가장 좋아하고 꽃·클로버도 먹으며, 껍데기 때문에 거미에게 먹히지 않는다 */
 import { SNAIL } from '../params';
 import { Cell, type Critter, H4, XZ, type World, daylight } from '../world';
-import { cellOf, maybeTurn, reverse, shouldFall, sniff, surfaceSoil, tryMove, unstick } from './common';
+import { cellOf, escapeWater, maybeTurn, reverse, shouldFall, sniff, surfaceSoil, tryMove, unstick } from './common';
 
 const { AIR, MOSS, CLOVER, LEAF, DEAD, FUNG, FLOWER } = Cell;
 const xz = XZ;
@@ -31,7 +31,7 @@ function eat(w: World, n: Critter): void {
 export function snailTick(w: World, n: Critter): void {
   unstick(w, n);
   if (shouldFall(w, n)) n.y--;
-  else {
+  else if (!escapeWater(w, n)) {
     if (n.e < SNAIL.eatBelow && w.rng.chance(SNAIL.eatChance)) eat(w, n);
     const active = daylight(w.tick) < SNAIL.nightBelow || w.humidity > SNAIL.humidMin;
     if (w.rng.chance(active ? SNAIL.moveChanceActive : SNAIL.moveChance)) {

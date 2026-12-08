@@ -2,6 +2,7 @@
  * 세계 → 스냅샷 배열 (셀 타입, 표시값, 생물). Worker와 개발용 bench가 같이 쓴다.
  * 현황(status)과 초당 틱 수는 Worker의 상태라 여기서 다루지 않는다.
  */
+import { BUG, SNAIL, SPIDER, TIME, WORM } from '../sim/params';
 import { Cell, type Critter, Kind, N, type World, isPlant } from '../sim/world';
 import { CRITTER_STRIDE } from './protocol';
 
@@ -18,20 +19,21 @@ export function packCells(w: World): { cells: Uint8Array; values: Uint8Array } {
 }
 
 /**
- * 생물: CRITTER_STRIDE개씩 [id, x, y, z, kind, dir]. 위치는 시뮬레이션 칸 그대로다.
+ * 생물: CRITTER_STRIDE개씩 [id, x, y, z, kind, dir, 배부름 %, 산 날]. 위치는 시뮬레이션 칸 그대로다.
+ * 배부름은 에너지를 그 종의 최대 에너지로 나눈 값이다 (칸 정보 도구와 같은 기준).
  * 이끼·낙엽 칸 안에 선 생물을 그 위에 올려 그리는 일은 화면 쪽(render/critters.ts)이 칸 모양을 보고 정한다.
  */
 export function packCritters(w: World): Int32Array {
   const cr = w.critters;
-  const groups: Array<[Critter[], number]> = [
-    [cr.bugs, Kind.BUG],
-    [cr.spiders, Kind.SPIDER],
-    [cr.snails, Kind.SNAIL],
-    [cr.worms, Kind.WORM],
+  const groups: Array<[Critter[], number, number]> = [
+    [cr.bugs, Kind.BUG, BUG.maxEnergy],
+    [cr.spiders, Kind.SPIDER, SPIDER.maxEnergy],
+    [cr.snails, Kind.SNAIL, SNAIL.maxEnergy],
+    [cr.worms, Kind.WORM, WORM.maxEnergy],
   ];
   const critters = new Int32Array(groups.reduce((n, [list]) => n + list.length, 0) * CRITTER_STRIDE);
   let o = 0;
-  for (const [list, kind] of groups)
+  for (const [list, kind, maxEnergy] of groups)
     for (const c of list) {
       critters[o++] = c.id;
       critters[o++] = c.x;
@@ -39,6 +41,8 @@ export function packCritters(w: World): Int32Array {
       critters[o++] = c.z;
       critters[o++] = kind;
       critters[o++] = c.dir;
+      critters[o++] = Math.round(Math.max(0, Math.min(1, c.e / maxEnergy)) * 100);
+      critters[o++] = Math.floor(c.age / TIME.dayTicks);
     }
   return critters;
 }

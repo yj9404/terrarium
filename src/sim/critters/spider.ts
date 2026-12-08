@@ -4,7 +4,7 @@
  */
 import { SPIDER } from '../params';
 import { type Critter, H4, type World } from '../world';
-import { cellOf, maybeTurn, reverse, shouldFall, tryMove, unstick, walkable } from './common';
+import { cellOf, escapeWater, maybeTurn, reverse, shouldFall, tryMove, unstick, walkable } from './common';
 
 function nearestBug(w: World, s: Critter): Critter | null {
   let best: Critter | null = null;
@@ -37,7 +37,9 @@ function axisDirs(dx: number, dz: number): [number, number] {
 export function spiderTick(w: World, s: Critter): void {
   unstick(w, s);
   if (shouldFall(w, s) && !clinging(w, s)) s.y--;
-  else if (w.rng.chance(SPIDER.moveChance)) {
+  else if (escapeWater(w, s)) {
+    // 물 위에서는 사냥하지 않고 물가로 간다
+  } else if (w.rng.chance(SPIDER.moveChance)) {
     let dir = s.dir;
     let detour = -1;
     if (s.rest > 0) s.rest--;

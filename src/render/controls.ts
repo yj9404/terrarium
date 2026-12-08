@@ -1,6 +1,6 @@
 /**
  * 카메라와 조작 (SPEC 8절): 회전·확대(OrbitControls), 90° 스냅, 아이소메트릭/원근 전환,
- * 도트 배율, 단면 보기.
+ * 도트 배율, 단면 보기, 개체 따라가기(SPEC-v2 3절).
  */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -25,6 +25,13 @@ const ROTATE_SPEED = 0.5;
 /** 단면 축을 바꾸기 전에 두 축 성분이 이만큼은 벌어져야 한다 */
 const CUT_HYSTERESIS = 0.08;
 const UP = new THREE.Vector3(0, 1, 0);
+/** 따라가기: 프레임마다 개체까지 남은 거리의 이만큼 다가간다 */
+const FOLLOW_EASE = 0.15;
+/** 따라가기를 시작하면 이 배율(직교 줌)·거리(원근)까지 확대한다. 이미 더 가까우면 그대로 둔다 */
+const FOLLOW_ZOOM = 4;
+const FOLLOW_DISTANCE = 45;
+/** 확대는 시작하고 이 프레임 수 동안만 한다. 그 뒤 사용자가 휠로 바꾼 배율은 건드리지 않는다 */
+const FOLLOW_ZOOM_FRAMES = 40;
 
 export interface CutPlane {
   nx: number;
@@ -44,6 +51,11 @@ export interface ViewControls {
   update(): boolean;
   /** 화면 가운데(회전 중심) 칸 한 변이 그리는 해상도로 몇 픽셀인지. 세부 모델 LOD에 쓴다 */
   cellPixels(): number;
+  /**
+   * 따라가기: 개체 위치(장면 좌표)를 매 프레임 주면 회전 중심을 그쪽으로 옮겨 화면 가운데에 두고, 처음에는 확대한다.
+   * null이면 그만 따라간다 (카메라는 그 자리에 둔다). start는 새 개체를 따라가기 시작할 때 true
+   */
+  follow(p: THREE.Vector3 | null, start?: boolean): void;
 }
 
 export function createControls(
@@ -64,6 +76,9 @@ export function createControls(
   let orbit = makeOrbit();
   let pixelScale: PixelScale = 2;
   let snapTarget: number | null = null;
+  const followAt = new THREE.Vector3();
+  let following = false;
+  let zoomFrames = 0;
 
   const clip = new THREE.Plane(new THREE.Vector3(1, 0, 0), 0);
   let cutOn = false;
@@ -144,6 +159,26 @@ export function createControls(
     if (Math.abs(delta) < SNAP_DONE) snapTarget = null;
   }
 
+  const shift = new THREE.Vector3();
+  function stepFollow(): void {
+    if (!following) return;
+    shift.copy(followAt).sub(orbit.target).multiplyScalar(FOLLOW_EASE);
+    orbit.target.add(shift);
+    camera.position.add(shift);
+    if (zoomFrames <= 0) return;
+    zoomFrames--;
+    if (camera === ortho) {
+      if (ortho.zoom < FOLLOW_ZOOM) {
+        ortho.zoom += (FOLLOW_ZOOM - ortho.zoom) * FOLLOW_EASE;
+        ortho.updateProjectionMatrix();
+      }
+    } else {
+      const offset = camera.position.clone().sub(orbit.target);
+      const d = offset.length();
+      if (d > FOLLOW_DISTANCE) camera.position.copy(orbit.target).add(offset.setLength(d + (FOLLOW_DISTANCE - d) * FOLLOW_EASE));
+    }
+  }
+
   return {
     get camera() {
       return camera;
@@ -192,8 +227,15 @@ export function createControls(
       if (camera === ortho) return (h * ortho.zoom) / (ortho.top - ortho.bottom);
       return h / (2 * camera.position.distanceTo(orbit.target) * TAN_HALF_FOV);
     },
+    follow(p, start = false) {
+      following = p !== null;
+      if (p) followAt.copy(p);
+      if (start) zoomFrames = FOLLOW_ZOOM_FRAMES;
+      if (!p) zoomFrames = 0;
+    },
     update() {
       stepSnap();
+      stepFollow();
       orbit.update();
       return cutOn ? updateClip() : false;
     },

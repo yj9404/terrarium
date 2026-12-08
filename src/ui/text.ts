@@ -1,6 +1,6 @@
 /** 화면에 쓰는 문장. 시뮬레이션은 사실(숫자·종류)만 넘기고 문장은 여기서 만든다 */
 import type { CellInfo } from '../sim/tools';
-import { Cell, type Flora, type LogEvent, type Species, type Tool } from '../sim/world';
+import { Cell, type Flora, Kind, type LogEvent, type Species, type Tool } from '../sim/world';
 
 export const CELL_NAMES: Record<number, string> = {
   [Cell.AIR]: '빈 공간',
@@ -31,6 +31,14 @@ export const SPECIES_NAMES: Record<Species | Flora, string> = {
   ferns: '고사리',
   succulents: '다육',
   clover: '클로버',
+};
+
+/** 스냅샷의 생물 종류(Kind) → 이름 */
+export const KIND_NAMES: Record<number, string> = {
+  [Kind.BUG]: '쥐며느리',
+  [Kind.SPIDER]: '거미',
+  [Kind.SNAIL]: '달팽이',
+  [Kind.WORM]: '지렁이',
 };
 
 export const TOOL_NAMES: Record<Tool | 'look', string> = {
@@ -83,6 +91,17 @@ export function eventText(e: LogEvent): string {
     case 'away':
       return e.days >= 1 ? `자리를 비운 사이 ${Math.round(e.days)}일이 흘렀습니다` : '자리를 비운 사이 하루가 채 지나지 않았습니다';
   }
+}
+
+/** 따라가는 개체 이름표: 이름, 배부름, 산 날 (칸 정보 도구와 같은 말) */
+export function tagText(kind: number, fullness: number, days: number): string {
+  return `${KIND_NAMES[kind] ?? '생물'} · 배부름 ${fullness}% · ${days}일 삶`;
+}
+
+/** 따라가던 개체가 죽었을 때 */
+export function deathText(kind: number): string {
+  const name = KIND_NAMES[kind] ?? '생물';
+  return `${name}${subject(name)} 생을 마쳤습니다`;
 }
 
 /** 사라짐 같은 큰 사건은 일지에서 눈에 띄게 */

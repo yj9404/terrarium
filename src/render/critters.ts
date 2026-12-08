@@ -6,6 +6,7 @@
  * 단면은 재질의 clipping 대신 개체마다 처리한다: 잘린 쪽 생물은 숨기고,
  * 흙 속 지렁이는 단면 뒤 몇 칸까지 단면 앞으로 끌어내 개미 관찰통처럼 보이게 한다.
  * 모델은 CRITTER_SCALE로 줄여 그리고, 걷는 생물 발밑에는 반투명한 둥근 그림자를 깐다.
+ * 따라가기(SPEC-v2 3절)를 위해 개체 id로 지금 위치와 이름표 정보를 찾고, 화면에서 누른 곳의 개체를 고를 수 있다.
  */
 import * as THREE from 'three';
 import { Cell, Kind, TOP, XZ, idx } from '../sim/world';
@@ -63,6 +64,7 @@ const DIR_YAW = [Math.PI / 2, -Math.PI / 2, 0, Math.PI];
 const SIDES = [1, -1] as const;
 
 interface Track {
+  id: number;
   fx: number;
   fy: number;
   fz: number;
@@ -77,11 +79,29 @@ interface Track {
   phase: number;
   /** 지렁이: 지나온 자리 [x, y, z, …], 최근 것부터 */
   trail: number[];
+  /** 이름표: 배부름(0~100 %)과 산 날 */
+  fullness: number;
+  days: number;
 }
+
+/** 이름표에 쓰는 개체 정보 */
+export interface CritterInfo {
+  kind: number;
+  fullness: number;
+  days: number;
+}
+
+/** 화면에서 누른 곳과 개체 사이가 이 거리(CSS px) 안이면 그 개체를 고른다 */
+const PICK_RADIUS = 28;
 
 export interface CritterLayer {
   setSnapshot(snap: Snapshot, now: number): void;
   update(now: number): void;
+  /** 개체 id의 지금 그리는 위치(장면 좌표, 몸 바닥)를 out에 넣는다. 그런 개체가 없으면 false */
+  locate(id: number, out: THREE.Vector3): boolean;
+  info(id: number): CritterInfo | null;
+  /** 화면 좌표(client px)에서 가장 가까운, 지난 프레임에 보인 개체 id. 없으면 null */
+  pick(camera: THREE.Camera, canvas: HTMLCanvasElement, clientX: number, clientY: number): number | null;
 }
 
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -133,6 +153,16 @@ export function createCritters(scene: THREE.Scene, clipPlanes: readonly THREE.Pl
 
   let tracks = new Map<number, Track>();
   let order: Track[] = [];
+  /** 지난 프레임에 그린 개체와 그 위치 (단면에 가려진 개체는 없다). 고르기에 쓴다 */
+  const shown = new Map<number, THREE.Vector3>();
+  const pool: THREE.Vector3[] = [];
+  let poolUsed = 0;
+  const markShown = (id: number, p: THREE.Vector3) => {
+    const v = pool[poolUsed] ?? (pool[poolUsed] = new THREE.Vector3());
+    poolUsed++;
+    shown.set(id, v.copy(p));
+  };
+  const projected = new THREE.Vector3();
   let since = 0;
   let lastUpdate = 0;
   const m1 = new THREE.Matrix4();
@@ -262,6 +292,7 @@ export function createCritters(scene: THREE.Scene, clipPlanes: readonly THREE.Pl
         const dz = tz - fz;
         const goal = Math.abs(dx) + Math.abs(dz) > 1e-3 ? Math.atan2(dx, dz) : (prev?.goal ?? DIR_YAW[C[o + 5]]);
         const t: Track = {
+          id,
           fx,
           fy,
           fz,
@@ -273,6 +304,8 @@ export function createCritters(scene: THREE.Scene, clipPlanes: readonly THREE.Pl
           goal,
           phase: prev?.phase ?? ((id * 0.618) % 1) * Math.PI * 2,
           trail,
+          fullness: C[o + 6],
+          days: C[o + 7],
         };
         next.set(id, t);
         order.push(t);
@@ -287,16 +320,23 @@ export function createCritters(scene: THREE.Scene, clipPlanes: readonly THREE.Pl
       const time = now / 1000;
       const cut = clipPlanes[0];
       for (const l of all) l.begin();
+      shown.clear();
+      poolUsed = 0;
       for (const t of order) {
         current(t, a, pos);
         if (t.yaw !== t.goal) t.yaw = Math.abs(t.goal - t.yaw) < 1e-3 ? t.goal : t.yaw + wrap(t.goal - t.yaw) * turn;
         const yaw = t.yaw;
         if (t.kind === Kind.WORM) {
           // 흙 속이라 단면이 없으면 어차피 안 보인다
-          if (cut) drawWorm(t, cut, time);
+          if (cut) {
+            const before = wormHead.n;
+            drawWorm(t, cut, time);
+            if (wormHead.n > before) markShown(t.id, segs[0]);
+          }
           continue;
         }
         if (cut && cut.distanceToPoint(pos) < 0) continue;
+        markShown(t.id, pos);
         const moving = a < 1 && Math.abs(t.tx - t.fx) + Math.abs(t.tz - t.fz) + Math.abs(t.ty - t.fy) > 0.01;
         const ph = t.phase;
         const sin = Math.sin(yaw);
@@ -329,6 +369,36 @@ export function createCritters(scene: THREE.Scene, clipPlanes: readonly THREE.Pl
         }
       }
       for (const l of all) l.end();
+    },
+    locate(id, out) {
+      const t = tracks.get(id);
+      if (!t) return false;
+      // 단면 앞으로 끌어낸 지렁이는 그린 자리를 따른다
+      const drawn = shown.get(id);
+      if (drawn) out.copy(drawn);
+      else current(t, Math.min(1, (lastUpdate - since) / SNAPSHOT_INTERVAL), out);
+      return true;
+    },
+    info(id) {
+      const t = tracks.get(id);
+      return t ? { kind: t.kind, fullness: t.fullness, days: t.days } : null;
+    },
+    pick(camera, canvas, clientX, clientY) {
+      const r = canvas.getBoundingClientRect();
+      let best: number | null = null;
+      let bestD = PICK_RADIUS * PICK_RADIUS;
+      for (const [id, p] of shown) {
+        projected.copy(p).project(camera);
+        if (projected.z < -1 || projected.z > 1) continue;
+        const sx = r.left + ((projected.x + 1) / 2) * r.width;
+        const sy = r.top + ((1 - projected.y) / 2) * r.height;
+        const d = (sx - clientX) ** 2 + (sy - clientY) ** 2;
+        if (d < bestD) {
+          bestD = d;
+          best = id;
+        }
+      }
+      return best;
     },
   };
 }

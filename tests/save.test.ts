@@ -48,6 +48,19 @@ describe('저장과 불러오기', () => {
     expect(Math.abs(waterTotal(l) - waterTotal(w))).toBeLessThan(1e-6);
   });
 
+  it('생물 id는 개체마다 다르고, 불러온 뒤 태어나는 새끼도 겹치지 않는 id를 받는다', () => {
+    const w = dayOld(4);
+    const ids = (x: World) => [...x.critters.bugs, ...x.critters.spiders, ...x.critters.snails, ...x.critters.worms].map((c) => c.id);
+    const before = ids(w);
+    expect(new Set(before).size).toBe(before.length);
+    const l = deserialize(serialize(w, 0))!.world;
+    expect(ids(l)).toEqual(before);
+    run(l, TIME.dayTicks);
+    const after = ids(l);
+    expect(new Set(after).size).toBe(after.length);
+    for (const id of after) if (!before.includes(id)) expect(id).toBeGreaterThanOrEqual(w.critters.nextId);
+  }, 60_000);
+
   it('불러온 세계는 같은 저장에서 늘 같게 흘러가고, 뚜껑을 닫은 채 물 총량을 지킨다', () => {
     const text = serialize(dayOld(5), 0);
     const a = deserialize(text)!.world;

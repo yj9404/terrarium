@@ -2,23 +2,25 @@
  * 렌더 bench (개발용, bench.html). 시드를 고정한 세계를 며칠 돌리고 쥐며느리를 상한(700) 근처까지 채운 뒤,
  * 미리 만든 스냅샷을 140ms마다 바꿔 끼우며 실제 화면과 같은 순서로 갱신·그리기를 잰다.
  * 시뮬레이션 계산은 측정 전에 끝내 두므로 숫자에는 렌더 쪽 비용만 들어간다.
+ * ?flowers=N: 줄기 끝 N개를 꽃으로 바꿔 둔다. ?view와 같이 쓰면 첫 꽃을 화면 가운데에 두고 본다 (꽃 모델 확인용).
  */
 import * as THREE from 'three';
 import { createControls } from '../render/controls';
 import { createCritters } from '../render/critters';
-import { createStage } from '../render/scene';
+import { CENTER, createStage } from '../render/scene';
 import { createVoxels } from '../render/voxels';
-import { BUG, TIME } from '../sim/params';
+import { BUG, FLOWER, TIME } from '../sim/params';
 import { newWorld } from '../sim/setup';
 import { step } from '../sim/step';
 import { applyTool } from '../sim/tools';
-import { X, Z } from '../sim/world';
+import { Cell, N, X, XZ, Z, type World } from '../sim/world';
 import { SNAPSHOT_INTERVAL, type Snapshot } from '../worker/protocol';
 import { packCells, packCritters } from '../worker/snapshot';
 
 const params = new URLSearchParams(location.search);
 const DAYS = Number(params.get('days') ?? 20);
 const SEED = Number(params.get('seed') ?? 1);
+const FLOWERS = Number(params.get('flowers') ?? 0);
 /** 반복 재생할 스냅샷 수와 스냅샷 사이 틱 수 (1× 속도 15틱/초 × 140ms ≈ 2틱) */
 const FRAMES = 30;
 const TICKS_PER_FRAME = 2;
@@ -40,6 +42,18 @@ const yieldTask = () =>
     channel.port2.postMessage(0);
   });
 
+/** 줄기 끝(위가 줄기가 아니고 아래가 줄기인 칸) n개를 꽃으로 바꾼다. 바꾼 칸 [x, y, z] 목록 */
+function forceFlowers(w: World, n: number): Array<[number, number, number]> {
+  const out: Array<[number, number, number]> = [];
+  for (let i = XZ; i < N - XZ && out.length < n; i++) {
+    if (w.type[i] !== Cell.STEM || w.type[i + XZ] === Cell.STEM || w.type[i - XZ] !== Cell.STEM) continue;
+    w.type[i] = Cell.FLOWER;
+    w.energy[i] = FLOWER.bloomDaysMin + FLOWER.bloomDaysSpread;
+    out.push([i % X, Math.floor(i / XZ), Math.floor(i / X) % Z]);
+  }
+  return out;
+}
+
 /** top-level await를 쓰지 않는다: 모듈 평가가 끝나지 않으면 페이지가 계속 '불러오는 중'으로 남는다 */
 async function main(): Promise<void> {
   // ---------- 세계 준비 ----------
@@ -52,6 +66,7 @@ async function main(): Promise<void> {
     log(`세계를 돌리는 중… ${d + 1}/${DAYS}일`);
     await yieldTask();
   }
+  const flowers = forceFlowers(w, FLOWERS);
   /** 쥐며느리를 상한까지 채운다. 도구와 같은 규칙으로 놓으므로 설 수 있는 자리에만 들어간다 */
   function topUp(): void {
     for (let k = 0; k < 20000 && w.critters.bugs.length < BUG.cap; k++) {
@@ -211,7 +226,11 @@ async function main(): Promise<void> {
     cam.zoom = Number(params.get('zoom') ?? 1);
     cam.updateProjectionMatrix();
     view.setCut(params.has('cut'));
-    log('구경 모드');
+    log(flowers.length ? `구경 모드 · 꽃 ${flowers.length}송이` : '구경 모드');
+    if (flowers.length) {
+      const [fx, fy, fz] = flowers[Number(params.get('pick') ?? 0) % flowers.length];
+      view.follow(new THREE.Vector3(fx - CENTER, fy, fz - CENTER), true);
+    }
     let f = 0;
     let lastSnap = -Infinity;
     const loop = (now: number) => {

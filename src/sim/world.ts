@@ -154,6 +154,8 @@ export interface Counters {
   hunts: number;
   /** 꽃이 핀 수 */
   blooms: number;
+  /** 물 위에서 물가를 찾지 못해 죽은 생물 수 (deaths에도 들어간다) */
+  drowned: number;
   /** 종별로 태어난 새끼 수와 죽은 수 (잡아먹힘 포함) */
   births: Record<Species, number>;
   deaths: Record<Species, number>;
@@ -175,6 +177,8 @@ export interface Critter {
   dir: number;
   /** 거미: 길이 막혀 사냥을 쉬는 남은 틱 */
   rest: number;
+  /** 물 위(발밑이 물)에 이어서 있던 틱. 물가에 닿으면 0 */
+  wet: number;
   /** 잡아먹혀 이번 틱에 빠질 개체 */
   eaten: boolean;
 }
@@ -294,6 +298,7 @@ export function createWorld(seed: number): World {
       fungi: 0,
       hunts: 0,
       blooms: 0,
+      drowned: 0,
       births: { bugs: 0, spiders: 0, snails: 0, worms: 0 },
       deaths: { bugs: 0, spiders: 0, snails: 0, worms: 0 },
     },

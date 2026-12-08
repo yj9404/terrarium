@@ -513,3 +513,26 @@ button[aria-expanded='true'] {
     transition: none !important;
   }
 }
+
+/* 따라가는 개체 이름표 (SPEC-v2 3절): 개체 머리 위에 붙어 다닌다 */
+.tag {
+  position: fixed;
+  left: 0;
+  top: 0;
+  margin: 0;
+  padding: 3px 10px;
+  border-radius: 10px;
+  background: var(--glass);
+  border: 1px solid var(--glass-line);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: var(--ink);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  will-change: transform;
+}
+.tag[hidden] {
+  display: none;
+}

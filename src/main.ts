@@ -1,4 +1,5 @@
 import '@fontsource/gowun-batang/700.css';
+import * as THREE from 'three';
 import './style.css';
 import { createControls, type PixelScale, type Projection } from './render/controls';
 import { createCritters } from './render/critters';
@@ -9,9 +10,10 @@ import { TIME } from './sim/params';
 import { type Tool, daylight, morningTick } from './sim/world';
 import { ICONS } from './ui/icons';
 import { $, segmented, toggle } from './ui/panel';
+import { createNameTag } from './ui/nametag';
 import { createStatus } from './ui/status';
 import { readSave, writeSave } from './ui/storage';
-import { TOOL_NAMES, infoText } from './ui/text';
+import { TOOL_NAMES, deathText, infoText, tagText } from './ui/text';
 import type { FromWorker, Snapshot, ToWorker } from './worker/protocol';
 
 /** 복셀 재구성은 이 간격(ms) 이상 벌어지게 한다 */
@@ -29,6 +31,8 @@ const TAP_TIME = 450;
 const HOVER_INTERVAL = 120;
 /** 처음부터 버튼은 이 시간(ms) 안에 한 번 더 눌러야 한다 */
 const RESET_CONFIRM = 3000;
+/** 이름표는 개체 몸 바닥에서 이만큼(칸) 위에 붙인다 */
+const TAG_LIFT = 1.2;
 /** 이 폭 이상이면 현황 패널을 처음부터 펼쳐 둔다 */
 const PANEL_OPEN_MIN_WIDTH = 1000;
 
@@ -137,6 +141,7 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
   snap = m;
   dirty = true;
   critters.setSnapshot(m, performance.now());
+  refreshFollow();
   msg.hidden = true;
   dayEl.textContent = `Day ${Math.floor(m.tick / TIME.dayTicks) + 1}`;
   phaseEl.textContent = phaseName(m.tick, daylight(m.tick));
@@ -246,7 +251,50 @@ reset.addEventListener('click', () => {
   }, RESET_CONFIRM);
 });
 
-// ---------- 상자 누르기: 도구 쓰기와 칸 정보 ----------
+// ---------- 따라가기 (SPEC-v2 3절): 개체 id로 쫓는다 ----------
+const tag = createNameTag(document.body);
+let followId: number | null = null;
+/** 따라가던 개체의 마지막 종류: 스냅샷에서 사라지면(죽거나 먹힘) 안내에 쓴다 */
+let followKind = 0;
+const followAt = new THREE.Vector3();
+const tagAt = new THREE.Vector3();
+
+function startFollow(id: number): void {
+  const i = critters.info(id);
+  if (!i) return;
+  followId = id;
+  followKind = i.kind;
+  tag.setText(tagText(i.kind, i.fullness, i.days));
+  if (critters.locate(id, followAt)) view.follow(followAt, true);
+}
+function stopFollow(): void {
+  if (followId === null) return;
+  followId = null;
+  view.follow(null);
+  tag.hide();
+}
+/** 스냅샷이 올 때: 이름표 글자를 바꾸고, 개체가 사라졌으면 안내하고 놓는다 */
+function refreshFollow(): void {
+  if (followId === null) return;
+  const i = critters.info(followId);
+  if (!i) {
+    showInfo(deathText(followKind));
+    stopFollow();
+    return;
+  }
+  tag.setText(tagText(i.kind, i.fullness, i.days));
+}
+/** 매 프레임: 카메라 중심을 개체로 옮기고 이름표를 머리 위에 둔다 */
+function followFrame(): void {
+  if (followId === null || !critters.locate(followId, followAt)) return;
+  view.follow(followAt);
+  tagAt.copy(followAt).setY(followAt.y + TAG_LIFT).project(view.camera);
+  if (tagAt.z < -1 || tagAt.z > 1) return tag.hide();
+  const r = canvas.getBoundingClientRect();
+  tag.place(r.left + ((tagAt.x + 1) / 2) * r.width, r.top + ((1 - tagAt.y) / 2) * r.height);
+}
+
+// ---------- 상자 누르기: 도구 쓰기, 칸 정보, 따라가기 ----------
 function cellAt(clientX: number, clientY: number) {
   return snap ? pickCell(snap.cells, view.camera, canvas, clientX, clientY, view.cutPlane()) : null;
 }
@@ -262,6 +310,12 @@ canvas.addEventListener('pointerup', (e) => {
   const tap = Math.hypot(e.clientX - down.x, e.clientY - down.y) < TAP_MOVE && performance.now() - down.t < TAP_TIME;
   down = null;
   if (!tap) return;
+  if (tool === 'look') {
+    // 생물을 누르면 따라가고, 빈 곳을 누르면 놓는다
+    const id = critters.pick(view.camera, canvas, e.clientX, e.clientY);
+    if (id !== null) return startFollow(id);
+    stopFollow();
+  }
   const hit = cellAt(e.clientX, e.clientY);
   if (!hit) return;
   if (tool === 'look') ask(hit.x, hit.y, hit.z);
@@ -269,6 +323,8 @@ canvas.addEventListener('pointerup', (e) => {
 });
 let lastHover = 0;
 canvas.addEventListener('pointermove', (e) => {
+  // 끌어서 돌리거나 옮기면 따라가기를 놓는다
+  if (down && e.buttons !== 0 && Math.hypot(e.clientX - down.x, e.clientY - down.y) >= TAP_MOVE) stopFollow();
   if (e.pointerType !== 'mouse' || e.buttons !== 0 || performance.now() - lastHover < HOVER_INTERVAL) return;
   lastHover = performance.now();
   const hit = cellAt(e.clientX, e.clientY);
@@ -286,6 +342,8 @@ let frames = 0;
 let fpsSince = performance.now();
 
 function frame(now: number): void {
+  critters.update(now);
+  followFrame();
   if (view.update()) dirty = true;
   voxels.setDetail(view.cellPixels());
   if (snap && dirty && now - lastBuild > REBUILD_INTERVAL) {
@@ -293,7 +351,6 @@ function frame(now: number): void {
     dirty = false;
     lastBuild = now;
   }
-  critters.update(now);
   if (snap) applySky(snap.tick);
   stage.renderer.render(stage.scene, view.camera);
 
