@@ -20,6 +20,8 @@ const QUARTER = Math.PI / 2;
 const SNAP_EASE = 0.18;
 const SNAP_DONE = 0.0015;
 const MAX_DEVICE_RATIO = 2;
+/** 끌어서 돌리는 감도 (OrbitControls 기본값 1의 절반). 마우스·터치 모두 이 값을 쓴다 */
+const ROTATE_SPEED = 0.5;
 /** 단면 축을 바꾸기 전에 두 축 성분이 이만큼은 벌어져야 한다 */
 const CUT_HYSTERESIS = 0.08;
 const UP = new THREE.Vector3(0, 1, 0);
@@ -72,6 +74,7 @@ export function createControls(
     c.target.copy(target);
     c.enableDamping = true;
     c.dampingFactor = 0.12;
+    c.rotateSpeed = ROTATE_SPEED;
     c.minPolarAngle = 0.15;
     c.maxPolarAngle = Math.PI / 2 + 0.2;
     c.minDistance = 30;

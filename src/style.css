@@ -109,20 +109,15 @@ body {
 .clock .day {
   display: flex;
   align-items: baseline;
-  gap: 10px;
+  gap: 8px;
 }
 .clock b {
   font-size: clamp(26px, 4vw, 34px);
   line-height: 1.1;
 }
-.clock #phase {
+.clock #phase,
+.clock .dot {
   font-size: 15px;
-  color: var(--mute);
-  transition: color var(--ease);
-}
-.clock .lede {
-  max-width: 22em;
-  font: 13px/1.45 var(--sans);
   color: var(--mute);
   transition: color var(--ease);
 }
@@ -501,11 +496,8 @@ button[aria-expanded='true'] {
     padding: 0 2px 0 4px;
   }
 }
-/* 좁은 화면: 패널은 위쪽 전체 폭 시트, 설명 한 줄은 숨긴다 */
+/* 좁은 화면: 패널은 위쪽 전체 폭 시트 */
 @media (max-width: 640px) {
-  .clock .lede {
-    display: none;
-  }
   .panel {
     left: max(8px, env(safe-area-inset-left));
     right: max(8px, env(safe-area-inset-right));

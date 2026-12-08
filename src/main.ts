@@ -61,11 +61,11 @@ const phaseEl = $('phase');
 let shownDl = -1;
 
 function phaseName(tick: number, dl: number): string {
-  if (dl <= 0) return '밤';
-  if (dl >= TWILIGHT_BELOW) return '낮';
+  if (dl <= 0) return 'Night';
+  if (dl >= TWILIGHT_BELOW) return 'Day';
   // 하루의 앞 1/4과 뒤 1/4은 해가 오르는 쪽
   const p = (tick % TIME.dayTicks) / TIME.dayTicks;
-  return p < 0.25 || p > 0.75 ? '아침' : '저녁';
+  return p < 0.25 || p > 0.75 ? 'Morning' : 'Evening';
 }
 
 function applySky(tick: number): void {
@@ -138,7 +138,7 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
   dirty = true;
   critters.setSnapshot(m, performance.now());
   msg.hidden = true;
-  dayEl.textContent = `${Math.floor(m.tick / TIME.dayTicks) + 1}일차`;
+  dayEl.textContent = `Day ${Math.floor(m.tick / TIME.dayTicks) + 1}`;
   phaseEl.textContent = phaseName(m.tick, daylight(m.tick));
   if (m.status) {
     status.update(m.status);
