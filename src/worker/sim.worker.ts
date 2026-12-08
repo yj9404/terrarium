@@ -9,8 +9,9 @@ import { catchUpTicks, deserialize, serialize } from '../sim/save';
 import { newWorld } from '../sim/setup';
 import { step } from '../sim/step';
 import { applyTool, inspect, setLid } from '../sim/tools';
-import { Cell, type Critter, Kind, N, TOP, type World, idx, isPlant } from '../sim/world';
-import { CRITTER_STRIDE, type FromWorker, SNAPSHOT_INTERVAL, type Snapshot, type Status, type ToWorker } from './protocol';
+import type { World } from '../sim/world';
+import { type FromWorker, SNAPSHOT_INTERVAL, type Snapshot, type Status, type ToWorker } from './protocol';
+import { packCells, packCritters } from './snapshot';
 
 const LOOP_INTERVAL = 8;
 /** 한 번의 루프에서 계산에 쓰는 최대 시간(ms). 느린 기기에서 메시지 처리가 밀리지 않게 한다 */
@@ -55,43 +56,9 @@ let skipping = false;
 let lastCatchUpPost = 0;
 let lastSave = performance.now();
 
-/**
- * 걷는 생물은 이끼·낙엽·잎·씨앗 칸 안에도 설 수 있는데, 그 칸은 상자로 그려져 생물을 가린다.
- * 화면에는 그 더미 위 첫 빈 칸에 올려 보인다 (시뮬레이션 위치는 그대로).
- */
-function shownY(w: World, c: Critter): number {
-  let y = c.y;
-  while (y < TOP && w.type[idx(c.x, y, c.z)] !== Cell.AIR && w.type[idx(c.x, y, c.z)] !== Cell.WATER) y++;
-  return y;
-}
-
 function buildSnapshot(w: World): Snapshot {
-  const cells = w.type.slice();
-  const values = new Uint8Array(N);
-  for (let i = 0; i < N; i++) {
-    const t = cells[i];
-    const v = t === Cell.SOIL ? w.moist[i] : isPlant(t) || t === Cell.FUNG ? w.energy[i] : 0;
-    values[i] = v <= 0 ? 0 : v >= 1 ? 255 : (v * 255) | 0;
-  }
-  const cr = w.critters;
-  const groups: Array<[Critter[], number]> = [
-    [cr.bugs, Kind.BUG],
-    [cr.spiders, Kind.SPIDER],
-    [cr.snails, Kind.SNAIL],
-    [cr.worms, Kind.WORM],
-  ];
-  const critters = new Int32Array(groups.reduce((n, [list]) => n + list.length, 0) * CRITTER_STRIDE);
-  let o = 0;
-  for (const [list, kind] of groups)
-    for (const c of list) {
-      critters[o++] = c.id;
-      critters[o++] = c.x;
-      critters[o++] = kind === Kind.WORM ? c.y : shownY(w, c);
-      critters[o++] = c.z;
-      critters[o++] = kind;
-      critters[o++] = c.dir;
-    }
-  return { type: 'snapshot', tick: w.tick, cells, values, critters, tps, status: buildStatus(w) };
+  const { cells, values } = packCells(w);
+  return { type: 'snapshot', tick: w.tick, cells, values, critters: packCritters(w), tps, status: buildStatus(w) };
 }
 
 /** 기록이나 일지가 바뀌었을 때만 현황을 싣는다 */

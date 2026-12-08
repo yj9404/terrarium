@@ -1,0 +1,124 @@
+/**
+ * 개수가 매번 바뀌는 InstancedMesh. 스냅샷마다 처음부터 채우고(begin → push… → end), 모자라면 두 배로 늘린다.
+ * 칸 종류마다 상한(내부 칸 수 11만)만큼 미리 잡으면 행렬만 종류당 7MB라 필요한 만큼만 쓴다.
+ */
+import * as THREE from 'three';
+
+const START = 256;
+
+export class Instances {
+  mesh: THREE.InstancedMesh;
+  /** 이번에 채운 개수 */
+  n = 0;
+  private m!: Float32Array;
+  private c: Float32Array | null = null;
+
+  constructor(
+    private readonly scene: THREE.Object3D,
+    private readonly geometry: THREE.BufferGeometry,
+    private readonly material: THREE.Material | THREE.Material[],
+    private readonly colored: boolean,
+  ) {
+    this.mesh = this.make(START);
+  }
+
+  private make(capacity: number): THREE.InstancedMesh {
+    const mesh = new THREE.InstancedMesh(this.geometry, this.material, capacity);
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    // 인스턴스가 상자 전체에 퍼져 있어 바운딩 계산을 매번 하느니 컬링을 끈다
+    mesh.frustumCulled = false;
+    mesh.count = 0;
+    if (this.colored) {
+      mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 3), 3);
+      mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+      this.c = mesh.instanceColor.array as Float32Array;
+    }
+    this.m = mesh.instanceMatrix.array as Float32Array;
+    this.scene.add(mesh);
+    return mesh;
+  }
+
+  private grow(): void {
+    const old = this.mesh;
+    const oldM = this.m;
+    const oldC = this.c;
+    this.mesh = this.make(old.instanceMatrix.count * 2);
+    this.m.set(oldM);
+    if (oldC && this.c) this.c.set(oldC);
+    this.mesh.visible = old.visible;
+    this.mesh.renderOrder = old.renderOrder;
+    this.scene.remove(old);
+    // 지오메트리와 재질은 같이 쓰므로 인스턴스 버퍼만 놓아준다
+    old.dispose();
+  }
+
+  begin(): void {
+    this.n = 0;
+  }
+
+  /** y축 회전 yaw와 크기 scale을 준 자리에 하나 더한다. 반환값은 그 번호 */
+  push(x: number, y: number, z: number, yaw = 0, scale = 1): number {
+    return this.pushSinCos(x, y, z, Math.sin(yaw), Math.cos(yaw), scale);
+  }
+
+  /** push와 같되 회전을 sin·cos로 받는다 (한 개체의 여러 부분이 같은 회전을 쓸 때 다시 계산하지 않게) */
+  pushSinCos(x: number, y: number, z: number, sin: number, cos: number, scale = 1): number {
+    if (this.n >= this.mesh.instanceMatrix.count) this.grow();
+    const k = this.n++;
+    const c = cos * scale;
+    const s = sin * scale;
+    const m = this.m;
+    const o = k * 16;
+    m[o] = c;
+    m[o + 1] = 0;
+    m[o + 2] = -s;
+    m[o + 3] = 0;
+    m[o + 4] = 0;
+    m[o + 5] = scale;
+    m[o + 6] = 0;
+    m[o + 7] = 0;
+    m[o + 8] = s;
+    m[o + 9] = 0;
+    m[o + 10] = c;
+    m[o + 11] = 0;
+    m[o + 12] = x;
+    m[o + 13] = y;
+    m[o + 14] = z;
+    m[o + 15] = 1;
+    return k;
+  }
+
+  /** 아무 변환이나 (다리처럼 축이 여러 번 겹치는 경우) */
+  pushMatrix(mat: THREE.Matrix4): number {
+    if (this.n >= this.mesh.instanceMatrix.count) this.grow();
+    const k = this.n++;
+    this.m.set(mat.elements, k * 16);
+    return k;
+  }
+
+  /** 마지막으로 더한 것의 색 (선형 RGB). 정점 색에 곱해진다 */
+  color(r: number, g: number, b: number): void {
+    const o = (this.n - 1) * 3;
+    const c = this.c!;
+    c[o] = r;
+    c[o + 1] = g;
+    c[o + 2] = b;
+  }
+
+  /** 개수를 확정하고 쓴 앞부분만 GPU에 올린다 */
+  end(): void {
+    const n = this.n;
+    this.mesh.count = n;
+    const upload = (a: THREE.BufferAttribute) => {
+      a.clearUpdateRanges();
+      a.addUpdateRange(0, Math.max(1, n) * a.itemSize);
+      a.needsUpdate = true;
+    };
+    upload(this.mesh.instanceMatrix);
+    if (this.mesh.instanceColor) upload(this.mesh.instanceColor);
+  }
+
+  set visible(v: boolean) {
+    this.mesh.visible = v;
+  }
+}

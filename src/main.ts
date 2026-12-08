@@ -287,6 +287,7 @@ let fpsSince = performance.now();
 
 function frame(now: number): void {
   if (view.update()) dirty = true;
+  voxels.setDetail(view.cellPixels());
   if (snap && dirty && now - lastBuild > REBUILD_INTERVAL) {
     voxels.rebuild(snap, view.cutPlane());
     dirty = false;

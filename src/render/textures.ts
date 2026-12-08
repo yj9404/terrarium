@@ -1,0 +1,92 @@
+/**
+ * 지형 도트 텍스처 (16×16, 최근접 필터, 밉맵 없음). 색감과 무늬는 docs/prototypes/creature-models.html의
+ * soilPx·mossPx를 따른다. 캔버스 없이 DataTexture로 만들어 DOM에 기대지 않는다.
+ */
+import * as THREE from 'three';
+
+export const TEX = 16;
+
+/** 프로토타입과 같은 칸 위치 해시 (0~1) */
+export const hash = (a: number, b: number, c: number): number => {
+  const v = Math.sin(a * 12.99 + b * 78.23 + c * 37.71) * 43758.5;
+  return v - Math.floor(v);
+};
+
+type Rgb = readonly [number, number, number];
+/** 화소 색. y는 위에서부터 (프로토타입 캔버스와 같다). v: 화소 노이즈, pv: 2×2 화소 덩어리 노이즈 */
+type Px = (x: number, y: number, v: number, pv: number) => Rgb;
+
+function texture(px: Px, seed: number): THREE.DataTexture {
+  const n = TEX;
+  const data = new Uint8Array(n * n * 4);
+  for (let y = 0; y < n; y++)
+    for (let x = 0; x < n; x++) {
+      const k = 8 / n;
+      const pv = hash(Math.floor(x * k) + seed * 7, Math.floor(y * k), 5);
+      const [r, g, b] = px(x, y, hash(x + seed, y, seed * 3), pv);
+      // DataTexture 첫 줄은 면의 아래쪽(v = 0)이라 위아래를 뒤집어 넣는다
+      const o = ((n - 1 - y) * n + x) * 4;
+      data[o] = r;
+      data[o + 1] = g;
+      data[o + 2] = b;
+      data[o + 3] = 255;
+    }
+  const t = new THREE.DataTexture(data, n, n);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.magFilter = THREE.NearestFilter;
+  t.minFilter = THREE.NearestFilter;
+  t.generateMipmaps = false;
+  t.needsUpdate = true;
+  return t;
+}
+
+// 흙: 채도를 낮춘 짙은 흙색에 알갱이와 회색 돌 조각
+const soilPx: Px = (_x, _y, v, pv) =>
+  pv > 0.94 ? [138, 132, 122] : pv > 0.84 ? [56, 40, 31] : v > 0.6 ? [92, 68, 50] : v > 0.25 ? [81, 59, 44] : [70, 51, 38];
+const mossPx: Px = (_x, _y, v) => (v > 0.88 ? [155, 196, 90] : v > 0.6 ? [106, 163, 60] : v > 0.25 ? [78, 138, 46] : [62, 115, 38]);
+// 돌: 흙과 같은 방식의 회색. 밝은 결정, 짙은 금, 세 단계 바탕
+const rockPx: Px = (_x, _y, v, pv) =>
+  pv > 0.93
+    ? [168, 168, 170]
+    : pv > 0.83
+      ? [92, 92, 98]
+      : v > 0.6
+        ? [140, 140, 145]
+        : v > 0.25
+          ? [127, 127, 133]
+          : [114, 114, 121];
+// 점토: 지금 색(회청색)을 같은 방식으로
+const clayPx: Px = (_x, _y, v, pv) =>
+  pv > 0.9 ? [98, 106, 122] : v > 0.6 ? [126, 134, 150] : v > 0.25 ? [116, 124, 140] : [108, 116, 132];
+// 낙엽 더미: 시든 잎 세 가지 색(models.ts의 LEAF_LITTER)을 섞는다
+const litterPx: Px = (_x, _y, v, pv) =>
+  pv > 0.86 ? [106, 72, 44] : v > 0.66 ? [143, 90, 46] : v > 0.33 ? [138, 109, 52] : [124, 63, 42];
+
+export interface TerrainTextures {
+  soilSide: THREE.Texture;
+  soilTop: THREE.Texture;
+  rockSide: THREE.Texture;
+  rockTop: THREE.Texture;
+  mossTop: THREE.Texture;
+  /** 이끼 덮인 흙의 옆면: 위쪽에 이끼가 늘어진 흙 */
+  mossSide: THREE.Texture;
+  clay: THREE.Texture;
+  litter: THREE.Texture;
+}
+
+export function createTerrainTextures(): TerrainTextures {
+  const n = TEX;
+  return {
+    soilSide: texture(soilPx, 1),
+    soilTop: texture((x, y, v, pv) => (pv > 0.9 ? [100, 76, 57] : soilPx(x, y, v, pv)), 2),
+    mossTop: texture(mossPx, 3),
+    mossSide: texture((x, y, v, pv) => {
+      const e = Math.round(((2 + hash(Math.floor((x * 8) / n), 9, 4) * 3) * n) / 8);
+      return y < e ? mossPx(x, y, v, pv) : y < e + n / 8 && v > 0.5 ? [62, 115, 38] : soilPx(x, y, v, pv);
+    }, 4),
+    rockSide: texture(rockPx, 5),
+    rockTop: texture((x, y, v, pv) => (pv > 0.9 ? [150, 150, 155] : rockPx(x, y, v, pv)), 6),
+    clay: texture(clayPx, 7),
+    litter: texture(litterPx, 8),
+  };
+}

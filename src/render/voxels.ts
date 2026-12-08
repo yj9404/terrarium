@@ -1,28 +1,54 @@
 /**
- * 스냅샷 → InstancedMesh 갱신 (SPEC 8절).
- * 노출된 면이 있는 칸만 인스턴스로 그린다. 단면 보기 중에는 자르는 면 바로 뒤 칸도 그린다.
+ * 스냅샷 → 칸 그리기 (SPEC 8절).
+ * - 땅(흙·돌·점토)과 묻힌 낙엽: 16×16 도트 텍스처를 면별 재질(윗면/옆면)로 입힌 상자.
+ *   노출된 면이 있는 칸만 그린다. 단면 보기 중에는 자르는 면 바로 뒤 칸도 그린다.
+ * - 이끼·줄기·잎·버섯·낙엽·씨앗: 종류별로 미리 합친 미니 복셀 모델(models.ts)을 인스턴스로 놓는다.
+ *   모양 변형(크기, 방향, 색 조합)은 칸 위치 해시로 고르므로 같은 칸은 늘 같은 모습이다.
+ * - 물: 반투명 상자.
  */
 import * as THREE from 'three';
 import { Cell, N, TOP, X, XZ, Y, Z, idx } from '../sim/world';
 import type { Snapshot } from '../worker/protocol';
+import { Instances } from './instances';
+import {
+  BROWN_MUSHROOM,
+  LEAF_BACK,
+  LEAF_LITTER,
+  SEED,
+  STEM,
+  deadLeaf,
+  leafPlate,
+  mossClumps,
+  redMushroom,
+  voxGeometry,
+} from './models';
 import { CENTER } from './scene';
+import { createTerrainTextures, hash } from './textures';
 
-/** 내부 칸 수. 고체·물 인스턴스 상한으로 쓴다 (넘칠 일이 없다) */
+/** 내부 칸 수. 물 인스턴스 상한으로 쓴다 (넘칠 일이 없다) */
 const INTERIOR = (X - 2) * (Z - 2) * TOP;
+const TAU = Math.PI * 2;
+/** 이끼 판 높이 (칸의 1/4) */
+export const MOSS_PLATE = 0.25;
+/** 화면에서 칸 한 변이 이 픽셀(그리는 해상도 기준) 이상이면 이끼를 덩어리 모델로 바꾼다 */
+const MOSS_DETAIL_PX = 12;
+/** 잎이 줄기를 찾는 거리 (칸) */
+const LEAF_STEM_RADIUS = 2;
 
 /** 칸마다 고정된 0~1 노이즈. 같은 칸은 늘 같은 색 차이를 갖는다 */
 const NOISE = new Float32Array(N);
 for (let y = 0; y < Y; y++)
   for (let z = 0; z < Z; z++)
-    for (let x = 0; x < X; x++) {
-      const v = Math.sin(x * 12.99 + y * 78.23 + z * 37.71) * 43758.5;
-      NOISE[idx(x, y, z)] = v - Math.floor(v);
-    }
+    for (let x = 0; x < X; x++) NOISE[idx(x, y, z)] = hash(x, y, z);
 
 /** 이 타입이 이웃이면 그쪽 면이 보인다 (속이 비치거나 꽉 차지 않은 칸) */
 const SEE_THROUGH = new Uint8Array(256);
 for (const t of [Cell.AIR, Cell.OUT, Cell.WATER, Cell.MOSS, Cell.STEM, Cell.LEAF, Cell.DEAD, Cell.SEED, Cell.FUNG])
   SEE_THROUGH[t] = 1;
+
+/** 낙엽 칸 위가 비어 있지 않으면 더미 속이라 잎 한 장 대신 낙엽 더미 상자로 그린다 */
+export const isBuriedLitter = (cells: Uint8Array, i: number): boolean =>
+  cells[i] === Cell.DEAD && cells[i + XZ] !== Cell.AIR && cells[i + XZ] !== Cell.WATER;
 
 /**
  * 흙 수분은 대부분 0.4~0.6 사이에 머물러 그대로 색을 매기면 깊이 차이가 안 보인다.
@@ -30,6 +56,17 @@ for (const t of [Cell.AIR, Cell.OUT, Cell.WATER, Cell.MOSS, Cell.STEM, Cell.LEAF
  */
 const SOIL_CONTRAST = 2.5;
 const soilShade = (m: number) => Math.min(1, Math.max(0, 0.5 + (m - 0.5) * SOIL_CONTRAST));
+/**
+ * 흙 밝기 배율 (sRGB 기준): 마른 흙은 텍스처보다 밝게, 젖은 흙은 어둡게. 텍스처 색은 그대로 두고 밝기만 곱한다.
+ * 예전 단색(마름 150,116,80 → 젖음 56,37,22)을 텍스처 평균(약 83,61,45)으로 나눈 비율에 맞췄다.
+ */
+const SOIL_DRY = 1.75;
+const SOIL_WET = 0.7;
+/** 칸마다 밝기 차이 (선형 배율 ±) */
+const CELL_NOISE = 0.12;
+/** 수분 표시값(0~255) → 선형 밝기 배율. pow를 칸마다 부르지 않게 표로 둔다 */
+const SOIL_BRIGHT = new Float32Array(256);
+for (let k = 0; k < 256; k++) SOIL_BRIGHT[k] = Math.pow(SOIL_DRY + (SOIL_WET - SOIL_DRY) * soilShade(k / 255), 2.2);
 
 /**
  * sRGB 0~255 → 선형 (three.js 작업 색공간). 칸마다 pow를 세 번 부르지 않게 0.25 단위 표로 바꾼다.
@@ -43,57 +80,59 @@ for (let k = 0; k < SRGB_TO_LINEAR.length; k++) {
 }
 const lin = (v: number) => SRGB_TO_LINEAR[v <= 0 ? 0 : v >= 255 ? 255 * LUT_STEP : (v * LUT_STEP + 0.5) | 0];
 
-/** 색을 쓸 자리 (instanceColor 배열)와 위치 */
-let out: Float32Array = new Float32Array(0);
-let at = 0;
-/** 프로토타입 색 공식(sRGB 0~255)을 그대로 쓴다 */
-const rgb = (r: number, g: number, b: number) => {
-  out[at] = lin(r);
-  out[at + 1] = lin(g);
-  out[at + 2] = lin(b);
-};
+/**
+ * 에너지 색: 예전 단색 공식(sRGB)을 에너지가 가득할 때 색으로 나눈 비율을 모델 정점 색에 곱한다.
+ * 에너지가 가득하면 모델 색 그대로, 낮으면 예전처럼 누렇게 바랜다.
+ */
+const MOSS_FULL = [lin(67), lin(138), lin(40)];
+const LEAF_FULL = [lin(80), lin(176), lin(58)];
 
-/** v: 흙은 수분, 식물·버섯은 에너지 (0~1). 색은 out[at..at+2]에 쓴다 */
-function cellColor(i: number, t: number, v: number): void {
-  const n = NOISE[i];
-  switch (t) {
-    case Cell.SOIL:
-      v = soilShade(v);
-      return rgb(150 - 94 * v + n * 14, 116 - 79 * v + n * 10, 80 - 58 * v + n * 6);
-    case Cell.ROCK: {
-      const g = 120 + n * 40;
-      return rgb(g, g, g + 6);
-    }
-    case Cell.MOSS:
-      return rgb(172 - 110 * v + n * 10, 160 - 30 * v + n * 16, 80 - 40 * v);
-    case Cell.STEM:
-      return rgb(64, 102, 44);
-    case Cell.LEAF:
-      return rgb(188 - 108 * v, 170 + n * 12, 80 - 22 * v);
-    case Cell.DEAD:
-      return rgb(124 + n * 12, 104 + n * 8, 84);
-    case Cell.SEED:
-      return rgb(214, 172, 110);
-    case Cell.CLAY: {
-      // 회청색 점토
-      const g = 112 + n * 16;
-      return rgb(g, g + 8, g + 22);
-    }
-    case Cell.FUNG:
-      return rgb(226 - 40 * n, 200 - 50 * v, 176 - 60 * v);
+/** 땅 상자: 윗면(재질 1)과 나머지 다섯 면(재질 0)을 그룹 두 개로 묶어 그리기 호출을 줄인다 */
+function terrainGeometry(): THREE.BufferGeometry {
+  const g = new THREE.BoxGeometry(1, 1, 1);
+  // BoxGeometry 면 순서: +x, −x, +y, −y, +z, −z (면마다 인덱스 6개)
+  const src = g.getIndex()!.array;
+  const face = (f: number) => Array.from(src.slice(f * 6, f * 6 + 6));
+  g.setIndex([...face(2), ...face(0), ...face(1), ...face(3), ...face(4), ...face(5)]);
+  g.clearGroups();
+  g.addGroup(0, 6, 1);
+  g.addGroup(6, 30, 0);
+  return g;
+}
+
+/** 이끼 판: 바닥이 원점인 1 × 1/4 × 1 상자. 옆면은 텍스처 아래 1/4만 써서 도트가 눌리지 않게 한다 */
+function mossPlateGeometry(): THREE.BufferGeometry {
+  const g = new THREE.BoxGeometry(1, MOSS_PLATE, 1);
+  g.translate(0, MOSS_PLATE / 2, 0);
+  const uv = g.getAttribute('uv') as THREE.BufferAttribute;
+  for (let v = 0; v < uv.count; v++) {
+    const f = Math.floor(v / 4);
+    if (f !== 2 && f !== 3) uv.setY(v, uv.getY(v) * MOSS_PLATE);
   }
-  return rgb(255, 0, 255);
+  return g;
 }
 
 export interface VoxelLayer {
   materials: THREE.Material[];
   /** cut이 주어지면 그 면(법선 nx,nz, 원점 통과) 바로 뒤의 칸도 그린다 */
   rebuild(snap: Snapshot, cut: { nx: number; nz: number } | null): void;
+  /** 매 프레임: 화면에서 칸 한 변의 픽셀 수. 이끼 LOD를 정한다 */
+  setDetail(cellPixels: number): void;
+  /** 측정용: 이끼 LOD를 강제한다 (true 덩어리, false 판, null 자동) */
+  forceMossDetail(on: boolean | null): void;
 }
 
 export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[]): VoxelLayer {
-  const geo = new THREE.BoxGeometry(1, 1, 1);
-  const solidMat = new THREE.MeshLambertMaterial({ clippingPlanes: clipPlanes });
+  const tx = createTerrainTextures();
+  const textured = (map: THREE.Texture) => new THREE.MeshLambertMaterial({ map, clippingPlanes: clipPlanes });
+  const soilMat = [textured(tx.soilSide), textured(tx.soilTop)];
+  const rockMat = [textured(tx.rockSide), textured(tx.rockTop)];
+  const mossSoilMat = [textured(tx.mossSide), textured(tx.mossTop)];
+  const clayMat = textured(tx.clay);
+  const litterMat = textured(tx.litter);
+  // 이끼 판은 윗면 재질(이끼 윗면 텍스처)을 그대로 쓴다
+  const mossPlateMat = mossSoilMat[1];
+  const modelMat = new THREE.MeshLambertMaterial({ vertexColors: true, clippingPlanes: clipPlanes });
   const waterMat = new THREE.MeshLambertMaterial({
     color: 0x50a0d7,
     transparent: true,
@@ -101,77 +140,190 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Vox
     depthWrite: false,
     clippingPlanes: clipPlanes,
   });
-  const solid = new THREE.InstancedMesh(geo, solidMat, INTERIOR);
-  const water = new THREE.InstancedMesh(geo, waterMat, INTERIOR);
+
+  const box = terrainGeometry();
+  const soil = new Instances(scene, box, soilMat, true);
+  const rock = new Instances(scene, box, rockMat, true);
+  const mossSoil = new Instances(scene, box, mossSoilMat, true);
+  // 면이 모두 같은 재질이면 배열 대신 하나만 줘서 그리기 호출 하나로 끝낸다
+  const clay = new Instances(scene, box, clayMat, true);
+  const litter = new Instances(scene, box, litterMat, true);
+  const mossPlate = new Instances(scene, mossPlateGeometry(), mossPlateMat, true);
+  const mossClump = new Instances(scene, voxGeometry(mossClumps()), modelMat, true);
+  const stem = new Instances(scene, voxGeometry(STEM), modelMat, false);
+  const leaf = new Instances(scene, voxGeometry(leafPlate()), modelMat, true);
+  const redShroom = new Instances(scene, voxGeometry(redMushroom()), modelMat, false);
+  const brownShroom = new Instances(scene, voxGeometry(BROWN_MUSHROOM), modelMat, false);
+  const dead = LEAF_LITTER.map((_, p) => new Instances(scene, voxGeometry(deadLeaf(p)), modelMat, false));
+  const seed = new Instances(scene, voxGeometry(SEED), modelMat, false);
+  const all = [soil, rock, mossSoil, clay, litter, mossPlate, mossClump, stem, leaf, redShroom, brownShroom, ...dead, seed];
+
+  const water = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), waterMat, INTERIOR);
   water.renderOrder = 1;
-  for (const m of [solid, water]) {
-    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    // 인스턴스가 상자 전체에 퍼져 있어 바운딩 계산을 매번 하느니 컬링을 끈다
-    m.frustumCulled = false;
-    m.count = 0;
-    scene.add(m);
-  }
-  // instanceColor 버퍼를 미리 만들어 둔다
-  solid.setColorAt(0, new THREE.Color(0xffffff));
-  solid.instanceColor!.setUsage(THREE.DynamicDrawUsage);
+  water.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  water.frustumCulled = false;
+  water.count = 0;
+  scene.add(water);
   // 행렬은 이동만 있다. InstancedMesh가 처음에 단위 행렬로 채워 두므로 이동 칸(12~14)만 고쳐 쓴다
-  const solidM = solid.instanceMatrix.array as Float32Array;
   const waterM = water.instanceMatrix.array as Float32Array;
-  const colors = solid.instanceColor!.array as Float32Array;
+
+  let forced: boolean | null = null;
+  let detail = false;
+  const showDetail = (on: boolean) => {
+    detail = on;
+    mossPlate.visible = !on;
+    mossClump.visible = on;
+  };
+  showDetail(false);
+
+  /** 잎 칸 (x, y, z)에서 가장 가까운 줄기로부터 잎 쪽으로 향하는 수평 방향 (없으면 null) */
+  function awayFromStem(T: Uint8Array, x: number, y: number, z: number): [number, number] | null {
+    let best = Infinity;
+    let bx = 0;
+    let bz = 0;
+    for (let r = 1; r <= LEAF_STEM_RADIUS && best === Infinity; r++)
+      for (let dy = -r; dy <= r; dy++) {
+        const yy = y + dy;
+        if (yy < 1 || yy > TOP) continue;
+        for (let dz = -r; dz <= r; dz++) {
+          const zz = z + dz;
+          if (zz < 1 || zz > Z - 2) continue;
+          for (let dx = -r; dx <= r; dx++) {
+            const xx = x + dx;
+            // 바로 위아래 줄기는 방향을 정해 주지 않는다
+            if (xx < 1 || xx > X - 2 || (dx === 0 && dz === 0)) continue;
+            if (T[idx(xx, yy, zz)] !== Cell.STEM) continue;
+            const d = dx * dx + dz * dz + dy * dy * 0.5;
+            if (d < best) {
+              best = d;
+              bx = -dx;
+              bz = -dz;
+            }
+          }
+        }
+      }
+    if (best === Infinity) return null;
+    const len = Math.hypot(bx, bz);
+    return [bx / len, bz / len];
+  }
 
   return {
-    materials: [solidMat, waterMat],
+    materials: [...soilMat, ...rockMat, ...mossSoilMat, clayMat, litterMat, modelMat, waterMat],
     rebuild(snap, cut) {
       const T = snap.cells;
       const V = snap.values;
-      let ns = 0;
       let nw = 0;
-      out = colors;
+      for (const l of all) l.begin();
       for (let y = 1; y <= TOP; y++)
         for (let z = 1; z < Z - 1; z++)
           for (let x = 1; x < X - 1; x++) {
             const i = idx(x, y, z);
             const t = T[i];
             if (t === Cell.AIR) continue;
-            if (t === Cell.WATER) {
-              const o = nw++ * 16;
-              waterM[o + 12] = x - CENTER;
-              waterM[o + 13] = y;
-              waterM[o + 14] = z - CENTER;
-              continue;
+            const wx = x - CENTER;
+            const wz = z - CENTER;
+            const n = NOISE[i];
+            /** 칸 바닥 높이 (모델 원점) */
+            const yb = y - 0.5;
+            switch (t) {
+              case Cell.WATER: {
+                const o = nw++ * 16;
+                waterM[o + 12] = wx;
+                waterM[o + 13] = y;
+                waterM[o + 14] = wz;
+                continue;
+              }
+              case Cell.SOIL:
+              case Cell.ROCK:
+              case Cell.CLAY: {
+                let show =
+                  SEE_THROUGH[T[i + 1]] === 1 ||
+                  SEE_THROUGH[T[i - 1]] === 1 ||
+                  SEE_THROUGH[T[i + X]] === 1 ||
+                  SEE_THROUGH[T[i - X]] === 1 ||
+                  SEE_THROUGH[T[i + XZ]] === 1 ||
+                  SEE_THROUGH[T[i - XZ]] === 1;
+                if (!show && cut) {
+                  const d = cut.nx * wx + cut.nz * wz;
+                  show = d > -0.2 && d < 1.2;
+                }
+                if (!show) continue;
+                const jitter = 1 + (n - 0.5) * CELL_NOISE;
+                if (t === Cell.SOIL) {
+                  const layer = T[i + XZ] === Cell.MOSS ? mossSoil : soil;
+                  layer.push(wx, y, wz);
+                  const b = SOIL_BRIGHT[V[i]] * jitter;
+                  layer.color(b, b, b);
+                } else {
+                  const layer = t === Cell.ROCK ? rock : clay;
+                  layer.push(wx, y, wz);
+                  layer.color(jitter, jitter, jitter);
+                }
+                continue;
+              }
+              case Cell.DEAD:
+                if (isBuriedLitter(T, i)) {
+                  const b = 1 + (n - 0.5) * CELL_NOISE;
+                  litter.push(wx, y, wz);
+                  litter.color(b, b, b);
+                } else {
+                  dead[Math.floor(hash(x, y, z + 5.3) * 3)].push(wx, yb, wz, hash(x + 2.1, y, z) * TAU);
+                }
+                continue;
+              case Cell.SEED:
+                seed.push(wx, yb, wz, hash(x, y + 3.7, z) * TAU);
+                continue;
+              case Cell.MOSS: {
+                const v = V[i] / 255;
+                const r = lin(172 - 110 * v + n * 10) / MOSS_FULL[0];
+                const g = lin(160 - 30 * v + n * 16) / MOSS_FULL[1];
+                const b = lin(80 - 40 * v) / MOSS_FULL[2];
+                mossPlate.push(wx, yb, wz);
+                mossPlate.color(r, g, b);
+                mossClump.push(wx, yb, wz, Math.floor(hash(x, y + 1.3, z) * 4) * (Math.PI / 2));
+                mossClump.color(r, g, b);
+                continue;
+              }
+              case Cell.STEM:
+                stem.push(wx, yb, wz);
+                continue;
+              case Cell.LEAF: {
+                const dir = awayFromStem(T, x, y, z);
+                const yaw = dir ? Math.atan2(dir[0], dir[1]) : hash(x, y, z + 1.9) * TAU;
+                // 판은 잎 칸 중심에서 줄기 쪽으로 물러난 곳에서 시작해 잎 칸 너머로 처지며 뻗는다
+                leaf.push(wx - Math.sin(yaw) * LEAF_BACK, y + 0.125, wz - Math.cos(yaw) * LEAF_BACK, yaw);
+                const v = V[i] / 255;
+                leaf.color(lin(188 - 108 * v) / LEAF_FULL[0], lin(170 + n * 12) / LEAF_FULL[1], lin(80 - 22 * v) / LEAF_FULL[2]);
+                continue;
+              }
+              case Cell.FUNG: {
+                // 칸 위치 해시로 고르는 세 가지: 붉은 버섯 / 붉은 버섯 + 작은 갈색 버섯 / 갈색 버섯 두 개
+                const h = hash(x + 0.7, y, z + 4.1);
+                const yaw = hash(x, y + 2.9, z) * TAU;
+                if (h < 0.6) {
+                  redShroom.push(wx, yb, wz, yaw, 0.75 + 0.35 * hash(x + 8.3, y, z));
+                  if (h < 0.25) brownShroom.push(wx + Math.sin(yaw) * 0.5, yb, wz + Math.cos(yaw) * 0.5, -yaw, 0.9);
+                } else {
+                  brownShroom.push(wx - Math.sin(yaw) * 0.15, yb, wz - Math.cos(yaw) * 0.15, yaw, 1.1);
+                  brownShroom.push(wx + Math.sin(yaw) * 0.3, yb, wz + Math.cos(yaw) * 0.3, yaw + 2, 0.8);
+                }
+                continue;
+              }
             }
-            let show =
-              t >= Cell.MOSS ||
-              SEE_THROUGH[T[i + 1]] === 1 ||
-              SEE_THROUGH[T[i - 1]] === 1 ||
-              SEE_THROUGH[T[i + X]] === 1 ||
-              SEE_THROUGH[T[i - X]] === 1 ||
-              SEE_THROUGH[T[i + XZ]] === 1 ||
-              SEE_THROUGH[T[i - XZ]] === 1;
-            if (!show && cut) {
-              const d = cut.nx * (x - CENTER) + cut.nz * (z - CENTER);
-              show = d > -0.2 && d < 1.2;
-            }
-            if (!show) continue;
-            const o = ns * 16;
-            solidM[o + 12] = x - CENTER;
-            solidM[o + 13] = y;
-            solidM[o + 14] = z - CENTER;
-            at = ns * 3;
-            cellColor(i, t, V[i] / 255);
-            ns++;
           }
-      solid.count = ns;
+      for (const l of all) l.end();
       water.count = nw;
-      // 버퍼는 내부 칸 수만큼 크다 (행렬만 7MB). 쓴 앞부분만 GPU에 올린다
-      const upload = (a: THREE.BufferAttribute, n: number) => {
-        a.clearUpdateRanges();
-        a.addUpdateRange(0, Math.max(1, n) * a.itemSize);
-        a.needsUpdate = true;
-      };
-      upload(solid.instanceMatrix, ns);
-      upload(solid.instanceColor!, ns);
-      upload(water.instanceMatrix, nw);
+      water.instanceMatrix.clearUpdateRanges();
+      water.instanceMatrix.addUpdateRange(0, Math.max(1, nw) * 16);
+      water.instanceMatrix.needsUpdate = true;
+    },
+    setDetail(cellPixels) {
+      const on = forced ?? cellPixels >= MOSS_DETAIL_PX;
+      if (on !== detail) showDetail(on);
+    },
+    forceMossDetail(on) {
+      forced = on;
+      if (on !== null) showDetail(on);
     },
   };
 }

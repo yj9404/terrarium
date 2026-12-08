@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>개체 모델 샘플</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@700&family=IBM+Plex+Sans+KR:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 표본 상자를 들여다보는 관찰 노트
+   IDEA: 박물관 표본대 위에 하나씩 올려 둔 미니 복셀 생물
+   PICTURE: 흙 받침 8개 위에서 움직이는 모델
+   COLOUR and TYPE: 종이색 바탕, 흙 갈색 받침 / Gowun Batang + IBM Plex Sans KR
+   LAYOUT: 3D 화면이 위, 조작과 번호별 설명이 아래 */
+:root{color-scheme:light dark;--bg:light-dark(#ecebe3,#121411);--ink:light-dark(#1d201a,#e6e6dc);--mute:light-dark(#5b6054,#a0a697);--card:light-dark(#f8f7f1,#1b1e19);--line:light-dark(#d6d4c8,#2e3329);--moss:light-dark(#4c7d2c,#8cc06a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans KR",system-ui,sans-serif;overflow-x:clip}
+h1{font-family:"Gowun Batang",serif;line-height:1.1;margin:0;font-size:clamp(26px,3.6vw,36px)}
+.band{padding:clamp(18px,3vw,32px) max(4vw,16px);max-width:1240px;margin:0 auto}
+button{font:inherit;font-size:15px;min-height:44px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+button:focus-visible{outline:2px solid var(--moss);outline-offset:2px}
+button[aria-pressed=true]{background:var(--moss);color:var(--bg);border-color:var(--moss)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+<header class="band" style="padding-bottom:6px">
+<h1>개체 모델 샘플</h1>
+<p style="margin:.4em 0 0;color:var(--mute);max-width:66ch">칸 하나를 4×4×4 미니 복셀로 쪼개 만든 모델입니다. 받침 한 칸이 시뮬레이션의 칸 하나 크기이고, 받침 흙에는 도트 텍스처를 입혔습니다(8×8 / 16×16 전환). "지금 모습"을 누르면 현재 게임처럼 칸 하나짜리 박스로 바뀝니다.</p>
+</header>
+<main class="band" style="padding-top:8px">
+<style>
+.stage{position:relative;background:var(--card);border:1px solid var(--line);border-radius:18px;overflow:hidden;height:min(66vh,620px);min-height:380px}
+#view{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated;touch-action:none;display:block}
+.tag{position:absolute;transform:translate(-50%,0);font-size:13px;font-weight:600;background:color-mix(in srgb,var(--card) 82%,transparent);border-radius:6px;padding:1px 7px;white-space:nowrap;pointer-events:none}
+#msg{position:absolute;inset:0;display:grid;place-items:center;color:var(--mute)}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;align-items:center}
+.seg{display:flex;flex-wrap:wrap;gap:6px}.lab{font-size:13px;color:var(--mute);margin:0 2px 0 6px}
+.list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:2px 28px;margin-top:16px}
+.list p{margin:0;padding:10px 0;border-top:1px solid var(--line);font-size:15px}.list b{font-weight:600;margin-right:6px}
+</style>
+<div class="stage" id="stage"><canvas id="view"></canvas><div id="msg">3D 화면을 불러오는 중…</div></div>
+<div class="row">
+ <div class="seg" id="mode"></div>
+ <button id="tex" aria-pressed="true">도트 텍스처 켜짐</button>
+ <button id="anim" aria-pressed="false">움직임 멈춤</button>
+ <span class="lab">텍스처</span><div class="seg" id="res"></div>
+ <span class="lab">도트</span><div class="seg" id="px"></div>
+</div>
+<p id="lod" style="margin:10px 0 0;font-size:14px;color:var(--mute)"></p>
+<div class="list">
+ <p><b>1 쥐며느리</b>마디 5개짜리 납작한 청회색 몸, 더듬이, 걸을 때 다리가 번갈아 움직임</p>
+ <p><b>2 달팽이</b>나선 줄무늬 껍데기, 배발, 끝이 짙은 눈자루 두 개. 천천히 오가며 눈자루가 흔들림</p>
+ <p><b>3 거미</b>몸통과 배, 배 위 붉은 무늬, 다리 8개가 번갈아 움직임. 빠르게 돌다 멈춤</p>
+ <p><b>4 지렁이</b>분홍 마디가 머리를 따라 꿈틀거림, 짙은 띠(환대). 게임에서는 단면에서 보임</p>
+ <p><b>5 버섯</b>흰 기둥에 붉은 갓과 흰 점, 옆에 작은 갈색 버섯. 칸보다 갓이 조금 넓음</p>
+ <p><b>6 이끼</b>높이 1~3의 작은 덩어리가 칸을 덮음. 초록 세 가지에 연둣빛 끝</p>
+ <p><b>7 풀</b>가는 줄기에 얇은 잎 판이 사방으로 처지며 뻗음. 바람에 흔들리듯 살짝 움직임</p>
+ <p><b>8 낙엽·씨앗</b>시든 주황·황토·적갈색 잎에 조금 밝은 잎맥, 끝이 살짝 말려 올라감. 씨앗은 크림색 몸에 짙은 끝</p>
+ <p><b>받침 흙</b>낙엽과 구분되게 채도를 낮춘 짙은 흙색. 알갱이와 회색 돌 조각. 기본 16×16, 8×8로 전환 가능. 6번 받침은 이끼 덮인 흙</p>
+</div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+{
+const $=q=>document.getElementById(q);
+if(!window.THREE||!THREE.OrbitControls){$('msg').textContent='3D 라이브러리를 불러오지 못했습니다. 새로고침해 보세요.'}
+else{
+$('msg').remove();
+const stage=$('stage'),cv=$('view');
+const rd=new THREE.WebGLRenderer({canvas:cv,antialias:false});rd.setPixelRatio(1);
+const scene=new THREE.Scene();scene.background=new THREE.Color(0xdfe9e4);
+scene.add(new THREE.HemisphereLight(0xeaf3ff,0x6b5236,0.75));const sun=new THREE.DirectionalLight(0xfff3dc,0.85);sun.position.set(6,12,4);scene.add(sun);
+const S=0.25,sub=new THREE.BoxGeometry(S,S,S),unit=new THREE.BoxGeometry(1,1,1),mat=new THREE.MeshLambertMaterial(),mt=new THREE.Matrix4(),col=new THREE.Color();
+const hash=(a,b,c)=>((Math.sin(a*12.99+b*78.23+c*37.71)*43758.5)%1+1)%1;
+// list: [x,y,z,color] in sub-voxel units; origin = cell bottom centre
+function vox(list,parent){const m=new THREE.InstancedMesh(sub,mat,list.length);list.forEach(([x,y,z,c],k)=>{mt.makeTranslation((x+0.5)*S,(y+0.5)*S,(z+0.5)*S);m.setMatrixAt(k,mt);m.setColorAt(k,col.set(c))});parent.add(m);return m}
+function block(parent,x,y,z,c,sx=1,sy=1,sz=1){const m=new THREE.Mesh(new THREE.BoxGeometry(sx,sy,sz),new THREE.MeshLambertMaterial({color:c}));m.position.set(x,y,z);parent.add(m);return m}
+const groupAt=(p,x=0,y=0,z=0)=>{const g=new THREE.Group();g.position.set(x,y,z);p.add(g);return g};
+// 도트 텍스처 (8×8 / 16×16, 최근접 필터)
+function tex(fn,seed,n){const c=document.createElement('canvas');c.width=c.height=n;const g=c.getContext('2d'),im=g.createImageData(n,n);
+ for(let y=0;y<n;y++)for(let x=0;x<n;x++){const k=8/n,pv=hash(Math.floor(x*k)+seed*7,Math.floor(y*k),5);const[r,gg,b]=fn(x,y,hash(x+seed,y,seed*3),pv,n);const o=(y*n+x)*4;im.data[o]=r;im.data[o+1]=gg;im.data[o+2]=b;im.data[o+3]=255}
+ g.putImageData(im,0,0);const t=new THREE.CanvasTexture(c);t.magFilter=t.minFilter=THREE.NearestFilter;t.generateMipmaps=false;return t}
+const soilPx=(x,y,v,pv)=>pv>0.94?[138,132,122]:pv>0.84?[56,40,31]:v>0.6?[92,68,50]:v>0.25?[81,59,44]:[70,51,38];
+const mossPx=(x,y,v)=>v>0.88?[155,196,90]:v>0.6?[106,163,60]:v>0.25?[78,138,46]:[62,115,38];
+const TX={};for(const n of[8,16])TX[n]={side:tex(soilPx,1,n),top:tex((x,y,v,pv)=>pv>0.9?[100,76,57]:soilPx(x,y,v,pv),2,n),mtop:tex(mossPx,3,n),
+ mside:tex((x,y,v,pv,n)=>{const e=Math.round((2+hash(Math.floor(x*8/n),9,4)*3)*n/8);return y<e?mossPx(x,y,v):y<e+n/8&&v>0.5?[62,115,38]:soilPx(x,y,v,pv)},4,n)};
+const L_=()=>new THREE.MeshLambertMaterial();
+const matSoil=[L_(),L_(),L_(),L_(),L_(),L_()],matMoss=[L_(),L_(),L_(),L_(),L_(),L_()];
+function setRes(n){const t=TX[n];[t.side,t.side,t.top,t.side,t.side,t.side].forEach((m,i)=>{matSoil[i].map=m;matSoil[i].needsUpdate=true});[t.mside,t.mside,t.mtop,t.side,t.mside,t.mside].forEach((m,i)=>{matMoss[i].map=m;matMoss[i].needsUpdate=true})}
+setRes(16);
+let texOn=true;
+
+// 받침과 전시 자리
+const ex=[],tags=[];
+function tile(n,name,cx,cz){
+ const g=groupAt(scene,cx,0,cz),soil=new THREE.InstancedMesh(unit,mat,9);let k=0;
+ for(let x=-1;x<=1;x++)for(let z=-1;z<=1;z++){mt.makeTranslation(x,-0.5,z);soil.setMatrixAt(k,mt);const v=hash(x+cx,0,z+cz);soil.setColorAt(k++,col.setRGB((96+v*18)/255,(66+v*12)/255,(40+v*8)/255))}
+ g.add(soil);const tsoil=new THREE.InstancedMesh(unit,n===6?matMoss:matSoil,9);k=0;
+ for(let x=-1;x<=1;x++)for(let z=-1;z<=1;z++){mt.makeTranslation(x,-0.5,z);tsoil.setMatrixAt(k,mt);const v=hash(x+cx,0,z+cz);tsoil.setColorAt(k++,col.setRGB(0.9+v*0.1,0.9+v*0.1,0.9+v*0.1))}
+ g.add(tsoil);soil.visible=false;const model=groupAt(g),simple=groupAt(g);simple.visible=false;
+ const tag=document.createElement('div');tag.className='tag';tag.textContent=n+' '+name;stage.append(tag);tags.push({el:tag,pos:new THREE.Vector3(cx,-1.2,cz+1.7)});
+ const e={g,model,simple,cx,cz,soil,tsoil};ex.push(e);return e}
+const GAP=4.6,pos=(i)=>[(i%4-1.5)*GAP,(Math.floor(i/4)-0.5)*GAP];
+
+// 1 쥐며느리
+const bugE=tile(1,'쥐며느리',...pos(0));
+const bug=groupAt(bugE.model);{const L=[],seg=['#6f7688','#858ca0'];
+ for(let z=-2;z<=1;z++){const c=seg[(z+2)%2];for(let x=-2;x<=1;x++)L.push([x,0,z,x===-2||x===1?'#5c6273':c]);for(let x=-1;x<=0;x++)L.push([x,1,z,c])}
+ L.push([-1,0,2,'#4f5464'],[0,0,2,'#4f5464'],[-1,0,-3,'#6f7688'],[0,0,-3,'#6f7688'],[-2,0,3,'#3e4250'],[1,0,3,'#3e4250'],[-1,1,-3,'#7a8195'],[0,1,-3,'#7a8195']);vox(L,bug);
+ const la=groupAt(bug),lb=groupAt(bug);vox([[-3,0,1,'#3e4250'],[2,0,0,'#3e4250'],[-3,0,-1,'#3e4250']],la);vox([[2,0,1,'#3e4250'],[-3,0,0,'#3e4250'],[2,0,-1,'#3e4250']],lb);bug.userData={la,lb}}
+block(bugE.simple,0,0.3,0,0x9aa0b8,0.8,0.6,0.8);
+
+// 2 달팽이
+const snE=tile(2,'달팽이',...pos(1));
+const sn=groupAt(snE.model);{const L=[];
+ for(let z=-3;z<=2;z++)for(let x=-1;x<=0;x++)L.push([x,0,z,z===2?'#b9a284':'#c9b49a']);
+ for(let x=-2;x<=1;x++)for(let y=1;y<=4;y++)for(let z=-3;z<=0;z++){const dy=y-2.5,dz=z+1.5,dx=x+0.5;const r=Math.hypot(dy,dz);if(r*r+dx*dx*0.8>4.4)continue;const a=Math.atan2(dy,dz);const st=Math.floor(a/Math.PI*2+r*1.3)&1;L.push([x,y,z,Math.abs(dx)>1?(st?'#8a5426':'#a5672f'):(st?'#9a5a28':'#d39a5c')])}
+ L.push([-1,1,2,'#c9b49a'],[0,1,2,'#c9b49a'],[-1,0,3,'#bfa88c'],[0,0,3,'#bfa88c']);vox(L,sn);
+ const eyes=groupAt(sn,0,2*S,2.5*S);vox([[-1,0,0,'#b9a284'],[-1,1,0,'#b9a284'],[-1,2,0,'#3a3028'],[0,0,0,'#b9a284'],[0,1,0,'#b9a284'],[0,2,0,'#3a3028']].map(([x,y,z,c])=>[x,y,z-0.5,c]),eyes);sn.userData={eyes}}
+block(snE.simple,0,0.4,0,0xc08a4a,0.8,0.8,0.8);
+
+// 3 거미
+const spE=tile(3,'거미',...pos(2));
+const sp=groupAt(spE.model);{const L=[];
+ for(let x=-1;x<=0;x++)for(let z=1;z<=2;z++)L.push([x,1,z,'#2a2526']);L.push([-1,1,3,'#1f1b1c'],[0,1,3,'#1f1b1c']);
+ for(let x=-2;x<=1;x++)for(let y=1;y<=2;y++)for(let z=-3;z<=0;z++){if((x===-2||x===1)&&(z===-3||z===0))continue;if(y===2&&(x===-2||x===1))continue;L.push([x,y,z,'#3b3233'])}
+ L.push([-1,3,-2,'#3b3233'],[0,3,-2,'#3b3233'],[-1,3,-1,'#b8323e'],[0,3,-1,'#b8323e'],[-1,2,0,'#b8323e']);vox(L,sp);
+ const legs=[];for(const s of[1,-1])for(let k=0;k<4;k++){const pz=2-k,g=groupAt(sp,(s>0?1:-1)*0.75*S+ (s>0?S:0),1.5*S,(pz+0.5)*S);
+  const pts=[[1,1],[2,2],[3,2],[4,1],[4,0],[5,-1]].map(([d,y])=>[s>0?d-1:-d,y-1,(k<2?1:-1)*(d>2?1:0),'#1f1b1c']);
+  vox(pts.map(([x,y,z,c])=>[x-0.5,y-0.5,z-0.5,c]),g);g.userData={ph:(k+(s>0?0:1))%2};legs.push(g)}
+ sp.userData={legs}}
+block(spE.simple,0,0.3,0,0xc0303f,0.8,0.6,0.8);
+
+// 4 지렁이
+const wE=tile(4,'지렁이',...pos(3));
+const worm=[],hist=[];for(let k=0;k<14;k++){const g=groupAt(wE.model);vox([[-0.5,0,-0.5,k>=3&&k<=4?'#b85f70':(k%2?'#d9808f':'#e3929f')]].map(([x,y,z,c])=>[x,y,z,c]),g);if(k===0)vox([[-0.5,0,0.5,'#cf7484']],g);worm.push(g)}
+block(wE.simple,0,0.3,0,0xd77d8f,0.8,0.6,0.8);
+
+// 5 버섯
+const muE=tile(5,'버섯',...pos(4));
+const mu=groupAt(muE.model);{const L=[];
+ for(let y=0;y<=2;y++)for(let x=-1;x<=0;x++)for(let z=-1;z<=0;z++)L.push([x,y,z,'#efe3cf']);
+ for(let x=-3;x<=2;x++)for(let z=-3;z<=2;z++){if((x===-3||x===2)&&(z===-3||z===2))continue;L.push([x,3,z,(x===-3||x===2||z===-3||z===2)?'#a9472f':'#c0583c'])}
+ for(let x=-2;x<=1;x++)for(let z=-2;z<=1;z++){const spot=(x===-2&&z===0)||(x===1&&z===-1)||(x===0&&z===1)||(x===-1&&z===-2);L.push([x,4,z,spot?'#f6eee0':'#c86244'])}
+ L.push([-1,5,-1,'#cf6a4a'],[0,5,0,'#f6eee0'],[-1,5,0,'#cf6a4a'],[0,5,-1,'#cf6a4a'],[2,3,0,'#f6eee0']);vox(L,mu);
+ const m2=groupAt(muE.model,0.85,0,0.75);vox([[0,0,0,'#e8dcc4'],[0,1,0,'#e8dcc4'],[-1,2,-1,'#b9894f'],[0,2,-1,'#c9a26b'],[-1,2,0,'#c9a26b'],[0,2,0,'#b9894f'],[0,3,0,'#c9a26b'],[-1,3,-1,'#c9a26b'],[1,2,0,'#b9894f'],[0,2,1,'#b9894f']],m2);mu.userData={m2}}
+block(muE.simple,0,0.5,0,0xe8cca6);
+
+// 6 이끼
+const moE=tile(6,'이끼',...pos(5));
+{const L=[],greens=['#4e8a2e','#6aa33c','#3e7326'];
+ for(let x=-6;x<6;x++)for(let z=-6;z<6;z++){const v=hash(x,1,z),h=1+(v>0.55?1:0)+(v>0.88?1:0);for(let y=0;y<h;y++){const c=y===h-1&&hash(x,y,z)>0.7?'#9bc45a':greens[Math.floor(hash(z,y,x)*3)];L.push([x,y,z,c])}}
+ moE.clumps=vox(L,moE.model)}
+for(let x=-1;x<=1;x++)for(let z=-1;z<=1;z++)block(moE.simple,x,0.5,z,0x4e8a2e);
+
+// 7 풀
+const plE=tile(7,'풀',...pos(6));
+const leaves=[];{const L=[];for(let y=0;y<16;y++)L.push([-1,y,-1,y%5===0?'#365d24':'#3f6b2a']);vox(L,plE.model);
+ const dirs=[[1,0],[0,1],[-1,0],[0,-1]];const levels=[[5,0],[8,1],[10,2],[12,3],[14,0],[15,2]];
+ for(const[h,d0]of levels){const g=groupAt(plE.model,-0.5*S,(h+0.5)*S,-0.5*S),[dx,dz]=dirs[d0],LL=[];
+  for(let k=1;k<=6;k++){const y=-Math.floor(k*k/14),w=k>=2&&k<=4?1:0,c=k>4?'#7cc24e':(h>11?'#6bb844':'#5fae3a');LL.push([dx*k-0.5,y-0.5,dz*k-0.5,c]);if(w)LL.push([dx*k+(dz?1:0)-0.5,y-0.5,dz*k+(dx?1:0)-0.5,'#4a9a30'])}
+  vox(LL,g);g.userData={ph:h};leaves.push(g)}}
+for(let y=0;y<4;y++)block(plE.simple,0,0.5+y,0,0x40662c);block(plE.simple,1,2.5,0,0x5fae3a);block(plE.simple,0,3.5,1,0x5fae3a);block(plE.simple,-1,1.5,0,0x5fae3a);
+
+// 8 낙엽·씨앗
+const liE=tile(8,'낙엽·씨앗',...pos(7));
+{const L=[],leafs=[['#8f5a2e','#a9743f','#6e4222'],['#8a6d34','#a3864a','#6a5226'],['#7c3f2a','#95573a','#5e2e1f']];
+ const lay=[[-4,-3,0,0],[1,-5,1,1],[2,1,2,0],[-3,2,0,1],[4,4,1,0],[-1,-2,2,1]];
+ for(const[cx,cz,ci,dir]of lay){const[base,vein,edge]=leafs[ci];for(let a=-2;a<=2;a++)for(let b=-1;b<=1;b++){if(Math.abs(a)===2&&b!==0)continue;const x=dir?b:a,z=dir?a:b,y=Math.abs(a)===2&&hash(cx,cz,a)>0.5?1:0;L.push([cx+x,y,cz+z,b===0?vein:(Math.abs(a)>=1&&Math.abs(b)===1&&hash(a,b,cx)>0.6?edge:base)])}}
+ for(const[sx,sz]of[[-5,4],[3,-2],[0,4],[5,-5],[-2,5]]){L.push([sx,0,sz,'#d6c393'],[sx+1,0,sz,'#d6c393'],[sx+2,0,sz,'#4a3424'])}
+ vox(L,liE.model)}
+block(liE.simple,-1,0.5,0,0x7c6854);block(liE.simple,1,0.5,1,0x7c6854);block(liE.simple,0,0.5,-1,0xd6ac6e);
+
+// 카메라
+const target=new THREE.Vector3(0,0.5,0);
+const cam=new THREE.OrthographicCamera(-1,1,1,-1,-200,200);cam.position.set(30,24,30).add(target);
+const ctl=new THREE.OrbitControls(cam,cv);ctl.target.copy(target);ctl.enableDamping=true;ctl.dampingFactor=0.12;ctl.minZoom=0.7;ctl.maxZoom=7;ctl.maxPolarAngle=Math.PI/2-0.05;
+let ps=2;
+function size(){const w=stage.clientWidth,h=stage.clientHeight;if(!w||!h)return;rd.setSize(Math.max(1,Math.floor(w/ps)),Math.max(1,Math.floor(h/ps)),false);const a=w/h,hh=a<1.2?11.5/a:9.5;cam.left=-hh*a;cam.right=hh*a;cam.top=hh;cam.bottom=-hh;cam.updateProjectionMatrix()}
+new ResizeObserver(size).observe(stage);size();
+
+// 조작
+const segs=(el,items,cur,fn)=>{el.innerHTML=items.map(([v,l])=>`<button data-v="${v}" aria-pressed="${v==cur}">${l}</button>`).join('');el.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;for(const c of el.children)c.setAttribute('aria-pressed',c===b);fn(b.dataset.v)})};
+segs($('mode'),[['m','미니 복셀 모델'],['s','지금 모습']],'m',v=>{mode=v;for(const e of ex){e.model.visible=v==='m';e.simple.visible=v==='s'}});
+segs($('px'),[[1,'끄기'],[2,'2'],[3,'3']],2,v=>{ps=+v;size()});
+segs($('res'),[[8,'8×8'],[16,'16×16']],16,v=>setRes(+v));
+let mode='m';
+$('tex').onclick=()=>{texOn=!texOn;$('tex').setAttribute('aria-pressed',texOn);$('tex').textContent=texOn?'도트 텍스처 켜짐':'도트 텍스처 꺼짐';for(const e of ex){e.soil.visible=!texOn;e.tsoil.visible=texOn}};
+let moving=true;$('anim').onclick=()=>{moving=!moving;$('anim').textContent=moving?'움직임 멈춤':'움직임 재생';$('anim').setAttribute('aria-pressed',!moving)};
+
+// 움직임
+let t=0,last=performance.now();const v3=new THREE.Vector3();
+function frame(now){const dt=Math.min(0.05,(now-last)/1000);last=now;if(moving)t+=dt;
+ {const a=t*0.6,x=Math.cos(a)*0.75,z=Math.sin(a)*0.75;bug.position.set(x,Math.abs(Math.sin(t*9))*0.02,z);bug.rotation.y=-a;const w=Math.sin(t*14)*0.06;bug.userData.la.position.z=w;bug.userData.lb.position.z=-w}
+ {const p=Math.sin(t*0.25)*0.7;sn.position.set(0,0,p);sn.rotation.y=Math.cos(t*0.25)>=0?0:Math.PI;sn.userData.eyes.rotation.x=Math.sin(t*1.7)*0.25;sn.scale.z=1+Math.sin(t*2)*0.04}
+ {const cyc=t%4,run=cyc<2.6,a=run?t*1.4:Math.floor(t/4)*4*1.4+2.6*1.4;sp.position.set(Math.cos(a)*0.7,0,Math.sin(a)*0.7);sp.rotation.y=-a;for(const g of sp.userData.legs)g.rotation.y=run?Math.sin(t*16+g.userData.ph*Math.PI)*0.35:0}
+ {const hx=Math.sin(t*0.7)*0.9,hz=Math.sin(t*0.45)*0.9+Math.sin(t*1.3)*0.15;hist.unshift(v3.set(hx,0,hz).clone());if(hist.length>200)hist.pop();
+  worm.forEach((g,k)=>{const p=hist[Math.min(hist.length-1,k*4)];g.position.set(p.x,0,p.z);const q=hist[Math.min(hist.length-1,k*4+2)];g.rotation.y=Math.atan2(p.x-q.x,p.z-q.z);g.scale.set(1,1+0.15*Math.sin(t*6-k*0.8),1)})}
+ mu.userData.m2.rotation.z=Math.sin(t*1.1)*0.03;
+ for(const g of leaves)g.rotation.y=Math.sin(t*1.3+g.userData.ph)*0.08;
+ ctl.update();
+ const near=cam.zoom>2.2;moE.clumps.visible=!texOn||near;$('lod').textContent=texOn?(near?'6번 이끼: 확대 중이라 덩어리 모델로 표시':'6번 이끼: 멀리서는 텍스처, 확대하면 덩어리 모델'):'';
+ rd.render(scene,cam);
+ const w=stage.clientWidth,h=stage.clientHeight;for(const tg of tags){v3.copy(tg.pos).project(cam);tg.el.style.left=((v3.x+1)/2*w)+'px';tg.el.style.top=((1-v3.y)/2*h)+'px'}
+ requestAnimationFrame(frame)}
+requestAnimationFrame(frame);
+}
+}
+</script>
+</body></html>

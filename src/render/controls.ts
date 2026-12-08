@@ -40,6 +40,8 @@ export interface ViewControls {
   cutPlane(): CutPlane | null;
   /** 매 프레임 호출. 단면이 움직여 복셀을 다시 만들어야 하면 true */
   update(): boolean;
+  /** 화면 가운데(회전 중심) 칸 한 변이 그리는 해상도로 몇 픽셀인지. 세부 모델 LOD에 쓴다 */
+  cellPixels(): number;
 }
 
 export function createControls(
@@ -181,6 +183,11 @@ export function createControls(
     },
     cutPlane() {
       return cutOn ? { nx: clip.normal.x, nz: clip.normal.z } : null;
+    },
+    cellPixels() {
+      const h = canvas.height;
+      if (camera === ortho) return (h * ortho.zoom) / (ortho.top - ortho.bottom);
+      return h / (2 * camera.position.distanceTo(orbit.target) * TAN_HALF_FOV);
     },
     update() {
       stepSnap();

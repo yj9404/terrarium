@@ -1,0 +1,251 @@
+/**
+ * 렌더 bench (개발용, bench.html). 시드를 고정한 세계를 며칠 돌리고 쥐며느리를 상한(700) 근처까지 채운 뒤,
+ * 미리 만든 스냅샷을 140ms마다 바꿔 끼우며 실제 화면과 같은 순서로 갱신·그리기를 잰다.
+ * 시뮬레이션 계산은 측정 전에 끝내 두므로 숫자에는 렌더 쪽 비용만 들어간다.
+ */
+import * as THREE from 'three';
+import { createControls } from '../render/controls';
+import { createCritters } from '../render/critters';
+import { createStage } from '../render/scene';
+import { createVoxels } from '../render/voxels';
+import { BUG, TIME } from '../sim/params';
+import { newWorld } from '../sim/setup';
+import { step } from '../sim/step';
+import { applyTool } from '../sim/tools';
+import { X, Z } from '../sim/world';
+import { SNAPSHOT_INTERVAL, type Snapshot } from '../worker/protocol';
+import { packCells, packCritters } from '../worker/snapshot';
+
+const params = new URLSearchParams(location.search);
+const DAYS = Number(params.get('days') ?? 20);
+const SEED = Number(params.get('seed') ?? 1);
+/** 반복 재생할 스냅샷 수와 스냅샷 사이 틱 수 (1× 속도 15틱/초 × 140ms ≈ 2틱) */
+const FRAMES = 30;
+const TICKS_PER_FRAME = 2;
+/** 탭이 가려져도 rAF에 기대지 않도록 시간을 직접 진행한다: 프레임마다 1/60초 */
+const FRAME_MS = 1000 / 60;
+const WARMUP_FRAMES = 60;
+const MEASURE_FRAMES = 300;
+/** main.ts와 같은 재구성 간격 */
+const REBUILD_INTERVAL = 100;
+
+const out = document.getElementById('out')!;
+const log = (s: string) => (out.textContent = s);
+const nextFrame = () => new Promise<number>((r) => requestAnimationFrame(r));
+/** 이벤트 루프에 한 번 양보한다 (가려진 탭에서도 멈추지 않는다) */
+const channel = new MessageChannel();
+const yieldTask = () =>
+  new Promise<void>((r) => {
+    channel.port1.onmessage = () => r();
+    channel.port2.postMessage(0);
+  });
+
+/** top-level await를 쓰지 않는다: 모듈 평가가 끝나지 않으면 페이지가 계속 '불러오는 중'으로 남는다 */
+async function main(): Promise<void> {
+  // ---------- 세계 준비 ----------
+  log(`세계를 ${DAYS}일 돌리는 중…`);
+  await nextFrame();
+  const w = newWorld(SEED);
+  // 하루씩 끊어 돌려 그 사이에 페이지가 응답하게 한다
+  for (let d = 0; d < DAYS; d++) {
+    for (let t = 0; t < TIME.dayTicks; t++) step(w);
+    log(`세계를 돌리는 중… ${d + 1}/${DAYS}일`);
+    await yieldTask();
+  }
+  /** 쥐며느리를 상한까지 채운다. 도구와 같은 규칙으로 놓으므로 설 수 있는 자리에만 들어간다 */
+  function topUp(): void {
+    for (let k = 0; k < 20000 && w.critters.bugs.length < BUG.cap; k++) {
+      const x = 1 + w.rng.int(X - 2);
+      const z = 1 + w.rng.int(Z - 2);
+      applyTool(w, 'bug', x, w.surface[z * X + x] + 1, z);
+    }
+  }
+  const frames: Snapshot[] = [];
+  for (let f = 0; f < FRAMES; f++) {
+    for (let t = 0; t < TICKS_PER_FRAME; t++) step(w);
+    topUp();
+    const { cells, values } = packCells(w);
+    frames.push({ type: 'snapshot', tick: w.tick, cells, values, critters: packCritters(w), tps: 0 });
+  }
+  const cr = w.critters;
+  const population = { bugs: cr.bugs.length, spiders: cr.spiders.length, snails: cr.snails.length, worms: cr.worms.length };
+
+  // ---------- 화면 ----------
+  const canvas = document.getElementById('view') as HTMLCanvasElement;
+  const stage = createStage(canvas);
+  const voxels = createVoxels(stage.scene, stage.clipPlanes);
+  const critters = createCritters(stage.scene, stage.clipPlanes);
+  const view = createControls(stage.renderer, canvas, stage.clipPlanes, [...stage.materials, ...voxels.materials]);
+  stage.setDaylight(1);
+  const gl = stage.renderer.getContext() as WebGL2RenderingContext;
+  /** GPU 실행 시간은 타이머 쿼리로 잰다 (readPixels로 기다리면 화면 갱신 주기에 묶여 16.7ms로 나온다) */
+  const timer = gl.getExtension('EXT_disjoint_timer_query_webgl2') as { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number } | null;
+
+  function instanceCount(): { instances: number; meshes: number } {
+    let instances = 0;
+    let meshes = 0;
+    stage.scene.traverseVisible((o) => {
+      if (o instanceof THREE.InstancedMesh && o.count > 0) {
+        instances += o.count;
+        meshes++;
+      }
+    });
+    return { instances, meshes };
+  }
+
+  interface Scenario {
+    name: string;
+    zoom: number;
+    cut?: boolean;
+    moss?: boolean | null;
+  }
+  const scenarios: Scenario[] = [
+    { name: '전체(줌 1)', zoom: 1 },
+    { name: '전체(줌 1) 단면', zoom: 1, cut: true },
+    { name: '확대(줌 4)', zoom: 4 },
+  ];
+  scenarios.push(
+      { name: '확대(줌 4) 이끼 LOD 끔(판)', zoom: 4, moss: false },
+      { name: '확대(줌 4) 이끼 LOD 켬(덩어리)', zoom: 4, moss: true },
+      { name: '전체(줌 1) 이끼 덩어리 강제', zoom: 1, moss: true },
+    );
+
+  const stats = (xs: number[]) => {
+    const s = [...xs].sort((a, b) => a - b);
+    const avg = s.reduce((a, b) => a + b, 0) / Math.max(1, s.length);
+    return { avg: +avg.toFixed(3), p95: +(s[Math.floor(s.length * 0.95)] ?? 0).toFixed(3), n: s.length };
+  };
+
+  async function run(sc: Scenario) {
+    const cam = view.camera as THREE.OrthographicCamera;
+    cam.zoom = sc.zoom;
+    cam.updateProjectionMatrix();
+    view.setCut(sc.cut === true);
+    voxels.forceMossDetail(sc.moss ?? null);
+    const rebuild: number[] = [];
+    const update: number[] = [];
+    const render: number[] = [];
+    const gpu: number[] = [];
+    const frameWork: number[] = [];
+    const pending: WebGLQuery[] = [];
+    const poll = () => {
+      while (timer && pending.length) {
+        const q = pending[0];
+        if (!gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE)) break;
+        const ns = gl.getQueryParameter(q, gl.QUERY_RESULT) as number;
+        if (!gl.getParameter(timer.GPU_DISJOINT_EXT)) gpu.push(ns / 1e6);
+        gl.deleteQuery(q);
+        pending.shift();
+      }
+    };
+    let calls = 0;
+    let triangles = 0;
+    let inst = { instances: 0, meshes: 0 };
+    let f = 0;
+    let lastSnap = -Infinity;
+    let lastBuild = -Infinity;
+    let dirty = true;
+    for (let frame = 0; frame < WARMUP_FRAMES + MEASURE_FRAMES; frame++) {
+      await yieldTask();
+      poll();
+      const now = frame * FRAME_MS;
+      const measuring = frame >= WARMUP_FRAMES;
+      let built = 0;
+      if (view.update()) dirty = true;
+      voxels.setDetail(view.cellPixels());
+      if (now - lastSnap >= SNAPSHOT_INTERVAL) {
+        critters.setSnapshot(frames[f++ % FRAMES], now);
+        lastSnap = now;
+        dirty = true;
+      }
+      if (dirty && now - lastBuild > REBUILD_INTERVAL) {
+        const t0 = performance.now();
+        voxels.rebuild(frames[(f + FRAMES - 1) % FRAMES], view.cutPlane());
+        built = performance.now() - t0;
+        if (measuring) rebuild.push(built);
+        dirty = false;
+        lastBuild = now;
+      }
+      const t1 = performance.now();
+      critters.update(now);
+      const t2 = performance.now();
+      const q = measuring && timer ? gl.createQuery() : null;
+      if (q && timer) gl.beginQuery(timer.TIME_ELAPSED_EXT, q);
+      stage.renderer.render(stage.scene, view.camera);
+      if (q && timer) {
+        gl.endQuery(timer.TIME_ELAPSED_EXT);
+        pending.push(q);
+      }
+      const t3 = performance.now();
+      if (measuring) {
+        update.push(t2 - t1);
+        render.push(t3 - t2);
+        frameWork.push(built + t3 - t1);
+        calls = stage.renderer.info.render.calls;
+        triangles = stage.renderer.info.render.triangles;
+        inst = instanceCount();
+      }
+    }
+    for (let k = 0; k < 200 && pending.length; k++) {
+      await nextFrame();
+      poll();
+    }
+    voxels.forceMossDetail(null);
+    return {
+      scenario: sc.name,
+      drawCalls: calls,
+      triangles,
+      ...inst,
+      rebuildMs: stats(rebuild),
+      critterUpdateMs: stats(update),
+      renderCpuMs: stats(render),
+      gpuMs: stats(gpu),
+      /** 한 프레임에 메인 스레드가 렌더에 쓴 시간: 재구성(있으면) + 생물 갱신 + 그리기 제출 */
+      frameCpuMs: stats(frameWork),
+    };
+  }
+
+  /** ?view: 측정하지 않고 같은 세계를 돌려 보며 눈으로 확인한다 (zoom, cut 파라미터) */
+  if (params.has('view')) {
+    const cam = view.camera as THREE.OrthographicCamera;
+    cam.zoom = Number(params.get('zoom') ?? 1);
+    cam.updateProjectionMatrix();
+    view.setCut(params.has('cut'));
+    log('구경 모드');
+    let f = 0;
+    let lastSnap = -Infinity;
+    const loop = (now: number) => {
+      view.update();
+      voxels.setDetail(view.cellPixels());
+      if (now - lastSnap >= SNAPSHOT_INTERVAL) {
+        const snap = frames[f++ % FRAMES];
+        critters.setSnapshot(snap, now);
+        voxels.rebuild(snap, view.cutPlane());
+        lastSnap = now;
+      }
+      critters.update(now);
+      stage.renderer.render(stage.scene, view.camera);
+      requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+    return;
+  }
+
+  const results = [];
+  for (const sc of scenarios) {
+    log(`측정 중: ${sc.name}`);
+    results.push(await run(sc));
+  }
+  const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+  const report = {
+    seed: SEED,
+    days: DAYS,
+    population,
+    canvas: `${canvas.width}×${canvas.height} (CSS 1280×800, 도트 배율 2)`,
+    gpu: dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : 'unknown',
+    results,
+  };
+  log(JSON.stringify(report, null, 2));
+  console.log('[bench]', JSON.stringify(report));
+}
+void main();

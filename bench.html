@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <title>렌더 bench (개발용)</title>
+    <style>
+      body { margin: 0; font: 13px/1.4 system-ui, sans-serif; background: #dfe8e0; }
+      #view { display: block; width: 1280px; height: 800px; }
+      #out { margin: 8px; white-space: pre-wrap; }
+    </style>
+  </head>
+  <body>
+    <!-- 개발 서버 전용 (vite build 입력에 넣지 않는다). ?days=20&seed=1 -->
+    <canvas id="view"></canvas>
+    <pre id="out">준비 중…</pre>
+    <script type="module" src="/src/bench/bench.ts"></script>
+  </body>
+</html>

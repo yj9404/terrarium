@@ -1,30 +1,51 @@
 /**
- * 생물: 종마다 색과 크기가 다른 작은 상자 (SPEC 8절).
- * 스냅샷은 140ms마다 오므로 그 사이를 보간해 칸에서 칸으로 미끄러지듯 움직이게 한다.
+ * 생물: 미니 복셀 모델 (SPEC 8절, 모양은 docs/prototypes/creature-models.html).
+ * 스냅샷은 140ms마다 오므로 그 사이를 보간해 칸에서 칸으로 미끄러지듯 움직이게 하고,
+ * 이동 방향으로 몸을 돌리며 걷는 동안 다리(쥐며느리·거미)와 눈자루(달팽이)를 움직인다.
+ * 몸통과 따로 움직이는 부분은 각각 하나의 InstancedMesh다.
  * 단면은 재질의 clipping 대신 개체마다 처리한다: 잘린 쪽 생물은 숨기고,
  * 흙 속 지렁이는 단면 뒤 몇 칸까지 단면 앞으로 끌어내 개미 관찰통처럼 보이게 한다.
  */
 import * as THREE from 'three';
-import { BUG, SNAIL, SPIDER, WORM } from '../sim/params';
-import { Kind } from '../sim/world';
+import { Cell, Kind, TOP, XZ, idx } from '../sim/world';
 import { CRITTER_STRIDE, SNAPSHOT_INTERVAL, type Snapshot } from '../worker/protocol';
+import { Instances } from './instances';
+import {
+  BUG_LEGS_A,
+  BUG_LEGS_B,
+  S,
+  SNAIL_EYES,
+  SNAIL_EYES_PIVOT,
+  SPIDER_LEG_X,
+  SPIDER_LEG_Y,
+  WORM_HEAD,
+  WORM_SEGMENT,
+  bugBody,
+  snailBody,
+  spiderBody,
+  spiderLeg,
+  voxGeometry,
+  wormSegmentColor,
+} from './models';
 import { CENTER } from './scene';
+import { isBuriedLitter, MOSS_PLATE } from './voxels';
 
-/** 개체 수 상한 합 + 여유 */
-const CAPACITY = BUG.cap + SPIDER.cap + SNAIL.cap + WORM.cap + 32;
 /** 이보다 멀리 옮겨 간 개체(갓 태어났거나 크게 떨어짐)는 보간하지 않고 바로 옮긴다 */
 const TELEPORT = 2.5;
 /** 단면 뒤 이 깊이(칸)까지의 지렁이를 단면에 보인다 */
 const WORM_SECTION_DEPTH = 3;
-
-/** 종별 모양: 색, 크기(길이 = 진행 방향, 높이, 폭) */
-const STYLE: Record<number, { color: number; size: [number, number, number] }> = {
-  // 쥐며느리: 납작한 청회색 / 거미: 넓적한 검정 / 달팽이: 높고 둥근 주황 껍데기 / 지렁이: 가늘고 긴 분홍
-  [Kind.BUG]: { color: 0x5d6782, size: [0.9, 0.45, 0.65] },
-  [Kind.SPIDER]: { color: 0x1c1717, size: [0.95, 0.4, 0.95] },
-  [Kind.SNAIL]: { color: 0xe08a2e, size: [0.85, 0.85, 0.7] },
-  [Kind.WORM]: { color: 0xe98fa0, size: [1, 0.4, 0.4] },
-};
+/** 지렁이: 마디 수, 마디 간격(칸), 기억해 두는 지난 칸 수 */
+const WORM_SEGMENTS = 12;
+const WORM_SPACING = 0.13;
+const WORM_TRAIL = 6;
+/** 몸을 돌리는 빠르기: 1ms마다 남은 각도의 이 비율 */
+const TURN_RATE = 0.012;
+/** 낙엽 한 장 위에 설 때 높이 */
+const LEAF_TOP = 0.08;
+/** 진행 방향(0 +x, 1 −x, 2 +z, 3 −z) → 모델(+z가 머리)의 y축 회전 */
+const DIR_YAW = [Math.PI / 2, -Math.PI / 2, 0, Math.PI];
+/** 거미 다리: 오른쪽(+x), 왼쪽 */
+const SIDES = [1, -1] as const;
 
 interface Track {
   fx: number;
@@ -34,7 +55,13 @@ interface Track {
   ty: number;
   tz: number;
   kind: number;
-  dir: number;
+  /** 지금 보이는 방향과 향하려는 방향 */
+  yaw: number;
+  goal: number;
+  /** 개체마다 다른 걸음 위상 */
+  phase: number;
+  /** 지렁이: 지나온 자리 [x, y, z, …], 최근 것부터 */
+  trail: number[];
 }
 
 export interface CritterLayer {
@@ -42,27 +69,135 @@ export interface CritterLayer {
   update(now: number): void;
 }
 
+const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+
+/**
+ * 걷는 생물을 세울 높이. 시뮬레이션에서 생물은 이끼·낙엽·잎·씨앗 칸 안에도 설 수 있으므로
+ * 화면에서는 그 칸에 그려진 것 위에 올린다: 낙엽 더미(상자)는 그 위로, 이끼 판·낙엽 한 장은 그 윗면에.
+ */
+function standY(cells: Uint8Array, x: number, y: number, z: number): number {
+  let yy = y;
+  let i = idx(x, yy, z);
+  while (yy < TOP && (cells[i] === Cell.SOIL || cells[i] === Cell.ROCK || cells[i] === Cell.CLAY || isBuriedLitter(cells, i))) {
+    yy++;
+    i += XZ;
+  }
+  const t = cells[i];
+  return yy - 0.5 + (t === Cell.MOSS ? MOSS_PLATE : t === Cell.DEAD ? LEAF_TOP : 0);
+}
+
 /** clipPlanes는 controls가 단면을 켜고 끌 때 채우고 비우는 배열 (비었으면 단면 없음) */
 export function createCritters(scene: THREE.Scene, clipPlanes: readonly THREE.Plane[]): CritterLayer {
-  const material = new THREE.MeshLambertMaterial();
-  const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), material, CAPACITY);
-  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  mesh.frustumCulled = false;
-  mesh.count = 0;
-  scene.add(mesh);
-  const color = new THREE.Color();
-  mesh.setColorAt(0, color);
+  const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const layer = (list: Parameters<typeof voxGeometry>[0], colored = false) =>
+    new Instances(scene, voxGeometry(list), mat, colored);
+  const bug = layer(bugBody());
+  const bugLegsA = layer(BUG_LEGS_A);
+  const bugLegsB = layer(BUG_LEGS_B);
+  const snail = layer(snailBody());
+  const snailEyes = layer(SNAIL_EYES);
+  const spider = layer(spiderBody());
+  const legFwd = layer(spiderLeg(1));
+  const legBack = layer(spiderLeg(-1));
+  const wormHead = layer(WORM_HEAD);
+  const wormBody = layer(WORM_SEGMENT, true);
+  const all = [bug, bugLegsA, bugLegsB, snail, snailEyes, spider, legFwd, legBack, wormHead, wormBody];
+  const wormColors = Array.from({ length: WORM_SEGMENTS }, (_, k) => new THREE.Color(wormSegmentColor(k)));
 
   let tracks = new Map<number, Track>();
-  let order: number[] = [];
+  let order: Track[] = [];
   let since = 0;
-  const mtx = new THREE.Matrix4();
+  let lastUpdate = 0;
+  const m1 = new THREE.Matrix4();
+  const m2 = new THREE.Matrix4();
   const pos = new THREE.Vector3();
-  const scale = new THREE.Vector3();
-  const quat = new THREE.Quaternion();
 
   /** 지금 보간 중인 위치 */
-  const current = (t: Track, a: number) => [t.fx + (t.tx - t.fx) * a, t.fy + (t.ty - t.fy) * a, t.fz + (t.tz - t.fz) * a];
+  const current = (t: Track, a: number, out: THREE.Vector3) =>
+    out.set(t.fx + (t.tx - t.fx) * a, t.fy + (t.ty - t.fy) * a, t.fz + (t.tz - t.fz) * a);
+
+  /** 몸 기준 (회전축 위치 pivot, 그 축 둘레 회전 rot) 부분의 행렬: 몸 위치 · 몸 회전 · 축 이동 · 부분 회전 */
+  function part(yaw: number, pivot: THREE.Vector3, rot: THREE.Matrix4): THREE.Matrix4 {
+    m1.makeRotationY(yaw).setPosition(pos);
+    rot.setPosition(pivot);
+    return m1.multiply(rot);
+  }
+  const legPivot = new THREE.Vector3();
+
+  /** 지렁이 마디 위치 (단면 위로 옮긴 것) */
+  const segs = Array.from({ length: WORM_SEGMENTS }, () => new THREE.Vector3());
+  const path: THREE.Vector3[] = Array.from({ length: WORM_TRAIL + 1 }, () => new THREE.Vector3());
+  const along = new THREE.Vector3();
+
+  /**
+   * 단면 앞의 지렁이. 머리와 지나온 자리를 먼저 단면 위로 옮긴 뒤 그 경로를 따라 마디를 놓는다.
+   * 그냥 마디마다 단면으로 밀면 단면에 수직으로 움직이는 지렁이는 한 점으로 겹친다.
+   * 경로가 모자라면 단면을 따라 곧게 잇는다.
+   */
+  function drawWorm(t: Track, cut: THREE.Plane, time: number): void {
+    const dHead = cut.distanceToPoint(pos);
+    if (dHead < 0 || dHead >= WORM_SECTION_DEPTH) return;
+    const n = cut.normal;
+    // 단면(d = 0) 바로 앞으로
+    const flat = (v: THREE.Vector3) => v.addScaledVector(n, -cut.distanceToPoint(v) - S / 2 - 0.02);
+    let count = 0;
+    flat(path[count++].copy(pos));
+    for (let p = 0; p < t.trail.length && count < path.length; p += 3) {
+      flat(path[count].set(t.trail[p], t.trail[p + 1], t.trail[p + 2]));
+      if (path[count].distanceToSquared(path[count - 1]) > 1e-6) count++;
+    }
+    // 남은 몸은 단면 위 수평 방향으로: 몸 방향을 단면에 비춘 쪽, 수직이면 개체마다 정한 쪽
+    along.set(Math.sin(t.yaw), 0, Math.cos(t.yaw));
+    along.addScaledVector(n, -n.dot(along));
+    if (along.lengthSq() < 0.09) along.set(-n.z, 0, n.x).multiplyScalar(t.phase > Math.PI ? 1 : -1);
+    along.normalize();
+    let p = 0;
+    for (let k = 0; k < WORM_SEGMENTS; k++) {
+      // 앞 마디에서 WORM_SPACING만큼 경로를 따라 뒤로
+      let need = k === 0 ? 0 : WORM_SPACING;
+      const out = segs[k];
+      if (k === 0) out.copy(path[0]);
+      else out.copy(segs[k - 1]);
+      while (need > 0) {
+        if (p + 1 < count) {
+          const seg = path[p + 1];
+          const rest = out.distanceTo(seg);
+          if (rest <= need) {
+            out.copy(seg);
+            need -= rest;
+            p++;
+            continue;
+          }
+          out.lerp(seg, need / rest);
+          need = 0;
+        } else {
+          out.addScaledVector(along, -need);
+          need = 0;
+        }
+      }
+    }
+    for (let k = 0; k < WORM_SEGMENTS; k++) {
+      // 진행 방향: 앞 마디 쪽 (머리는 다음 마디에서 머리 쪽). 위아래로만 움직이면 단면을 따른 방향
+      const a = k === 0 ? segs[0] : segs[k - 1];
+      const b = k === 0 ? segs[1] : segs[k];
+      const dx = a.x - b.x;
+      const dz = a.z - b.z;
+      const yaw = Math.abs(dx) + Math.abs(dz) > 1e-4 ? Math.atan2(dx, dz) : Math.atan2(along.x, along.z);
+      m1.makeRotationY(yaw);
+      // 꿈틀거림: 마디마다 위상이 밀린 세로 늘임
+      const sy = 1 + 0.15 * Math.sin(time * 6 - k * 0.8);
+      m1.elements[4] *= sy;
+      m1.elements[5] *= sy;
+      m1.elements[6] *= sy;
+      m1.setPosition(segs[k]);
+      if (k === 0) wormHead.pushMatrix(m1);
+      else {
+        wormBody.pushMatrix(m1);
+        const c = wormColors[k];
+        wormBody.color(c.r, c.g, c.b);
+      }
+    }
+  }
 
   return {
     setSnapshot(snap, now) {
@@ -70,47 +205,102 @@ export function createCritters(scene: THREE.Scene, clipPlanes: readonly THREE.Pl
       const next = new Map<number, Track>();
       order = [];
       const C = snap.critters;
-      for (let o = 0; o < C.length && order.length < CAPACITY; o += CRITTER_STRIDE) {
+      for (let o = 0; o < C.length; o += CRITTER_STRIDE) {
         const id = C[o];
-        const tx = C[o + 1];
-        const ty = C[o + 2];
-        const tz = C[o + 3];
+        const kind = C[o + 4];
+        const cx = C[o + 1];
+        const cy = C[o + 2];
+        const cz = C[o + 3];
+        const tx = cx - CENTER;
+        const tz = cz - CENTER;
+        // 지렁이는 흙 속 칸 가운데쯤, 걷는 생물은 그 칸에 그려진 것 위에
+        const ty = kind === Kind.WORM ? cy - S / 2 : standY(snap.cells, cx, cy, cz);
         const prev = tracks.get(id);
-        let [fx, fy, fz] = prev ? current(prev, a) : [tx, ty, tz];
-        if (Math.abs(fx - tx) + Math.abs(fy - ty) + Math.abs(fz - tz) > TELEPORT) [fx, fy, fz] = [tx, ty, tz];
-        next.set(id, { fx, fy, fz, tx, ty, tz, kind: C[o + 4], dir: C[o + 5] });
-        order.push(id);
+        let fx = tx;
+        let fy = ty;
+        let fz = tz;
+        let trail: number[] = [];
+        if (prev) {
+          current(prev, a, pos);
+          if (Math.abs(pos.x - tx) + Math.abs(pos.y - ty) + Math.abs(pos.z - tz) <= TELEPORT) {
+            [fx, fy, fz] = [pos.x, pos.y, pos.z];
+            trail = prev.trail;
+            if (kind === Kind.WORM && (prev.tx !== tx || prev.ty !== ty || prev.tz !== tz)) {
+              trail.unshift(prev.tx, prev.ty, prev.tz);
+              trail.length = Math.min(trail.length, WORM_TRAIL * 3);
+            }
+          }
+        }
+        const dx = tx - fx;
+        const dz = tz - fz;
+        const goal = Math.abs(dx) + Math.abs(dz) > 1e-3 ? Math.atan2(dx, dz) : (prev?.goal ?? DIR_YAW[C[o + 5]]);
+        const t: Track = {
+          fx,
+          fy,
+          fz,
+          tx,
+          ty,
+          tz,
+          kind,
+          yaw: prev?.yaw ?? goal,
+          goal,
+          phase: prev?.phase ?? ((id * 0.618) % 1) * Math.PI * 2,
+          trail,
+        };
+        next.set(id, t);
+        order.push(t);
       }
       tracks = next;
       since = now;
-      // 색은 종이 바뀌지 않으니 스냅샷마다 한 번만 칠한다
-      order.forEach((id, k) => mesh.setColorAt(k, color.setHex(STYLE[tracks.get(id)!.kind].color)));
-      mesh.count = order.length;
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     },
     update(now) {
       const a = Math.min(1, (now - since) / SNAPSHOT_INTERVAL);
+      const turn = Math.min(1, Math.max(0, now - lastUpdate) * TURN_RATE);
+      lastUpdate = now;
+      const time = now / 1000;
       const cut = clipPlanes[0];
-      for (let k = 0; k < order.length; k++) {
-        const t = tracks.get(order[k])!;
-        const [x, y, z] = current(t, a);
-        const [len, h, wid] = STYLE[t.kind].size;
-        // 진행 방향(x축 또는 z축)으로 길쭉하게
-        if (t.dir < 2) scale.set(len, h, wid);
-        else scale.set(wid, h, len);
-        // 칸 바닥(y − 0.5)에 올려놓는다
-        pos.set(x - CENTER, y - 0.5 + h / 2, z - CENTER);
-        const isWorm = t.kind === Kind.WORM;
-        if (cut) {
-          const d = cut.distanceToPoint(pos);
-          if (isWorm && d >= 0 && d < WORM_SECTION_DEPTH) {
-            // 단면(d = 0) 바로 앞으로 끌어낸다
-            pos.addScaledVector(cut.normal, -d - wid / 2 - 0.02);
-          } else if (d < 0 || isWorm) scale.setScalar(0);
-        } else if (isWorm) scale.setScalar(0); // 흙 속이라 어차피 안 보인다
-        mesh.setMatrixAt(k, mtx.compose(pos, quat, scale));
+      for (const l of all) l.begin();
+      for (const t of order) {
+        current(t, a, pos);
+        if (t.yaw !== t.goal) t.yaw = Math.abs(t.goal - t.yaw) < 1e-3 ? t.goal : t.yaw + wrap(t.goal - t.yaw) * turn;
+        const yaw = t.yaw;
+        if (t.kind === Kind.WORM) {
+          // 흙 속이라 단면이 없으면 어차피 안 보인다
+          if (cut) drawWorm(t, cut, time);
+          continue;
+        }
+        if (cut && cut.distanceToPoint(pos) < 0) continue;
+        const moving = a < 1 && Math.abs(t.tx - t.fx) + Math.abs(t.tz - t.fz) + Math.abs(t.ty - t.fy) > 0.01;
+        const ph = t.phase;
+        const sin = Math.sin(yaw);
+        const cos = Math.cos(yaw);
+        if (t.kind === Kind.BUG) {
+          // 걷는 동안 몸이 살짝 들썩이고 다리 두 묶음이 번갈아 앞뒤로
+          const bob = moving ? Math.abs(Math.sin(time * 9 + ph)) * 0.02 : 0;
+          const w = moving ? Math.sin(time * 14 + ph) * 0.06 : 0;
+          bug.pushSinCos(pos.x, pos.y + bob, pos.z, sin, cos);
+          bugLegsA.pushSinCos(pos.x + sin * w, pos.y + bob, pos.z + cos * w, sin, cos);
+          bugLegsB.pushSinCos(pos.x - sin * w, pos.y + bob, pos.z - cos * w, sin, cos);
+        } else if (t.kind === Kind.SNAIL) {
+          snail.pushSinCos(pos.x, pos.y, pos.z, sin, cos);
+          // 눈자루: 기어가는 동안 크게, 멈춰 있으면 살짝 흔들린다
+          const swing = Math.sin(time * 1.7 + ph) * (moving ? 0.25 : 0.08);
+          snailEyes.pushMatrix(part(yaw, SNAIL_EYES_PIVOT, m2.makeRotationX(swing)));
+        } else {
+          spider.pushSinCos(pos.x, pos.y, pos.z, sin, cos);
+          // 다리 8개: 오른쪽은 +x로 뻗은 다리, 왼쪽은 반대로 꺾인 다리를 반 바퀴 돌려 쓴다.
+          // 이웃한 다리끼리 위상이 반대라 번갈아 움직인다
+          for (const side of SIDES)
+            for (let k = 0; k < 4; k++) {
+              const legPh = (k + (side > 0 ? 0 : 1)) % 2;
+              const swing = moving ? Math.sin(time * 16 + ph + legPh * Math.PI) * 0.35 : 0;
+              legPivot.set(side * SPIDER_LEG_X, SPIDER_LEG_Y, (2 - k + 0.5) * S);
+              const mesh = side > 0 === k < 2 ? legFwd : legBack;
+              mesh.pushMatrix(part(yaw, legPivot, m2.makeRotationY((side > 0 ? 0 : Math.PI) + swing)));
+            }
+        }
       }
-      mesh.instanceMatrix.needsUpdate = true;
+      for (const l of all) l.end();
     },
   };
 }
