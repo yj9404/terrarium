@@ -1,9 +1,10 @@
 /**
- * 생물 한 틱 (틱 순서 7단계): 쥐며느리 → 거미 → 지렁이 → 달팽이, 그다음 번식과 죽음.
+ * 생물 한 틱 (틱 순서 7단계): 쥐며느리 → 거미 → 지렁이 → 달팽이, 그다음 번식과 죽음, 마지막에 휴면 알.
  */
 import { BUG, INITIAL, SNAIL, SPIDER, WORM } from '../params';
 import { Cell, type Counters, type Critter, X, type World, idx } from '../world';
 import { bugTick } from './bug';
+import { updateDormant } from './dormant';
 import { corpse, newCritter, reverse, walkable } from './common';
 import { snailTick } from './snail';
 import { spiderTick } from './spider';
@@ -103,6 +104,7 @@ export function updateCritters(w: World): void {
     (c) => corpse(w, c),
     (c, kids) => crowd(c, cr.snails, SNAIL.crowdRadius) + crowd(c, kids, SNAIL.crowdRadius) < SNAIL.crowdMax,
   );
+  updateDormant(w);
 }
 
 // ---------- 처음 배치 ----------

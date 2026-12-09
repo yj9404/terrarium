@@ -469,7 +469,14 @@ export const SPIDER = {
   /** e < huntBelow일 때만 huntRange(맨해튼) 안 가장 가까운 쥐며느리를 쫓는다 */
   huntBelow: 1.2,
   huntRange: 15,
+  /**
+   * 붙잡을 확률 = catchChance × n² / (n² + densityHalf²). n은 그 쥐며느리 둘레 수평 반경 densityRadius 안 쥐며느리 수(자신 포함).
+   * 쥐며느리가 드물면 급격히 낮아진다(n=1이면 1/17, 2면 1/5, 4면 1/2, 8이면 0.8배). 쥐며느리가 바닥일 때 거미가
+   * 마지막 몇 마리까지 잡아 둘 다 끊기던 것을 막는다 (M9 시드 4: 30일차 쥐며느리 2, 거미 20)
+   */
   catchChance: 0.15,
+  densityRadius: 6,
+  densityHalf: 4,
   catchGain: 0.55,
   /** 길이 막히면 이만큼 사냥을 쉬고 돌아간다 (끼임 방지) */
   blockedRest: 60,
@@ -484,6 +491,24 @@ export const SPIDER = {
   cap: 30,
   lifeMin: 14000,
   lifeSpread: 6000,
+} as const;
+
+/**
+ * 휴면 알 (SPEC-v2 3절): 걷는 생물 4종 중 한 종이 0마리가 되면 delayDaysMin~+spread일 뒤 습한 지표에서
+ * countMin~+spread마리가 깨어난다. 사용자가 넣은 개체도 같은 종이라, 넣으면 기다리던 알은 없어진다
+ */
+export const DORMANT = {
+  delayDaysMin: 3,
+  delayDaysSpread: 2,
+  countMin: 2,
+  /** rng.int(countSpread)를 더한다: 2~3마리 */
+  countSpread: 2,
+  /** 지표 흙 수분이 이 이상인 열에서만 깨어난다 (닫힌 상자 낮은 땅 0.50~0.54, 언덕 0.41~0.45) */
+  minMoisture: 0.48,
+  /** 한 틱에 자리를 찾는 시도 수. 못 찾으면 다음 틱에 다시 찾는다 */
+  attempts: 200,
+  /** 지렁이는 지표 아래 이 깊이에 깨어난다 */
+  wormDepth: 2,
 } as const;
 
 export const SNAIL = {

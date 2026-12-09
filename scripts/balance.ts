@@ -8,7 +8,7 @@ import { parseArgs } from 'node:util';
 import { type Census, census, waterTotal } from '../src/sim/census';
 import { BUG, SNAIL, TIME, WORM } from '../src/sim/params';
 import { newWorld } from '../src/sim/setup';
-import { Cell } from '../src/sim/world';
+import { Cell, type Species } from '../src/sim/world';
 import { step } from '../src/sim/step';
 
 const { values } = parseArgs({
@@ -41,8 +41,11 @@ const GOAL = {
   plantTrend: 0.2,
   /** 상한 80% 이상인 날이 전체의 20% 이하 (쥐며느리·달팽이·지렁이) */
   nearCapShare: 0.2,
-  /** 시드 중 이 비율 이상에서 생존 (5시드면 거미·이끼 3, 달팽이·지렁이·새 식물 4종 4) */
-  survive: { spiders: 0.6, moss: 0.6, snails: 0.8, worms: 0.8, ferns: 0.8, succulents: 0.8, clover: 0.8, flowers: 0.8 },
+  /**
+   * 시드 중 이 비율 이상에서 생존 (5시드면 쥐며느리 5, 거미·이끼 3, 달팽이·지렁이·새 식물 4종 4).
+   * 쥐며느리는 휴면 알로 돌아온 시드를 빼고 센다
+   */
+  survive: { bugs: 1, spiders: 0.6, moss: 0.6, snails: 0.8, worms: 0.8, ferns: 0.8, succulents: 0.8, clover: 0.8, flowers: 0.8 },
 } as const;
 /** 먹이·포식으로 조절되는지: 최고점에서 이만큼 줄었다가 바닥에서 REBOUND만큼 다시 늘었는가 */
 const CRASH = 0.3;
@@ -111,6 +114,8 @@ interface SeedResult {
   crash: number;
   /** 버섯이 하나라도 있던 날 수 */
   fungusDays: number;
+  /** 종별로 휴면 알이 깨어난 횟수 */
+  hatched: Record<Species, number>;
   /** 종별로 처음 0이 된 날 (없으면 0) */
   extinct: { spiders: number; snails: number; worms: number; bugs: number; moss: number };
   /** SETTLE_DAY 이후 하루 끝 값들의 평균: 고사리·다육 칸의 그늘 비율(L/햇빛)과 뿌리 흙 수분 */
@@ -187,6 +192,7 @@ for (let s = firstSeed; s < firstSeed + seeds; s++) {
     plantTrend: trend(plantsDaily),
     crash: crashAndRebound(daily.bugs),
     fungusDays,
+    hatched: { ...w.counters.hatched },
     extinct,
     habitat: {
       fernLight: meanOf(habitat.fernLight),
@@ -212,6 +218,7 @@ console.log(
     pad('버섯날', 6) +
     pad('달팽새끼', 8) +
     pad('전멸(거미/달팽/지렁/쥐며/이끼)', 32) +
+    pad('알(쥐/거/달/지)', 16) +
     pad('물총량차', 9) +
     pad('ms/틱', 6),
 );
@@ -228,17 +235,25 @@ for (const r of results) {
       pad(r.fungusDays, 6) +
       pad(r.final.snailBirths, 8) +
       pad([e.spiders, e.snails, e.worms, e.bugs, e.moss].map(gone).join('/'), 32) +
+      pad(`${r.hatched.bugs}/${r.hatched.spiders}/${r.hatched.snails}/${r.hatched.worms}`, 16) +
       pad(r.drift.toExponential(1), 9) +
       pad(r.msPerTick.toFixed(2), 6),
   );
 }
 type Alive = 'spiders' | 'moss' | 'snails' | 'worms' | 'bugs' | 'ferns' | 'succulents' | 'clover' | 'flowers';
 const alive = (k: Alive) => results.filter((r) => r.final[k] > 0).length;
+/** 휴면 알로 돌아온 적 없이 끝까지 살아 있던 시드 수 */
+const aliveNoEgg = (k: Species) => results.filter((r) => r.final[k] > 0 && r.hatched[k] === 0).length;
+const eggSeeds = (k: Species) => results.filter((r) => r.hatched[k] > 0).length;
 console.log(
   `
 # 생존 (${days}일차): 거미 ${alive('spiders')}/${seeds}, 이끼 ${alive('moss')}/${seeds}, ` +
     `달팽이 ${alive('snails')}/${seeds}, 지렁이 ${alive('worms')}/${seeds}, 쥐며느리 ${alive('bugs')}/${seeds}, ` +
     `고사리 ${alive('ferns')}/${seeds}, 다육 ${alive('succulents')}/${seeds}, 클로버 ${alive('clover')}/${seeds}, 꽃 ${alive('flowers')}/${seeds}`,
+);
+console.log(
+  `# 휴면 알로 돌아온 시드 (생존에 포함됨): 쥐며느리 ${eggSeeds('bugs')}, 거미 ${eggSeeds('spiders')}, ` +
+    `달팽이 ${eggSeeds('snails')}, 지렁이 ${eggSeeds('worms')}`,
 );
 const f2 = (v: number) => (Number.isNaN(v) ? '-' : v.toFixed(2));
 console.log(`
@@ -272,6 +287,11 @@ for (const [k, name] of [['bugs', '쥐며느리'], ['snails', '달팽이'], ['wo
     `${Math.round(share * total)}/${total} (${Math.round(share * 100)}%)`,
   ]);
 }
+goals.push([
+  `쥐며느리 생존 ${need('bugs')}/${seeds} (휴면 알로 돌아온 경우 제외)`,
+  aliveNoEgg('bugs') >= need('bugs'),
+  `${aliveNoEgg('bugs')}/${seeds}`,
+]);
 const crashed = results.filter((r) => r.crash > 0).length;
 goals.push([`쥐며느리 감소(최고점 -${CRASH * 100}%)·반등 시드마다`, crashed === seeds, `${crashed}/${seeds}`]);
 for (const [k, name] of [['spiders', '거미'], ['moss', '이끼'], ['ferns', '고사리'], ['succulents', '다육'], ['clover', '클로버'], ['flowers', '꽃']] as const) {

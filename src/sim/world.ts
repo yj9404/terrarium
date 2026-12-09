@@ -133,6 +133,8 @@ export type LogEvent =
       fungi: number;
     }
   | { day: number; kind: 'extinct'; what: Species | Flora }
+  /** 전멸한 종이 휴면 알에서 다시 나왔다 */
+  | { day: number; kind: 'hatch'; what: Species }
   | { day: number; kind: 'tool'; tool: Tool }
   | { day: number; kind: 'lid'; open: boolean }
   /** 다시 열었을 때 자리 비운 동안을 따라잡은 날 수 */
@@ -156,6 +158,8 @@ export interface Counters {
   blooms: number;
   /** 물 위에서 물가를 찾지 못해 죽은 생물 수 (deaths에도 들어간다) */
   drowned: number;
+  /** 종별로 휴면 알이 깨어난 횟수 */
+  hatched: Record<Species, number>;
   /** 종별로 태어난 새끼 수와 죽은 수 (잡아먹힘 포함) */
   births: Record<Species, number>;
   deaths: Record<Species, number>;
@@ -189,6 +193,8 @@ export interface Critters {
   snails: Critter[];
   worms: Critter[];
   nextId: number;
+  /** 휴면 알 (SPEC-v2 3절): 종마다 알이 깨어날 틱. −1이면 기다리는 알이 없다 (그 종이 살아 있음) */
+  dormant: Record<Species, number>;
 }
 
 export function daylight(tick: number): number {
@@ -299,10 +305,11 @@ export function createWorld(seed: number): World {
       hunts: 0,
       blooms: 0,
       drowned: 0,
+      hatched: { bugs: 0, spiders: 0, snails: 0, worms: 0 },
       births: { bugs: 0, spiders: 0, snails: 0, worms: 0 },
       deaths: { bugs: 0, spiders: 0, snails: 0, worms: 0 },
     },
-    critters: { bugs: [], spiders: [], snails: [], worms: [], nextId: 1 },
+    critters: { bugs: [], spiders: [], snails: [], worms: [], nextId: 1, dormant: { bugs: -1, spiders: -1, snails: -1, worms: -1 } },
     journal: {
       samples: [],
       events: [],

@@ -84,6 +84,8 @@ export function eventText(e: LogEvent): string {
     }
     case 'extinct':
       return `${SPECIES_NAMES[e.what]}${subject(SPECIES_NAMES[e.what])} 모두 사라졌습니다`;
+    case 'hatch':
+      return `흙 속 알에서 ${SPECIES_NAMES[e.what]}${subject(SPECIES_NAMES[e.what])} 깨어났습니다`;
     case 'tool':
       return TOOL_DONE[e.tool];
     case 'lid':
@@ -105,7 +107,7 @@ export function deathText(kind: number): string {
 }
 
 /** 사라짐 같은 큰 사건은 일지에서 눈에 띄게 */
-export const isMajor = (e: LogEvent): boolean => e.kind === 'extinct';
+export const isMajor = (e: LogEvent): boolean => e.kind === 'extinct' || e.kind === 'hatch';
 
 export function infoText(info: CellInfo): string {
   const c = info.critter;

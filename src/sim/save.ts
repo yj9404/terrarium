@@ -14,7 +14,8 @@ import { type Counters, type Critter, type Critters, type Journal, N, type World
 
 /**
  * 형식을 바꾸면 올린다. 버전이 다른 저장은 버리고 새로 시작한다.
- * 2: 식물 4종(셀 타입 12~15), 집계 기록의 새 식물 수, 꽃 핀 수 (SPEC-v2 1절), 생물이 물 위에 있던 틱과 익사 수
+ * 2: 식물 4종(셀 타입 12~15), 집계 기록의 새 식물 수, 꽃 핀 수 (SPEC-v2 1절), 생물이 물 위에 있던 틱과 익사 수,
+ *    휴면 알 (나중에 더한 값은 없으면 기본값으로 읽는다)
  */
 export const SAVE_VERSION = 2;
 
@@ -39,7 +40,7 @@ interface SaveData {
   rng: number;
   water: number;
   counters: Counters;
-  critters: Record<'bugs' | 'spiders' | 'snails' | 'worms', CritterRow[]> & { nextId: number };
+  critters: Record<'bugs' | 'spiders' | 'snails' | 'worms', CritterRow[]> & { nextId: number; dormant?: Critters['dormant'] };
   journal: Journal;
   grid: { type: string; moist: string; nutr: string; energy: string };
 }
@@ -139,6 +140,7 @@ function packCritters(cr: Critters): SaveData['critters'] {
     snails: cr.snails.map(toRow),
     worms: cr.worms.map(toRow),
     nextId: cr.nextId,
+    dormant: cr.dormant,
   };
 }
 
@@ -206,6 +208,7 @@ export function deserialize(text: string): Loaded | null {
     snails: d.critters.snails.map(fromRow),
     worms: d.critters.worms.map(fromRow),
     nextId: d.critters.nextId,
+    dormant: { ...w.critters.dormant, ...d.critters.dormant },
   };
   w.journal = d.journal;
   w.moved.fill(0);
