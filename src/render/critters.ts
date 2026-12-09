@@ -92,7 +92,7 @@ export interface CritterInfo {
 }
 
 /** 화면에서 누른 곳과 개체 사이가 이 거리(CSS px) 안이면 그 개체를 고른다 */
-const PICK_RADIUS = 28;
+const PICK_RADIUS = 44;
 
 export interface CritterLayer {
   setSnapshot(snap: Snapshot, now: number): void;
