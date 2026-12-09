@@ -15,6 +15,7 @@ SHADE[Cell.STEM] = LIGHT.shadeStem;
 SHADE[Cell.MOSS] = LIGHT.shadeMoss;
 SHADE[Cell.CLOVER] = LIGHT.shadeClover;
 SHADE[Cell.FLOWER] = LIGHT.shadeFlower;
+SHADE[Cell.FLOWER_BLUE] = LIGHT.shadeFlower;
 
 export function updateLight(w: World, dl: number): void {
   const { type, light } = w;

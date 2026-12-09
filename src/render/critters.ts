@@ -9,7 +9,7 @@
  * 따라가기(SPEC-v2 3절)를 위해 개체 id로 지금 위치와 이름표 정보를 찾고, 화면에서 누른 곳의 개체를 고를 수 있다.
  */
 import * as THREE from 'three';
-import { Cell, Kind, TOP, XZ, idx } from '../sim/world';
+import { Cell, Kind, TOP, Variant, XZ, idx } from '../sim/world';
 import { CRITTER_STRIDE, SNAPSHOT_INTERVAL, type Snapshot } from '../worker/protocol';
 import { Instances } from './instances';
 import {
@@ -23,12 +23,17 @@ import {
   WORM_HEAD,
   WORM_SEGMENT,
   bugBody,
+  goldSnail,
+  rainbowSnail,
+  silverSpider,
   snailBody,
   spiderBody,
   spiderLeg,
   voxGeometry,
+  whiteBug,
   wormSegmentColor,
 } from './models';
+import { createDeco } from './deco';
 import { CENTER } from './scene';
 import { isBuriedLitter, MOSS_PLATE } from './voxels';
 
@@ -82,13 +87,17 @@ interface Track {
   /** 이름표: 배부름(0~100 %)과 산 날 */
   fullness: number;
   days: number;
+  /** 겉모습 변이 (Variant) */
+  variant: number;
 }
 
-/** 이름표에 쓰는 개체 정보 */
+/** 이름표에 쓰는 개체 정보. 장식 개체면 deco에 그 종류(DecoKind)가 있고 나머지는 쓰지 않는다 */
 export interface CritterInfo {
   kind: number;
   fullness: number;
   days: number;
+  variant: number;
+  deco?: number;
 }
 
 /** 화면에서 누른 곳과 개체 사이가 이 거리(CSS px) 안이면 그 개체를 고른다 */
@@ -139,16 +148,41 @@ export function createCritters(scene: THREE.Scene, clipPlanes: readonly THREE.Pl
   const shadow = new Instances(scene, new THREE.CircleGeometry(1, 16).rotateX(-Math.PI / 2), shadowMat, false);
   const snailEyesPivot = SNAIL_EYES_PIVOT.clone().multiplyScalar(K);
   const bug = layer(bugBody());
+  const bugWhite = layer(whiteBug(bugBody()));
   const bugLegsA = layer(BUG_LEGS_A);
   const bugLegsB = layer(BUG_LEGS_B);
   const snail = layer(snailBody());
+  const snailGold = layer(goldSnail(snailBody()));
+  const snailRainbow = layer(rainbowSnail(snailBody()));
   const snailEyes = layer(SNAIL_EYES);
   const spider = layer(spiderBody());
   const legFwd = layer(spiderLeg(1));
   const legBack = layer(spiderLeg(-1));
+  const spiderSilver = layer(silverSpider(spiderBody()));
+  const legFwdSilver = layer(silverSpider(spiderLeg(1)));
+  const legBackSilver = layer(silverSpider(spiderLeg(-1)));
   const wormHead = layer(WORM_HEAD);
   const wormBody = layer(WORM_SEGMENT, true);
-  const all = [shadow, bug, bugLegsA, bugLegsB, snail, snailEyes, spider, legFwd, legBack, wormHead, wormBody];
+  const all = [
+    shadow,
+    bug,
+    bugWhite,
+    bugLegsA,
+    bugLegsB,
+    snail,
+    snailGold,
+    snailRainbow,
+    snailEyes,
+    spider,
+    legFwd,
+    legBack,
+    spiderSilver,
+    legFwdSilver,
+    legBackSilver,
+    wormHead,
+    wormBody,
+  ];
+  const deco = createDeco(scene, clipPlanes);
   const wormColors = Array.from({ length: WORM_SEGMENTS }, (_, k) => new THREE.Color(wormSegmentColor(k)));
 
   let tracks = new Map<number, Track>();
@@ -306,12 +340,14 @@ export function createCritters(scene: THREE.Scene, clipPlanes: readonly THREE.Pl
           trail,
           fullness: C[o + 6],
           days: C[o + 7],
+          variant: C[o + 8],
         };
         next.set(id, t);
         order.push(t);
       }
       tracks = next;
       since = now;
+      deco.set(snap.deco);
     },
     update(now) {
       const a = Math.min(1, (now - since) / SNAPSHOT_INTERVAL);
@@ -346,16 +382,17 @@ export function createCritters(scene: THREE.Scene, clipPlanes: readonly THREE.Pl
           // 걷는 동안 몸이 살짝 들썩이고 다리 두 묶음이 번갈아 앞뒤로
           const bob = moving ? Math.abs(Math.sin(time * 9 + ph)) * 0.02 * K : 0;
           const w = moving ? Math.sin(time * 14 + ph) * 0.06 * K : 0;
-          bug.pushSinCos(pos.x, pos.y + bob, pos.z, sin, cos);
+          (t.variant === Variant.WHITE ? bugWhite : bug).pushSinCos(pos.x, pos.y + bob, pos.z, sin, cos);
           bugLegsA.pushSinCos(pos.x + sin * w, pos.y + bob, pos.z + cos * w, sin, cos);
           bugLegsB.pushSinCos(pos.x - sin * w, pos.y + bob, pos.z - cos * w, sin, cos);
         } else if (t.kind === Kind.SNAIL) {
-          snail.pushSinCos(pos.x, pos.y, pos.z, sin, cos);
+          (t.variant === Variant.GOLD ? snailGold : t.variant === Variant.RAINBOW ? snailRainbow : snail).pushSinCos(pos.x, pos.y, pos.z, sin, cos);
           // 눈자루: 기어가는 동안 크게, 멈춰 있으면 살짝 흔들린다
           const swing = Math.sin(time * 1.7 + ph) * (moving ? 0.25 : 0.08);
           snailEyes.pushMatrix(part(yaw, snailEyesPivot, m2.makeRotationX(swing)));
         } else {
-          spider.pushSinCos(pos.x, pos.y, pos.z, sin, cos);
+          const silver = t.variant === Variant.SILVER;
+          (silver ? spiderSilver : spider).pushSinCos(pos.x, pos.y, pos.z, sin, cos);
           // 다리 8개: 오른쪽은 +x로 뻗은 다리, 왼쪽은 반대로 꺾인 다리를 반 바퀴 돌려 쓴다.
           // 이웃한 다리끼리 위상이 반대라 번갈아 움직인다
           for (const side of SIDES)
@@ -363,16 +400,18 @@ export function createCritters(scene: THREE.Scene, clipPlanes: readonly THREE.Pl
               const legPh = (k + (side > 0 ? 0 : 1)) % 2;
               const swing = moving ? Math.sin(time * 16 + ph + legPh * Math.PI) * 0.35 : 0;
               legPivot.set(side * SPIDER_LEG_X * K, SPIDER_LEG_Y * K, (2 - k + 0.5) * SK);
-              const mesh = side > 0 === k < 2 ? legFwd : legBack;
+              const fwd = side > 0 === k < 2;
+              const mesh = silver ? (fwd ? legFwdSilver : legBackSilver) : fwd ? legFwd : legBack;
               mesh.pushMatrix(part(yaw, legPivot, m2.makeRotationY((side > 0 ? 0 : Math.PI) + swing)));
             }
         }
       }
       for (const l of all) l.end();
+      deco.draw(time, cut, markShown);
     },
     locate(id, out) {
       const t = tracks.get(id);
-      if (!t) return false;
+      if (!t) return deco.locate(id, lastUpdate / 1000, out);
       // 단면 앞으로 끌어낸 지렁이는 그린 자리를 따른다
       const drawn = shown.get(id);
       if (drawn) out.copy(drawn);
@@ -381,7 +420,9 @@ export function createCritters(scene: THREE.Scene, clipPlanes: readonly THREE.Pl
     },
     info(id) {
       const t = tracks.get(id);
-      return t ? { kind: t.kind, fullness: t.fullness, days: t.days } : null;
+      if (t) return { kind: t.kind, fullness: t.fullness, days: t.days, variant: t.variant };
+      const d = deco.kind(id);
+      return d === null ? null : { kind: -1, fullness: 0, days: 0, variant: 0, deco: d };
     },
     pick(camera, canvas, clientX, clientY) {
       const r = canvas.getBoundingClientRect();

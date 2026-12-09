@@ -472,6 +472,8 @@ export const SPIDER = {
   metabolism: 0.0015,
   startEnergy: 1.1,
   maxEnergy: 2.2,
+  /** 처음 배치하는 거미의 에너지. 가득 채워 쥐며느리가 늘기 전 초반에 굶어 죽지 않게 한다 */
+  initialEnergy: 2.2,
   /** e < huntBelow일 때만 huntRange(맨해튼) 안 가장 가까운 쥐며느리를 쫓는다 */
   huntBelow: 1.2,
   huntRange: 15,
@@ -497,6 +499,66 @@ export const SPIDER = {
   cap: 30,
   lifeMin: 14000,
   lifeSpread: 6000,
+} as const;
+
+/**
+ * 도감의 희귀 변이와 장식 개체 (SPEC-v2 2절). 장식 개체는 먹이사슬에 끼지 않고, 무작위는 world.decoRng만 쓴다.
+ * "비"는 결로로 맺힌 물방울 수. 닫힌 상자의 밤 하나에 38~88개, 하루에 1,066~3,174개 맺힌다 (시드 1, 60일)
+ */
+export const CODEX = {
+  /** 희귀: 출생·개화·돋음마다의 확률 */
+  whiteBug: 1 / 500,
+  /**
+   * SPEC 초안 1/300·1/200·1/150은 60일 동안의 달팽이 출생(약 100)·개화(약 90)·버섯 돋음(약 25)에 비해 드물어
+   * 금빛 달팽이·빛나는 버섯이 5시드 모두에서 한 번도 안 나왔다
+   */
+  goldSnail: 1 / 100,
+  blueFlower: 1 / 150,
+  glowMushroom: 1 / 20,
+  /** 반딧불이: 밤 물방울이 이만큼 이상인 밤이 nights번 이어지고 이끼가 minMoss칸 이상이면 그다음 밤에 나온다 */
+  humidNightRain: 60,
+  fireflyNights: 3,
+  fireflyMinMoss: 1000,
+  fireflyCount: 8,
+  /** 반딧불이가 나온 밤에 그중 한 마리가 오로라 반딧불이일 확률 */
+  auroraChance: 1 / 50,
+  /** 나비: 꽃이 minFlowers송이 이상인 채로 holdTicks가 지나면 나와 stayTicks 동안 머문다 */
+  butterflyFlowers: 5,
+  butterflyHoldTicks: 600,
+  butterflyStayTicks: 600,
+  /** 유리날개 나비: 어제 물방울이 이만큼 이상이면 "비가 많이 내린 다음 날". 그날 나오는 나비가 이 확률로 유리날개 */
+  heavyRain: 2800,
+  glasswingChance: 1 / 30,
+  /** 거대 버섯: 하루 물방울이 이만큼 이상인 날이 days일 이어지면 낙엽 더미(지표 낙엽 칸 둘레 3×3×3에 낙엽 minLitter칸 이상) 위에 */
+  humidDayRain: 2300,
+  giantDays: 5,
+  giantMinLitter: 3,
+  /** 무지갯빛 달팽이: 금빛 달팽이가 이 나이(일)를 넘기면 */
+  rainbowSnailDays: 20,
+  /**
+   * 백발 거미: 이 나이(일)를 넘기는 순간 이 확률로. 처음 거미가 배부르게 시작하면서 30일을 넘기는 거미가 시드마다 나와
+   * 확률 없이는 5시드 모두에서 나타났다
+   */
+  silverSpiderDays: 30,
+  silverSpiderChance: 1 / 4,
+  /** 웅덩이 개구리: 웅덩이 물이 pondCells칸 이상인 날이 pondDays일 이어지고 쥐며느리가 minBugs마리 이상이면 */
+  frogPondCells: 200,
+  frogPondDays: 20,
+  frogMinBugs: 200,
+  /**
+   * 조건이 맞은 날마다 이 확률로 나타난다. 조건만으로는 5시드 모두 20여 일째에 나타났다.
+   * 조건이 맞는 날이 90일에 32~70일이라 1/30이면 60일 안에 3시드였다
+   */
+  frogChance: 1 / 80,
+  /** 개구리 자리: 이웃 열 수면과의 높이 차가 이만큼 안인 마른 지표 */
+  frogEdgeDrop: 2,
+  /** 돌 속 화석: 이 날 이후 하루마다 이 확률로 드러난 돌 칸 하나에 */
+  fossilAfterDay: 40,
+  fossilChance: 1 / 1000,
+  /** 균형의 정원: 기본 11종을 모두 본 날이 이만큼 이어지면 상자 위에 작은 무지개 */
+  gardenDays: 30,
+  /** 장식 개체 자리를 찾는 시도 수 */
+  attempts: 300,
 } as const;
 
 /**
@@ -556,7 +618,12 @@ export const SNAIL = {
    */
   crowdRadius: 6,
   crowdMax: 1,
-  breedChance: 0.0005,
+  /**
+   * 번식 조건이 맞은 틱마다의 확률.
+   * M11에서 처음 거미를 배부르게 시작하자 0.0005로는 달팽이가 상한 80% 이상인 날이 22%가 되어 0.0004로 낮췄다
+   * (0.0003도 목표는 맞지만 풀 뒤 20일 변화가 +17%까지 벌어졌다)
+   */
+  breedChance: 0.0004,
   childEnergy: 0.6,
   breedCost: 0.7,
   cap: 50,

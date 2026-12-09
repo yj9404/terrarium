@@ -1,8 +1,8 @@
 /**
  * 생물 한 틱 (틱 순서 7단계): 쥐며느리 → 거미 → 지렁이 → 달팽이, 그다음 번식과 죽음, 마지막에 휴면 알.
  */
-import { BUG, INITIAL, SNAIL, SPIDER, WORM } from '../params';
-import { Cell, type Counters, type Critter, X, type World, idx } from '../world';
+import { BUG, CODEX, INITIAL, SNAIL, SPIDER, WORM } from '../params';
+import { Cell, type Counters, type Critter, Variant, X, type World, idx } from '../world';
 import { bugTick } from './bug';
 import { updateDormant } from './dormant';
 import { corpse, newCritter, reverse, walkable } from './common';
@@ -23,6 +23,13 @@ interface Breed {
   breedChance?: number;
   /** 있으면 새끼를 친 뒤 이 틱 동안 다시 치지 못한다 */
   breedCooldown?: number;
+}
+
+/** 태어날 때의 희귀 변이 (SPEC-v2 2절). 장식 쪽 난수로 정해 생태계 난수 흐름을 바꾸지 않는다 */
+function birthVariant(w: World, species: keyof Counters['births']): number {
+  if (species === 'bugs') return w.decoRng.chance(CODEX.whiteBug) ? Variant.WHITE : Variant.NONE;
+  if (species === 'snails') return w.decoRng.chance(CODEX.goldSnail) ? Variant.GOLD : Variant.NONE;
+  return Variant.NONE;
 }
 
 /**
@@ -53,7 +60,9 @@ function lifecycle(
     else if (c.e > p.breedEnergy && c.age > p.breedAge && list.length + kids.length < p.cap && canBreed(c, kids) && (p.breedChance === undefined || w.rng.chance(p.breedChance))) {
       c.e -= p.breedCost;
       c.cool = p.breedCooldown ?? 0;
-      kids.push(newCritter(w, c.x, c.y, c.z, p.childEnergy, p, reverse(c.dir)));
+      const kid = newCritter(w, c.x, c.y, c.z, p.childEnergy, p, reverse(c.dir));
+      kid.variant = birthVariant(w, species);
+      kids.push(kid);
     }
     if (c.e > p.maxEnergy) c.e = p.maxEnergy;
     alive.push(c);
@@ -150,7 +159,7 @@ function spawn(
 export function populate(w: World): void {
   const cr = w.critters;
   spawn(w, cr.bugs, INITIAL.bugs, onSurface, BUG);
-  spawn(w, cr.spiders, INITIAL.spidersMin + w.rng.int(INITIAL.spidersExtra + 1), onSurface, SPIDER);
+  spawn(w, cr.spiders, INITIAL.spidersMin + w.rng.int(INITIAL.spidersExtra + 1), onSurface, { ...SPIDER, startEnergy: SPIDER.initialEnergy });
   spawn(w, cr.snails, INITIAL.snails, onSurface, SNAIL);
   spawn(w, cr.worms, INITIAL.worms, underground, WORM);
 }

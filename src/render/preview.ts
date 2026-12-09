@@ -4,6 +4,20 @@
  */
 import * as THREE from 'three';
 import {
+  BLUE_FLOWER,
+  BUTTERFLY_BODY,
+  FIREFLY_BODY,
+  FIREFLY_GLOW,
+  butterflyWing,
+  fossilPlate,
+  frogBody,
+  giantMushroom,
+  glowMushroom,
+  goldSnail,
+  rainbowArc,
+  rainbowSnail,
+  silverSpider,
+  whiteBug,
   BUG_LEGS_A,
   BUG_LEGS_B,
   SNAIL_EYES,
@@ -31,15 +45,6 @@ const shift = (list: readonly Vox[], dx: number, dy: number, dz: number): Vox[] 
   list.map(([x, y, z, c]) => [x + dx, y + dy, z + dz, c]);
 /** y축으로 반 바퀴 (작은 칸의 최소 모서리 좌표라 −x−1) */
 const half = (list: readonly Vox[]): Vox[] => list.map(([x, y, z, c]) => [-x - 1, y, -z - 1, c]);
-const recolor = (list: readonly Vox[], f: (c: string) => string): Vox[] => list.map(([x, y, z, c]) => [x, y, z, f(c)]);
-
-/** 밝기(0~1)를 지키며 색을 바꾼다: 흰 쥐며느리, 금빛 달팽이 같은 변이 미리보기 */
-function tint(hex: string, toward: string, keep = 0.35): string {
-  const c = new THREE.Color(hex);
-  const l = c.getHSL({ h: 0, s: 0, l: 0 }).l;
-  return `#${new THREE.Color(toward).multiplyScalar(0.55 + l * 0.9).lerp(c, keep).getHexString()}`;
-}
-
 const bug = (): Vox[] => [...bugBody(), ...BUG_LEGS_A, ...BUG_LEGS_B];
 const snail = (): Vox[] => [...snailBody(), ...shift(SNAIL_EYES, 0, 2, 2.5)];
 const flower = (palette: Vox[]): Vox[] => [...STEM, ...shift(STEM, 0, 4, 0), ...shift(palette, 0, 8, 0)];
@@ -70,7 +75,23 @@ function grass(): Vox[] {
   ];
 }
 
-/** 도감 id → 모델. 조건부·전설 장식 개체는 M11에서 모델을 만든다 (없으면 null) */
+function firefly(glow: string): Vox[] {
+  return [...FIREFLY_BODY, ...FIREFLY_GLOW.map(([x, y, z]): Vox => [x, y, z, glow])];
+}
+
+function butterfly(glass: boolean): Vox[] {
+  const wing = butterflyWing(glass);
+  return [...BUTTERFLY_BODY, ...shift(wing, 0.5, 0, 0), ...shift(half(wing), -0.5, 0, 0)];
+}
+
+/** 돌 칸 윗면에 화석이 드러난 모습 */
+function fossil(): Vox[] {
+  const L: Vox[] = [];
+  for (let x = -3; x <= 2; x++) for (let z = -3; z <= 2; z++) for (let y = -3; y <= -1; y++) L.push([x, y, z, y === -1 ? '#9a9a96' : '#86868a']);
+  return [...L, ...fossilPlate()];
+}
+
+/** 도감 id → 모델 */
 const MODELS: Record<string, () => Vox[]> = {
   moss: mossClumps,
   grass,
@@ -83,10 +104,20 @@ const MODELS: Record<string, () => Vox[]> = {
   snail,
   worm,
   spider,
-  'white-bug': () => recolor(bug(), (c) => tint(c, '#f4f2ec')),
-  'gold-snail': () => recolor(snail(), (c) => tint(c, '#f0c040', 0.2)),
-  'blue-flower': () => flower(recolor(flowerHead(2), (c) => (c.startsWith('#3f6b') ? c : tint(c, '#5b8def', 0.15)))),
-  'glow-mushroom': () => recolor(redMushroom(), (c) => tint(c, '#8ff0c8', 0.2)),
+  'white-bug': () => whiteBug(bug()),
+  'gold-snail': () => goldSnail(snail()),
+  'blue-flower': () => flower(flowerHead(BLUE_FLOWER)),
+  'glow-mushroom': () => glowMushroom(redMushroom()),
+  firefly: () => firefly('#e9ff6a'),
+  butterfly: () => butterfly(false),
+  'giant-mushroom': giantMushroom,
+  'aurora-firefly': () => firefly('#7af0e0'),
+  'rainbow-snail': () => rainbowSnail(snail()),
+  'silver-spider': () => silverSpider(spider()),
+  glasswing: () => butterfly(true),
+  'pond-frog': frogBody,
+  fossil,
+  'garden-rainbow': rainbowArc,
 };
 
 let renderer: THREE.WebGLRenderer | null = null;

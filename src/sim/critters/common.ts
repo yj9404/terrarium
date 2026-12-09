@@ -212,5 +212,6 @@ export function newCritter(
     wet: 0,
     cool: 0,
     eaten: false,
+    variant: 0,
   };
 }

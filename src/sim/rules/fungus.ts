@@ -1,8 +1,8 @@
 /**
  * 버섯 (SPEC 5절): 낙엽 더미나 양분 많은 젖은 흙에 돋아 낙엽을 분해하고 흙에 양분을 돌려준다.
  */
-import { FUNGUS } from '../params';
-import { Cell, H4, TOP, X, XZ, Z, type World, idx } from '../world';
+import { CODEX, FUNGUS } from '../params';
+import { Cell, H4, TOP, X, XZ, Z, type World, idx, isFungus } from '../world';
 
 const { AIR, SOIL, ROCK, CLAY, MOSS, CLOVER, DEAD, FUNG } = Cell;
 const xz = XZ;
@@ -14,7 +14,8 @@ const addNutrient = (w: World, s: number, v: number) => (w.nutr[s] = Math.min(1,
 
 /** 버섯을 j에 돋운다 */
 export function sproutFungus(w: World, j: number): void {
-  w.type[j] = FUNG;
+  // 희귀 변이는 장식 쪽 난수로 정해 생태계 난수 흐름을 바꾸지 않는다
+  w.type[j] = w.decoRng.chance(CODEX.glowMushroom) ? Cell.FUNG_GLOW : FUNG;
   w.energy[j] = FUNGUS.spawnEnergy;
   w.moved[j] = w.tick;
   w.counters.fungi++;
@@ -23,7 +24,7 @@ export function sproutFungus(w: World, j: number): void {
 export function fungusCell(w: World, i: number): void {
   const { type, energy, moist, nutr, rng } = w;
   const b = type[i - xz];
-  if (!(b === SOIL || b === DEAD || b === MOSS || b === CLOVER || b === ROCK || b === CLAY || b === FUNG)) {
+  if (!(b === SOIL || b === DEAD || b === MOSS || b === CLOVER || b === ROCK || b === CLAY || isFungus(b))) {
     type[i] = DEAD;
     energy[i] = 0;
     return;

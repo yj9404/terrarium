@@ -115,7 +115,7 @@ export function census(w: World): Census {
       continue;
     }
     if (t === Cell.CLOVER) clover++;
-    else if (t === Cell.FLOWER) flowers++;
+    else if (t === Cell.FLOWER || t === Cell.FLOWER_BLUE) flowers++;
     if (t === Cell.WATER) {
       waterCells++;
       if (pondColumn(i)) pondWater++;
@@ -123,7 +123,7 @@ export function census(w: World): Census {
     else if (t === Cell.MOSS) moss++;
     else if (t === Cell.STEM) stems++;
     else if (t === Cell.LEAF) leaves++;
-    else if (t === Cell.FUNG) fungi++;
+    else if (t === Cell.FUNG || t === Cell.FUNG_GLOW) fungi++;
     else if (t === Cell.SEED) seeds++;
     else if (t === Cell.DEAD) litter++;
   }

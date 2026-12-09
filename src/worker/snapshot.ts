@@ -3,8 +3,8 @@
  * 현황(status)과 초당 틱 수는 Worker의 상태라 여기서 다루지 않는다.
  */
 import { BUG, SNAIL, SPIDER, TIME, WORM } from '../sim/params';
-import { Cell, type Critter, Kind, N, type World, isPlant } from '../sim/world';
-import { CRITTER_STRIDE } from './protocol';
+import { Cell, type Critter, Kind, N, type World, isFungus, isPlant } from '../sim/world';
+import { CRITTER_STRIDE, DECO_STRIDE } from './protocol';
 
 /** 셀 타입 사본과 칸별 표시값 0~255 (흙은 수분, 식물·버섯은 에너지) */
 export function packCells(w: World): { cells: Uint8Array; values: Uint8Array } {
@@ -12,14 +12,14 @@ export function packCells(w: World): { cells: Uint8Array; values: Uint8Array } {
   const values = new Uint8Array(N);
   for (let i = 0; i < N; i++) {
     const t = cells[i];
-    const v = t === Cell.SOIL ? w.moist[i] : isPlant(t) || t === Cell.FUNG ? w.energy[i] : 0;
+    const v = t === Cell.SOIL ? w.moist[i] : isPlant(t) || isFungus(t) ? w.energy[i] : 0;
     values[i] = v <= 0 ? 0 : v >= 1 ? 255 : (v * 255) | 0;
   }
   return { cells, values };
 }
 
 /**
- * 생물: CRITTER_STRIDE개씩 [id, x, y, z, kind, dir, 배부름 %, 산 날]. 위치는 시뮬레이션 칸 그대로다.
+ * 생물: CRITTER_STRIDE개씩 [id, x, y, z, kind, dir, 배부름 %, 산 날, 변이]. 위치는 시뮬레이션 칸 그대로다.
  * 배부름은 에너지를 그 종의 최대 에너지로 나눈 값이다 (칸 정보 도구와 같은 기준).
  * 이끼·낙엽 칸 안에 선 생물을 그 위에 올려 그리는 일은 화면 쪽(render/critters.ts)이 칸 모양을 보고 정한다.
  */
@@ -43,6 +43,15 @@ export function packCritters(w: World): Int32Array {
       critters[o++] = c.dir;
       critters[o++] = Math.round(Math.max(0, Math.min(1, c.e / maxEnergy)) * 100);
       critters[o++] = Math.floor(c.age / TIME.dayTicks);
+      critters[o++] = c.variant;
     }
   return critters;
+}
+
+/** 도감 장식 개체: DECO_STRIDE개씩 [id, 종류, x, y, z]. 움직임은 화면 쪽이 이 자리를 중심으로 그린다 */
+export function packDeco(w: World): Int32Array {
+  const items = w.deco.items;
+  const out = new Int32Array(items.length * DECO_STRIDE);
+  items.forEach((d, k) => out.set([d.id, d.kind, d.x, d.y, d.z], k * DECO_STRIDE));
+  return out;
 }

@@ -1,0 +1,186 @@
+import { describe, expect, it } from 'vitest';
+import { newCritter } from '../src/sim/critters/common';
+import { createWatch, observe } from '../src/sim/codex';
+import { pondWater, updateDeco } from '../src/sim/deco';
+import { sample } from '../src/sim/journal';
+import { CODEX, JOURNAL, SPIDER, TIME } from '../src/sim/params';
+import { Rng } from '../src/sim/rng';
+import { deserialize, serialize } from '../src/sim/save';
+import { newWorld } from '../src/sim/setup';
+import { step } from '../src/sim/step';
+import { Cell, DecoKind, Kind, Variant, type World, XZ, createWorld, daylight, idx } from '../src/sim/world';
+import { deathText, eventText, tagText } from '../src/ui/text';
+
+const forever = { lifeMin: 1e9, lifeSpread: 0 };
+
+/** 확률 판정이 늘 맞는 장식 난수 */
+class Always extends Rng {
+  chance(): boolean {
+    return true;
+  }
+}
+
+/** 지금 틱의 기록 하나를 남긴다 (moss 등은 덮어쓸 수 있다) */
+function record(w: World, over: Partial<ReturnType<typeof sample>> = {}): void {
+  w.journal.samples.push({ ...sample(w), ...over, tick: w.tick });
+}
+
+const kinds = (w: World) => w.deco.items.map((d) => d.kind);
+
+describe('도감 장식 개체와 변이', () => {
+  it('처음 배치한 거미는 배부름이 가득 찬 채 시작한다', () => {
+    const w = newWorld(3);
+    expect(w.critters.spiders.length).toBeGreaterThan(0);
+    for (const s of w.critters.spiders) expect(s.e).toBe(SPIDER.maxEnergy);
+  });
+
+  it('장식 쪽 난수는 생태계를 바꾸지 않는다: 변이 칸을 원래 칸으로 보면 격자와 생물이 같다', () => {
+    const a = newWorld(5);
+    const b = newWorld(5);
+    b.decoRng = new Always(1);
+    for (let t = 0; t < 600; t++) {
+      step(a);
+      step(b);
+    }
+    const plain = (t: number) => (t === Cell.FLOWER_BLUE ? Cell.FLOWER : t === Cell.FUNG_GLOW ? Cell.FUNG : t);
+    let diff = 0;
+    for (let i = 0; i < a.type.length; i++) if (plain(a.type[i]) !== plain(b.type[i])) diff++;
+    expect(diff).toBe(0);
+    const pos = (w: World) => w.critters.bugs.map((c) => [c.x, c.y, c.z, c.e]);
+    expect(pos(b)).toEqual(pos(a));
+    // 늘 맞는 난수면 새로 태어난 쥐며느리는 흰 쥐며느리, 처음 놓은 개체는 그대로
+    const white = b.critters.bugs.filter((c) => c.variant === Variant.WHITE).length;
+    expect(white > 0).toBe(b.counters.births.bugs > 0);
+    expect(a.critters.bugs.every((c) => c.variant === Variant.NONE || c.variant === Variant.WHITE)).toBe(true);
+  }, 90_000);
+
+  it('습한 밤이 3번 이어지고 이끼가 많으면 다음 밤에 반딧불이가 나오고 새벽에 떠난다', () => {
+    const w = newWorld(2);
+    w.deco.humidNights = CODEX.fireflyNights;
+    // 다음 밤이 시작되는 틱까지
+    while (!(daylight(w.tick + 1) === 0 && daylight(w.tick) > 0)) w.tick++;
+    record(w, { moss: CODEX.fireflyMinMoss });
+    w.tick++;
+    updateDeco(w);
+    const flies = w.deco.items.filter((d) => d.kind === DecoKind.FIREFLY || d.kind === DecoKind.AURORA);
+    expect(flies.length).toBe(CODEX.fireflyCount);
+    for (const d of flies) expect(w.type[idx(d.x, d.y, d.z)]).toBe(Cell.AIR);
+    while (daylight(w.tick + 1) === 0) w.tick++;
+    w.tick++;
+    updateDeco(w);
+    expect(kinds(w)).not.toContain(DecoKind.FIREFLY);
+  });
+
+  it('이끼가 모자라면 습한 밤이 이어져도 반딧불이는 나오지 않는다', () => {
+    const w = newWorld(2);
+    w.deco.humidNights = CODEX.fireflyNights;
+    while (!(daylight(w.tick + 1) === 0 && daylight(w.tick) > 0)) w.tick++;
+    record(w, { moss: CODEX.fireflyMinMoss - 1 });
+    w.tick++;
+    updateDeco(w);
+    expect(w.deco.items.length).toBe(0);
+  });
+
+  it('금빛 달팽이는 20일, 거미는 30일을 넘기면 겉모습이 바뀌고 도감에 잡힌다', () => {
+    const w = createWorld(4);
+    const snail = newCritter(w, 10, w.surface[10 * 64 + 10] + 1, 10, 1, forever);
+    snail.variant = Variant.GOLD;
+    snail.age = CODEX.rainbowSnailDays * TIME.dayTicks + 1;
+    const spider = newCritter(w, 12, w.surface[12 * 64 + 12] + 1, 12, 1, forever);
+    spider.age = CODEX.silverSpiderDays * TIME.dayTicks;
+    w.critters.snails.push(snail);
+    w.critters.spiders.push(spider);
+    w.tick = JOURNAL.sampleTicks * 10;
+    record(w);
+    updateDeco(w);
+    expect(snail.variant).toBe(Variant.RAINBOW);
+    // 30일 "넘게"라 딱 30일이면 아직
+    expect(spider.variant).toBe(Variant.NONE);
+    spider.age++;
+    w.tick += JOURNAL.sampleTicks;
+    record(w);
+    updateDeco(w);
+    expect(spider.variant).toBe(Variant.SILVER);
+    const watch = createWatch([]);
+    const { found } = observe(w, w.journal.samples[w.journal.samples.length - 1], watch);
+    expect(found).toEqual(expect.arrayContaining(['rainbow-snail', 'silver-spider']));
+    expect(found).not.toContain('gold-snail');
+    // 전설은 따로 한 사건으로 남긴다
+    const discover = w.journal.events.filter((e) => e.kind === 'discover');
+    expect(discover.at(-1)).toMatchObject({ ids: ['rainbow-snail', 'silver-spider'] });
+  });
+
+  it('웅덩이가 크게 20일 유지되고 쥐며느리가 200마리 이상이면 웅덩이가에 개구리가 나오고, 줄면 떠난다', () => {
+    const w = newWorld(1);
+    expect(pondWater(w)).toBeGreaterThanOrEqual(CODEX.frogPondCells);
+    while (w.critters.bugs.length < CODEX.frogMinBugs) w.critters.bugs.push(newCritter(w, 5, w.surface[5 * 64 + 5] + 1, 5, 1, forever));
+    w.deco.pondDays = CODEX.frogPondDays - 1;
+    // 조건이 맞은 날의 출현 확률은 늘 맞게
+    w.decoRng = new Always(1);
+    w.tick = TIME.dayTicks * 21;
+    updateDeco(w);
+    const frog = w.deco.items.find((d) => d.kind === DecoKind.FROG);
+    expect(frog).toBeDefined();
+    const at = idx(frog!.x, frog!.y, frog!.z);
+    expect(w.type[at]).not.toBe(Cell.WATER);
+    // 이웃 열 어딘가(위아래 2칸 안)에 물이 있다
+    const near = [1, -1, 64, -64].some((o) => [-2, -1, 0, 1, 2].some((dy) => w.type[at + o + dy * XZ] === Cell.WATER));
+    expect(near).toBe(true);
+    w.critters.bugs.length = 10;
+    w.tick += TIME.dayTicks;
+    updateDeco(w);
+    expect(kinds(w)).not.toContain(DecoKind.FROG);
+  });
+
+  it('40일 이후에만 드러난 돌 칸에 화석이 생긴다', () => {
+    const w = newWorld(1);
+    w.decoRng = new Always(1);
+    w.tick = TIME.dayTicks * CODEX.fossilAfterDay;
+    updateDeco(w);
+    expect(kinds(w)).not.toContain(DecoKind.FOSSIL);
+    w.tick += TIME.dayTicks;
+    updateDeco(w);
+    const f = w.deco.items.find((d) => d.kind === DecoKind.FOSSIL);
+    expect(f).toBeDefined();
+    expect(w.type[idx(f!.x, f!.y, f!.z)]).toBe(Cell.ROCK);
+    expect(w.type[idx(f!.x, f!.y, f!.z) + XZ]).not.toBe(Cell.ROCK);
+  });
+
+  it('기본 11종을 모두 본 날이 30일 이어지면 무지개가 뜨고, 하루라도 빠지면 사라진다', () => {
+    const w = newWorld(1);
+    w.deco.coexistDays = CODEX.gardenDays - 1;
+    const all = { moss: 1, plants: 1, ferns: 1, succulents: 1, clover: 1, flowers: 1, fungi: 1, bugs: 1, snails: 1, worms: 1, spiders: 1 };
+    w.tick = TIME.dayTicks * 40 - JOURNAL.sampleTicks;
+    record(w, all);
+    updateDeco(w);
+    w.tick += JOURNAL.sampleTicks;
+    record(w, all);
+    updateDeco(w);
+    expect(kinds(w)).toContain(DecoKind.RAINBOW);
+    w.tick += TIME.dayTicks;
+    record(w, { ...all, fungi: 0 });
+    updateDeco(w);
+    expect(kinds(w)).not.toContain(DecoKind.RAINBOW);
+  });
+
+  it('저장하고 불러와도 장식 개체·조건·변이가 그대로다', () => {
+    const w = newWorld(6);
+    w.deco.items.push({ id: w.critters.nextId++, kind: DecoKind.FOSSIL, x: 3, y: 4, z: 5 });
+    w.deco.humidNights = 2;
+    w.critters.snails[0].variant = Variant.GOLD;
+    w.decoRng.next();
+    const back = deserialize(serialize(w, 0))!.world;
+    expect(back.deco).toEqual(w.deco);
+    expect(back.decoRng.state).toBe(w.decoRng.state);
+    expect(back.critters.snails[0].variant).toBe(Variant.GOLD);
+  });
+
+  it('이름표와 일지는 변이 등급과 장식 개체, 전설 발견을 드러낸다', () => {
+    expect(tagText({ kind: Kind.BUG, variant: Variant.WHITE, fullness: 50, days: 3 })).toBe('희귀 · 흰 쥐며느리 · 배부름 50% · 3일 삶');
+    expect(tagText({ kind: Kind.BUG, variant: Variant.NONE, fullness: 50, days: 3 })).toBe('쥐며느리 · 배부름 50% · 3일 삶');
+    expect(tagText({ kind: -1, variant: 0, deco: DecoKind.FIREFLY, fullness: 0, days: 0 })).toBe('조건부 · 반딧불이');
+    expect(deathText({ kind: -1, variant: 0, deco: DecoKind.FROG })).toBe('웅덩이 개구리가 떠났습니다');
+    expect(eventText({ day: 3, kind: 'discover', ids: ['fossil'] })).toBe('전설 발견 · 돌 속 화석');
+    expect(eventText({ day: 3, kind: 'discover', ids: ['firefly'] })).toBe('새 종 발견 · 반딧불이');
+  });
+});

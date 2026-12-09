@@ -12,7 +12,7 @@ import { step } from '../sim/step';
 import { applyTool, inspect, setLid } from '../sim/tools';
 import type { World } from '../sim/world';
 import { type FromWorker, SNAPSHOT_INTERVAL, type Snapshot, type Status, type ToWorker } from './protocol';
-import { packCells, packCritters } from './snapshot';
+import { packCells, packCritters, packDeco } from './snapshot';
 
 const LOOP_INTERVAL = 8;
 /** 한 번의 루프에서 계산에 쓰는 최대 시간(ms). 느린 기기에서 메시지 처리가 밀리지 않게 한다 */
@@ -81,7 +81,7 @@ function postCodex(w: World): void {
 
 function buildSnapshot(w: World): Snapshot {
   const { cells, values } = packCells(w);
-  return { type: 'snapshot', tick: w.tick, cells, values, critters: packCritters(w), tps, status: buildStatus(w) };
+  return { type: 'snapshot', tick: w.tick, cells, values, critters: packCritters(w), deco: packDeco(w), tps, status: buildStatus(w) };
 }
 
 /** 기록이나 일지가 바뀌었을 때만 현황을 싣는다 */
@@ -96,7 +96,7 @@ function buildStatus(w: World): Status | undefined {
 }
 
 function post(msg: Snapshot): void {
-  ctx.postMessage(msg satisfies FromWorker, [msg.cells.buffer, msg.values.buffer, msg.critters.buffer]);
+  ctx.postMessage(msg satisfies FromWorker, [msg.cells.buffer, msg.values.buffer, msg.critters.buffer, msg.deco.buffer]);
 }
 
 function save(w: World): void {

@@ -75,6 +75,7 @@ export function condense(w: World, dl: number): void {
     w.type[i] = Cell.WATER;
     w.moved[i] = w.tick;
     w.humidity -= WATER.cellAmount;
+    w.counters.rain++;
   }
   if (w.lidOpen) w.humidity *= CONDENSE.lidOpenDecay;
 }

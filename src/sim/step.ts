@@ -1,5 +1,6 @@
 /** 틱 순서 (SPEC 2절). 순서를 바꾸면 결과가 달라지므로 SPEC과 똑같이 유지한다 */
 import { updateCritters } from './critters';
+import { updateDeco } from './deco';
 import { updateJournal } from './journal';
 import { updateLight } from './rules/light';
 import { updateParticles } from './rules/particles';
@@ -19,6 +20,7 @@ export function step(w: World): void {
   updatePlants(w, dl); // 6. 식물과 버섯
   updateCritters(w); // 7. 생물, 번식과 죽음
   updateJournal(w); // 8. 30틱마다 집계, 하루마다 관찰 일지
+  updateDeco(w); // 9. 도감 장식 개체와 겉모습 변이 (생태계에 영향 없음)
 }
 
 export function run(w: World, ticks: number): void {

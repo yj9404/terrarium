@@ -3,12 +3,12 @@
  * 잎·꽃은 배고플 때만 먹는다
  */
 import { SNAIL } from '../params';
-import { Cell, type Critter, H4, XZ, type World, daylight } from '../world';
+import { Cell, type Critter, H4, XZ, type World, daylight, isFlower, isFungus } from '../world';
 import { cellOf, escapeWater, maybeTurn, reverse, shouldFall, sniff, surfaceSoil, tryMove, unstick } from './common';
 
-const { AIR, MOSS, CLOVER, LEAF, DEAD, FUNG, FLOWER } = Cell;
+const { AIR, MOSS, CLOVER, LEAF, DEAD } = Cell;
 const xz = XZ;
-const isFood = (t: number) => t === FUNG || t === DEAD || t === LEAF || t === MOSS || t === CLOVER || t === FLOWER;
+const isFood = (t: number) => isFungus(t) || t === DEAD || t === LEAF || t === MOSS || t === CLOVER || isFlower(t);
 
 function eat(w: World, n: Critter): void {
   const { type, energy } = w;
@@ -17,14 +17,14 @@ function eat(w: World, n: Critter): void {
     const t = type[j];
     const cover = t === MOSS || t === CLOVER;
     if (
-      t === FUNG ||
+      isFungus(t) ||
       t === DEAD ||
-      ((t === LEAF || t === FLOWER) && n.e < SNAIL.leafBelow) ||
+      ((t === LEAF || isFlower(t)) && n.e < SNAIL.leafBelow) ||
       (cover && n.e < SNAIL.mossBelow && energy[j] > SNAIL.mossMinEnergy)
     ) {
       type[j] = AIR;
       energy[j] = 0;
-      n.e += t === FUNG ? SNAIL.fungusGain : SNAIL.foodGain;
+      n.e += isFungus(t) ? SNAIL.fungusGain : SNAIL.foodGain;
       return;
     }
   }

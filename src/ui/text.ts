@@ -1,6 +1,6 @@
 /** 화면에 쓰는 문장. 시뮬레이션은 사실(숫자·종류)만 넘기고 문장은 여기서 만든다 */
 import type { CellInfo } from '../sim/tools';
-import { codexEntry } from '../sim/codex';
+import { DECO_ENTRY, type Grade, codexEntry, critterEntry } from '../sim/codex';
 import { Cell, type Flora, Kind, type LogEvent, type Species, type Tool } from '../sim/world';
 
 export const CELL_NAMES: Record<number, string> = {
@@ -20,6 +20,8 @@ export const CELL_NAMES: Record<number, string> = {
   [Cell.SUCC]: '다육',
   [Cell.CLOVER]: '클로버',
   [Cell.FLOWER]: '꽃',
+  [Cell.FLOWER_BLUE]: '푸른 꽃',
+  [Cell.FUNG_GLOW]: '밤에 빛나는 버섯',
 };
 
 export const SPECIES_NAMES: Record<Species | Flora, string> = {
@@ -86,7 +88,7 @@ export function eventText(e: LogEvent): string {
     case 'extinct':
       return `${SPECIES_NAMES[e.what]}${subject(SPECIES_NAMES[e.what])} 모두 사라졌습니다`;
     case 'discover':
-      return `새 종 발견 · ${e.ids.map((id) => codexEntry(id)?.name.ko ?? id).join(', ')}`;
+      return `${isLegend(e.ids) ? '전설 발견' : '새 종 발견'} · ${e.ids.map((id) => codexEntry(id)?.name.ko ?? id).join(', ')}`;
     case 'hatch':
       return `흙 속 알에서 ${SPECIES_NAMES[e.what]}${subject(SPECIES_NAMES[e.what])} 깨어났습니다`;
     case 'tool':
@@ -99,15 +101,35 @@ export function eventText(e: LogEvent): string {
 }
 
 /** 따라가는 개체 이름표: 이름, 배부름, 산 날 (칸 정보 도구와 같은 말) */
-export function tagText(kind: number, fullness: number, days: number): string {
-  return `${KIND_NAMES[kind] ?? '생물'} · 배부름 ${fullness}% · ${days}일 삶`;
+/** 따라가는 개체: 생물 종류·변이, 또는 장식 개체 종류 */
+export interface Followed {
+  kind: number;
+  variant: number;
+  deco?: number;
 }
 
-/** 따라가던 개체가 죽었을 때 */
-export function deathText(kind: number): string {
-  const name = KIND_NAMES[kind] ?? '생물';
-  return `${name}${subject(name)} 생을 마쳤습니다`;
+/** 이름표 앞에 붙이는 등급 (기본은 붙이지 않는다) */
+const GRADE_TAG: Partial<Record<Grade, string>> = { rare: '희귀', conditional: '조건부', legendary: '전설' };
+
+function followedName(f: Followed): { name: string; grade?: string } {
+  const e = codexEntry((f.deco !== undefined ? DECO_ENTRY[f.deco] : critterEntry(f.kind, f.variant)) ?? '');
+  return { name: e?.name.ko ?? KIND_NAMES[f.kind] ?? '생물', grade: e ? GRADE_TAG[e.grade] : undefined };
 }
+
+export function tagText(f: Followed & { fullness: number; days: number }): string {
+  const { name, grade } = followedName(f);
+  const head = grade ? `${grade} · ${name}` : name;
+  return f.deco !== undefined ? head : `${head} · 배부름 ${f.fullness}% · ${f.days}일 삶`;
+}
+
+/** 따라가던 개체가 죽었을 때 (장식 개체는 떠났을 때) */
+export function deathText(f: Followed): string {
+  const { name } = followedName(f);
+  return f.deco !== undefined ? `${name}${subject(name)} 떠났습니다` : `${name}${subject(name)} 생을 마쳤습니다`;
+}
+
+/** 모두 전설 등급인 발견 */
+export const isLegend = (ids: readonly string[]): boolean => ids.length > 0 && ids.every((id) => codexEntry(id)?.grade === 'legendary');
 
 /** 사라짐 같은 큰 사건은 일지에서 눈에 띄게 */
 export const isMajor = (e: LogEvent): boolean => e.kind === 'extinct' || e.kind === 'hatch' || e.kind === 'discover';
@@ -123,11 +145,13 @@ export function infoText(info: CellInfo): string {
     case Cell.STEM:
     case Cell.LEAF:
     case Cell.FUNG:
+    case Cell.FUNG_GLOW:
     case Cell.FERN:
     case Cell.SUCC:
     case Cell.CLOVER:
       return `${name} · 에너지 ${pct(info.energy)} · 받는 빛 ${pct(info.light)}`;
     case Cell.FLOWER:
+    case Cell.FLOWER_BLUE:
       return `${name} · ${info.energy >= 1 ? `${Math.floor(info.energy)}일 더 핌` : '곧 시듦'}`;
     default:
       return name;

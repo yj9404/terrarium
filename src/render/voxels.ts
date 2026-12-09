@@ -15,7 +15,10 @@ import { FACE_DIR, addAoFace, fillOcclusion, packAo, withAo } from './ao';
 import { Instances } from './instances';
 import {
   BROWN_MUSHROOM,
+  BLUE_FLOWER,
   FLOWER_COLORS,
+  FLOWER_PALETTES,
+  glowMushroom,
   LEAF_BACK,
   LEAF_LITTER,
   SEED,
@@ -68,6 +71,8 @@ for (const t of [
   Cell.SUCC,
   Cell.CLOVER,
   Cell.FLOWER,
+  Cell.FLOWER_BLUE,
+  Cell.FUNG_GLOW,
 ])
   SEE_THROUGH[t] = 1;
 
@@ -198,6 +203,9 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Vox
   const leaf = new Instances(scene, voxGeometry(leafPlate()), modelMat, true);
   const redShroom = new Instances(scene, voxGeometry(redMushroom()), modelMat, false);
   const brownShroom = new Instances(scene, voxGeometry(BROWN_MUSHROOM), modelMat, false);
+  // 밤에 빛나는 버섯: 스스로 빛을 내 어두울 때 도드라진다
+  const glowMat = new THREE.MeshLambertMaterial({ vertexColors: true, clippingPlanes: clipPlanes, emissive: '#3fcf9a', emissiveIntensity: 0.55 });
+  const glowShroom = new Instances(scene, voxGeometry(glowMushroom(redMushroom())), glowMat, false);
   const dead = LEAF_LITTER.map((_, p) => new Instances(scene, voxGeometry(deadLeaf(p)), modelMat, false));
   const seed = new Instances(scene, voxGeometry(SEED), modelMat, false);
   const fern = new Instances(scene, voxGeometry(fernBundle()), modelMat, true);
@@ -219,6 +227,7 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Vox
     leaf,
     redShroom,
     brownShroom,
+    glowShroom,
     ...dead,
     seed,
     fern,
@@ -417,7 +426,13 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Vox
                 continue;
               }
               case Cell.FLOWER:
-                flower[Math.floor(hash(x, y, z + 7.7) * 3)].push(wx, yb, wz, hash(x + 1.7, y, z) * TAU, 0.9);
+                flower[Math.floor(hash(x, y, z + 7.7) * FLOWER_PALETTES)].push(wx, yb, wz, hash(x + 1.7, y, z) * TAU, 0.9);
+                continue;
+              case Cell.FLOWER_BLUE:
+                flower[BLUE_FLOWER].push(wx, yb, wz, hash(x + 1.7, y, z) * TAU, 0.9);
+                continue;
+              case Cell.FUNG_GLOW:
+                glowShroom.push(wx, yb, wz, hash(x, y + 2.9, z) * TAU, 0.85 + 0.3 * hash(x + 8.3, y, z));
                 continue;
               case Cell.LEAF: {
                 const dir = awayFromStem(T, x, y, z);

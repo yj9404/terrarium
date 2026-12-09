@@ -13,14 +13,16 @@ import { BUG, FLOWER, TIME } from '../sim/params';
 import { newWorld } from '../sim/setup';
 import { step } from '../sim/step';
 import { applyTool } from '../sim/tools';
-import { Cell, N, X, XZ, Z, type World } from '../sim/world';
+import { Cell, type Critter, DecoKind, N, Variant, X, XZ, Z, type World, idx } from '../sim/world';
 import { SNAPSHOT_INTERVAL, type Snapshot } from '../worker/protocol';
-import { packCells, packCritters } from '../worker/snapshot';
+import { packCells, packCritters, packDeco } from '../worker/snapshot';
 
 const params = new URLSearchParams(location.search);
 const DAYS = Number(params.get('days') ?? 20);
 const SEED = Number(params.get('seed') ?? 1);
 const FLOWERS = Number(params.get('flowers') ?? 0);
+/** ?deco: 상자 가운데에 장식 개체와 변이를 한 줄로 늘어놓는다 (모델 눈 확인용) */
+const DECO = params.has('deco');
 /** 반복 재생할 스냅샷 수와 스냅샷 사이 틱 수 (1× 속도 15틱/초 × 140ms ≈ 2틱) */
 const FRAMES = 30;
 const TICKS_PER_FRAME = 2;
@@ -54,6 +56,58 @@ function forceFlowers(w: World, n: number): Array<[number, number, number]> {
   return out;
 }
 
+/**
+ * 장식 개체 종류마다 하나씩 가운데 줄에 놓을 스냅샷 조각 [id, 종류, x, y, z, …]과 그 줄의 가운데.
+ * 시뮬레이션의 장식 규칙은 조건이 안 맞으면 바로 치우므로 세계에 넣지 않고 스냅샷에만 덧붙인다.
+ * 변이 생물·변이 칸은 세계에 직접 만든다
+ */
+function showcase(w: World): { deco: Int32Array; at: [number, number, number] } {
+  const z = Z >> 1;
+  const top = (x: number, zz = z) => w.surface[zz * X + x] + 1;
+  const list: number[] = [];
+  let id = 1e6;
+  const put = (kind: number, x: number, y: number, zz = z) => list.push(id++, kind, x, y, zz);
+  put(DecoKind.FIREFLY, 22, top(22) + 2);
+  put(DecoKind.AURORA, 24, top(24) + 2);
+  put(DecoKind.BUTTERFLY, 27, top(27) + 1);
+  put(DecoKind.GLASSWING, 30, top(30) + 1);
+  put(DecoKind.GIANT_MUSHROOM, 34, top(34));
+  put(DecoKind.FROG, 38, top(38));
+  put(DecoKind.RAINBOW, X >> 1, 0, Z >> 1);
+  // 화석: 가운데에서 가장 가까운 위가 트인 돌
+  let best = -1;
+  for (let zz = 1; zz < Z - 1; zz++)
+    for (let x = 1; x < X - 1; x++) {
+      const i = idx(x, w.surface[zz * X + x], zz);
+      if (w.type[i] !== Cell.ROCK) continue;
+      const d = Math.abs(x - 32) + Math.abs(zz - z);
+      if (best < 0 || d < Math.abs((best % X) - 32) + Math.abs((Math.floor(best / X) % Z) - z)) best = i;
+    }
+  if (best >= 0) put(DecoKind.FOSSIL, best % X, Math.floor(best / XZ), Math.floor(best / X) % Z);
+  // 변이 생물: 줄 앞(z+2)으로 옮겨 놓는다
+  const move = (c: Critter | undefined, variant: number, x: number) => {
+    if (!c) return;
+    c.variant = variant;
+    [c.x, c.y, c.z] = [x, top(x, z + 2), z + 2];
+  };
+  move(w.critters.bugs[0], Variant.WHITE, 24);
+  move(w.critters.snails[0], Variant.GOLD, 28);
+  move(w.critters.snails[1], Variant.RAINBOW, 31);
+  move(w.critters.spiders[0], Variant.SILVER, 35);
+  // 변이 칸: 줄 뒤(z−2) 지표 위
+  for (const [x, t] of [
+    [26, Cell.FLOWER_BLUE],
+    [33, Cell.FUNG_GLOW],
+  ] as const) {
+    const i = idx(x, top(x, z - 2), z - 2);
+    if (w.type[i] === Cell.AIR) {
+      w.type[i] = t;
+      w.energy[i] = 1;
+    }
+  }
+  return { deco: Int32Array.from(list), at: [30, top(30), z] };
+}
+
 /** top-level await를 쓰지 않는다: 모듈 평가가 끝나지 않으면 페이지가 계속 '불러오는 중'으로 남는다 */
 async function main(): Promise<void> {
   // ---------- 세계 준비 ----------
@@ -67,6 +121,7 @@ async function main(): Promise<void> {
     await yieldTask();
   }
   const flowers = forceFlowers(w, FLOWERS);
+  const shown = DECO ? showcase(w) : null;
   /** 쥐며느리를 상한까지 채운다. 도구와 같은 규칙으로 놓으므로 설 수 있는 자리에만 들어간다 */
   function topUp(): void {
     for (let k = 0; k < 20000 && w.critters.bugs.length < BUG.cap; k++) {
@@ -80,7 +135,8 @@ async function main(): Promise<void> {
     for (let t = 0; t < TICKS_PER_FRAME; t++) step(w);
     topUp();
     const { cells, values } = packCells(w);
-    frames.push({ type: 'snapshot', tick: w.tick, cells, values, critters: packCritters(w), tps: 0 });
+    const deco = packDeco(w);
+    frames.push({ type: 'snapshot', tick: w.tick, cells, values, critters: packCritters(w), deco: shown ? Int32Array.from([...deco, ...shown.deco]) : deco, tps: 0 });
   }
   const cr = w.critters;
   const population = { bugs: cr.bugs.length, spiders: cr.spiders.length, snails: cr.snails.length, worms: cr.worms.length };
@@ -227,7 +283,11 @@ async function main(): Promise<void> {
     cam.updateProjectionMatrix();
     view.setCut(params.has('cut'));
     log(flowers.length ? `구경 모드 · 꽃 ${flowers.length}송이` : '구경 모드');
-    if (flowers.length) {
+    if (shown) {
+      const [fx, fy, fz] = shown.at;
+      // zoom을 주면 따라가기 확대를 하지 않고 그 배율로 본다
+      view.follow(new THREE.Vector3(fx - CENTER, fy, fz - CENTER), !params.has('zoom'));
+    } else if (flowers.length) {
       const [fx, fy, fz] = flowers[Number(params.get('pick') ?? 0) % flowers.length];
       view.follow(new THREE.Vector3(fx - CENTER, fy, fz - CENTER), true);
     }

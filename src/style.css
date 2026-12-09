@@ -630,3 +630,69 @@ button[aria-expanded='true'] {
   opacity: 0.45;
   cursor: default;
 }
+
+/* 전설 발견: 다른 등급의 한 줄 알림과 달리 화면 위쪽 가운데에 크게, 몇 초 동안 */
+.legend {
+  position: fixed;
+  top: 18%;
+  left: 50%;
+  z-index: 30;
+  display: grid;
+  grid-template-columns: auto auto;
+  grid-template-rows: auto auto;
+  column-gap: 14px;
+  align-items: center;
+  padding: 14px 24px 14px 16px;
+  border-radius: 18px;
+  color: #3a2a06;
+  background: linear-gradient(135deg, #fff6d0, #f2cf6a 45%, #fbe9a8 70%, #e8b84a);
+  box-shadow:
+    0 0 0 1px rgb(255 255 255 / 0.7) inset,
+    0 12px 40px rgb(120 80 0 / 0.35),
+    0 0 60px rgb(255 220 120 / 0.55);
+  pointer-events: none;
+  transform: translateX(-50%);
+  animation: legend-in 6s ease forwards;
+}
+.legend[hidden] {
+  display: none;
+}
+.legend-pic {
+  grid-row: 1 / 3;
+  width: 56px;
+  height: 56px;
+  image-rendering: pixelated;
+}
+.legend-pic:not([src]) {
+  display: none;
+}
+.legend-kicker {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  color: #8a5a00;
+}
+.legend-name {
+  font-family: var(--serif);
+  font-size: 22px;
+}
+@keyframes legend-in {
+  0% {
+    opacity: 0;
+    transform: translateX(-50%) translateY(-12px) scale(0.92);
+  }
+  8%,
+  80% {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(-50%) translateY(-6px) scale(1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .legend {
+    animation-timing-function: steps(1, end);
+  }
+}

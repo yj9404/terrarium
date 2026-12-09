@@ -353,12 +353,16 @@ export function cloverPatch(): Vox[] {
   return L;
 }
 
-/** 꽃 색 세 가지 (꽃잎, 꽃잎 끝, 가운데): 노랑, 하양, 분홍 */
+/** 꽃 색 세 가지 (꽃잎, 꽃잎 끝, 가운데): 노랑, 하양, 분홍. 네 번째는 희귀 변이 푸른 꽃 */
 export const FLOWER_COLORS = [
   ['#f2c838', '#f7dc6a', '#b8661c'],
   ['#f3efe3', '#ffffff', '#f2c230'],
   ['#ee8fb0', '#f6b6cc', '#f2c230'],
+  ['#4f7fe8', '#8fb2ff', '#f4f0d8'],
 ] as const;
+/** 평범한 꽃이 해시로 고르는 색 수 (푸른 꽃은 빼고) */
+export const FLOWER_PALETTES = 3;
+export const BLUE_FLOWER = 3;
 
 /** 꽃: 줄기 끝 칸에 짧은 줄기와 십자 꽃잎, 가운데 꽃술 */
 export function flowerHead(palette: number): Vox[] {
@@ -367,5 +371,141 @@ export function flowerHead(palette: number): Vox[] {
   for (let q = 0; q < 4; q++) {
     L.push(turned(0, 2, 1, q, petal), turned(1, 2, 1, q, petal), turned(0, 2, 2, q, tipC));
   }
+  return L;
+}
+
+// ---------- 희귀 변이 (SPEC-v2 2절) ----------
+
+export const recolor = (list: readonly Vox[], f: (c: string, v: Vox) => string): Vox[] =>
+  list.map((v) => [v[0], v[1], v[2], f(v[3], v)]);
+
+/** 밝기를 지키며 색을 바꾼다: keep은 원래 색을 남기는 비율 */
+export function tint(hex: string, toward: string, keep = 0.35): string {
+  const c = new THREE.Color(hex);
+  const l = c.getHSL({ h: 0, s: 0, l: 0 }).l;
+  return `#${new THREE.Color(toward).multiplyScalar(0.55 + l * 0.9).lerp(c, keep).getHexString()}`;
+}
+
+export const whiteBug = (list: readonly Vox[]): Vox[] => recolor(list, (c) => tint(c, '#f4f2ec'));
+export const goldSnail = (list: readonly Vox[]): Vox[] => recolor(list, (c) => tint(c, '#f0c040', 0.2));
+/** 무지갯빛 달팽이: 껍데기(배발보다 위)는 높이와 앞뒤 위치로 색상환을 돈다 */
+export const rainbowSnail = (list: readonly Vox[]): Vox[] =>
+  recolor(list, (c, [x, y, z]) => {
+    if (y < 1 || z > 0) return c;
+    const l = new THREE.Color(c).getHSL({ h: 0, s: 0, l: 0 }).l;
+    return `#${new THREE.Color().setHSL((((y * 0.17 + z * 0.11 + x * 0.05) % 1) + 1) % 1, 0.75, 0.35 + l * 0.35).getHexString()}`;
+  });
+/** 백발 거미: 검은 몸과 다리가 은빛. 배의 붉은 무늬는 남긴다 */
+export const silverSpider = (list: readonly Vox[]): Vox[] =>
+  recolor(list, (c) => (c.startsWith('#d4') || c.startsWith('#e8') ? c : tint(c, '#dfe4ec', 0.15)));
+export const glowMushroom = (list: readonly Vox[]): Vox[] => recolor(list, (c) => tint(c, '#8ff0c8', 0.2));
+
+// ---------- 장식 개체 (먹이사슬 밖) ----------
+
+/** 반딧불이: 짙은 몸과 머리. 빛나는 배는 FIREFLY_GLOW로 따로 그린다 */
+export const FIREFLY_BODY: Vox[] = [
+  [-0.5, 0, 0, '#2c2a22'],
+  [-0.5, 0, 1, '#b8463a'],
+];
+export const FIREFLY_GLOW: Vox[] = [[-0.5, 0, -1, '#ffffff']];
+
+/** 나비 몸통 (머리 +z) */
+export const BUTTERFLY_BODY: Vox[] = [
+  [-0.5, 0, -1, '#2a2420'],
+  [-0.5, 0, 0, '#2a2420'],
+  [-0.5, 0, 1, '#3a302a'],
+  [-1, 0, 2, '#2a2420'],
+  [0, 0, 2, '#2a2420'],
+];
+/** 오른쪽 날개 (+x로 펼침, 회전축 원점). 왼쪽은 반 바퀴 돌린 것을 쓴다 */
+export function butterflyWing(glass: boolean): Vox[] {
+  const L: Vox[] = [];
+  const rows: [number, number, number][] = [
+    // [z, x 시작, x 끝]
+    [2, 0, 2],
+    [1, 0, 3],
+    [0, 0, 3],
+    [-1, 0, 2],
+    [-2, 0, 2],
+    [-3, 1, 1],
+  ];
+  for (const [z, a, b] of rows)
+    for (let x = a; x <= b; x++) {
+      const edge = x === b || z === 2 || z === -3;
+      const c = glass ? (edge ? '#3b3a46' : '#d8f2ff') : edge ? '#2a2420' : (x + z) % 3 === 0 ? '#f7d36a' : '#e8892e';
+      L.push([x, 0, z, c]);
+    }
+  return L;
+}
+
+/** 거대 버섯: 칸 하나 굵기 기둥 위로 칸 세 개 너비의 주황 갓 (작은 칸 단위) */
+export function giantMushroom(): Vox[] {
+  const L: Vox[] = [];
+  for (let y = 0; y < 10; y++)
+    for (let x = -2; x <= 1; x++)
+      for (let z = -2; z <= 1; z++) {
+        if ((x === -2 || x === 1) && (z === -2 || z === 1)) continue;
+        L.push([x, y, z, y % 3 === 0 ? '#e6d8bd' : '#f0e5cf']);
+      }
+  for (let y = 10; y <= 13; y++) {
+    const r = [6.2, 6.0, 5.0, 3.4][y - 10];
+    for (let x = -7; x <= 6; x++)
+      for (let z = -7; z <= 6; z++) {
+        const d = Math.hypot(x + 0.5, z + 0.5);
+        if (d > r) continue;
+        const spot = y >= 11 && d < r - 0.5 && (hash(x, y, z) < 0.12);
+        L.push([x, y, z, spot ? '#fbf3e2' : d > r - 1 ? '#b8562a' : y === 10 ? '#c4643a' : '#d9773f']);
+      }
+  }
+  return L;
+}
+
+/** 웅덩이 개구리 (머리 +z): 초록 몸, 옅은 배, 위로 솟은 눈 */
+export function frogBody(): Vox[] {
+  const L: Vox[] = [];
+  for (let x = -2; x <= 1; x++)
+    for (let z = -2; z <= 2; z++) {
+      L.push([x, 0, z, '#cfe0a0']);
+      if (z <= 1 || (x > -2 && x < 1)) L.push([x, 1, z, (x + z) % 2 ? '#5a9a46' : '#4f8c3e']);
+      if (z >= -1 && z <= 1 && x > -2 && x < 1) L.push([x, 2, z, '#63a64e']);
+    }
+  // 뒷다리 (접힌 채)
+  for (const x of [-3, 2]) L.push([x, 0, -2, '#4a8238'], [x, 0, -1, '#4a8238'], [x, 1, -2, '#4f8c3e']);
+  // 앞다리
+  L.push([-2, 0, 3, '#4a8238'], [1, 0, 3, '#4a8238']);
+  // 눈
+  L.push([-2, 2, 1, '#f2f0d0'], [1, 2, 1, '#f2f0d0'], [-2, 3, 1, '#1e2018'], [1, 3, 1, '#1e2018']);
+  return L;
+}
+
+/** 돌 속 화석: 돌 윗면에 얹는 암모나이트 나선 (작은 칸, 납작하게 줄여 그린다) */
+export function fossilPlate(): Vox[] {
+  const L: Vox[] = [];
+  for (let x = -3; x <= 2; x++)
+    for (let z = -3; z <= 2; z++) {
+      const dx = x + 0.5;
+      const dz = z + 0.5;
+      const r = Math.hypot(dx, dz);
+      if (r > 3) continue;
+      // 바깥으로 갈수록 벌어지는 나선 띠
+      const a = Math.atan2(dz, dx) / (Math.PI * 2) + 0.5;
+      const band = Math.floor(r - a * 1.4 + 2) % 2 === 0;
+      L.push([x, 0, z, band ? '#e3d4ae' : '#a89070']);
+    }
+  return L;
+}
+
+/** 균형의 정원 무지개: 반원 띠 여섯 개 (작은 칸 단위, 그릴 때 키운다) */
+export function rainbowArc(): Vox[] {
+  const colors = ['#e8434f', '#f39a3a', '#f4dc4a', '#5cc46a', '#4d8ee8', '#8a5fd6'];
+  const L: Vox[] = [];
+  const R = 12;
+  for (let x = -R - 1; x <= R; x++)
+    for (let y = 0; y <= R; y++) {
+      const d = Math.hypot(x + 0.5, y + 0.5);
+      const band = Math.floor(R - d);
+      if (band < 0 || band >= colors.length) continue;
+      L.push([x, y, 0, colors[band]]);
+    }
   return L;
 }

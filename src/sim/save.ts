@@ -10,12 +10,12 @@
 import { waterTotal } from './census';
 import { SAVE, TIME } from './params';
 import { Rng } from './rng';
-import { type Counters, type Critter, type Critters, type Journal, N, type World, createWorld, updateSurface } from './world';
+import { type Counters, type Critter, type Critters, type DecoState, type Journal, N, type World, createWorld, updateSurface } from './world';
 
 /**
  * 형식을 바꾸면 올린다. 버전이 다른 저장은 버리고 새로 시작한다.
  * 2: 식물 4종(셀 타입 12~15), 집계 기록의 새 식물 수, 꽃 핀 수 (SPEC-v2 1절), 생물이 물 위에 있던 틱과 익사 수,
- *    휴면 알 (나중에 더한 값은 없으면 기본값으로 읽는다)
+ *    휴면 알, 희귀 변이(셀 타입 16·17, 생물 변이)와 장식 개체 (나중에 더한 값은 없으면 기본값으로 읽는다)
  */
 export const SAVE_VERSION = 2;
 
@@ -25,10 +25,10 @@ const ENERGY_SCALE = 50;
 const U16_MAX = 65535;
 
 /**
- * 생물 한 마리: [id, x, y, z, e, age, maxAge, dir, rest, wet, cool]. id는 개체마다 고유하고 불러와도 그대로라
- * 화면이 따라가던 개체를 이어 따라간다. wet·cool은 나중에 더해서 없으면 0으로 읽는다
+ * 생물 한 마리: [id, x, y, z, e, age, maxAge, dir, rest, wet, cool, variant]. id는 개체마다 고유하고 불러와도 그대로라
+ * 화면이 따라가던 개체를 이어 따라간다. wet·cool·variant는 나중에 더해서 없으면 0으로 읽는다
  */
-type CritterRow = [number, number, number, number, number, number, number, number, number, number?, number?];
+type CritterRow = [number, number, number, number, number, number, number, number, number, number?, number?, number?];
 
 interface SaveData {
   v: number;
@@ -43,6 +43,8 @@ interface SaveData {
   critters: Record<'bugs' | 'spiders' | 'snails' | 'worms', CritterRow[]> & { nextId: number; dormant?: Critters['dormant'] };
   journal: Journal;
   grid: { type: string; moist: string; nutr: string; energy: string };
+  deco?: DecoState;
+  decoRng?: number;
 }
 
 // ---------- base64 (Node·브라우저 공통, 외부 API 없이) ----------
@@ -118,8 +120,8 @@ function unpackEnergy(s: string, dst: Float32Array): void {
 }
 
 // ---------- 생물 ----------
-const toRow = (c: Critter): CritterRow => [c.id, c.x, c.y, c.z, c.e, c.age, c.maxAge, c.dir, c.rest, c.wet, c.cool];
-const fromRow = ([id, x, y, z, e, age, maxAge, dir, rest, wet = 0, cool = 0]: CritterRow): Critter => ({
+const toRow = (c: Critter): CritterRow => [c.id, c.x, c.y, c.z, c.e, c.age, c.maxAge, c.dir, c.rest, c.wet, c.cool, c.variant];
+const fromRow = ([id, x, y, z, e, age, maxAge, dir, rest, wet = 0, cool = 0, variant = 0]: CritterRow): Critter => ({
   id,
   x,
   y,
@@ -132,6 +134,7 @@ const fromRow = ([id, x, y, z, e, age, maxAge, dir, rest, wet = 0, cool = 0]: Cr
   wet,
   cool,
   eaten: false,
+  variant,
 });
 
 function packCritters(cr: Critters): SaveData['critters'] {
@@ -164,6 +167,8 @@ export function serialize(w: World, savedAt: number): string {
     counters: w.counters,
     critters: packCritters(w.critters),
     journal: w.journal,
+    deco: w.deco,
+    decoRng: w.decoRng.state,
     grid: {
       type: toBase64(w.type),
       moist: packUnit(w.moist, MOIST_SCALE),
@@ -212,6 +217,8 @@ export function deserialize(text: string): Loaded | null {
     dormant: { ...w.critters.dormant, ...d.critters.dormant },
   };
   w.journal = d.journal;
+  if (d.deco) w.deco = { ...w.deco, ...d.deco };
+  if (d.decoRng !== undefined) w.decoRng.state = d.decoRng;
   w.moved.fill(0);
   updateSurface(w);
   // 수분을 줄이며 생긴 차이를 습도로 돌려 물 총량을 저장 때와 같게 한다

@@ -3,7 +3,7 @@
  * 시든 꽃을 낙엽으로 남기면 둘레 잎에 막혀 줄기 끝에 얹힌 채 며칠씩 썩어, 줄기가 다시 자라지도 꽃이 다시 피지도 못했다.
  * 꽃 칸의 에너지는 남은 개화 일수다. 꽃 색은 화면 쪽이 칸 위치 해시로 고른다.
  */
-import { FLOWER, TIME } from '../params';
+import { CODEX, FLOWER, TIME } from '../params';
 import { Cell, X, XZ, Z, type World, idx } from '../world';
 import { place, stemFullHeight } from './flora';
 
@@ -17,7 +17,8 @@ export function tryBloom(w: World, i: number, x: number, y: number, z: number): 
   if (!stemFullHeight(x, y, z, y - sy)) return false;
   const s = idx(x, sy, z);
   if (type[s] !== SOIL || w.nutr[s] <= FLOWER.minNutrient || !rng.chance(FLOWER.chance)) return false;
-  place(w, i, Cell.FLOWER, FLOWER.bloomDaysMin + rng.next() * FLOWER.bloomDaysSpread);
+  // 희귀 변이는 장식 쪽 난수로 정해 생태계 난수 흐름을 바꾸지 않는다
+  place(w, i, w.decoRng.chance(CODEX.blueFlower) ? Cell.FLOWER_BLUE : Cell.FLOWER, FLOWER.bloomDaysMin + rng.next() * FLOWER.bloomDaysSpread);
   w.counters.blooms++;
   return true;
 }

@@ -25,7 +25,8 @@ function card(e: CodexEntry, save: CodexSave, canFind: (id: string) => boolean, 
   const rec = save.entries[e.id];
   const li = el('li', rec ? 'card found' : 'card');
   const pic = el('div', 'pic');
-  const url = preview(e.id);
+  // 못 찾은 전설은 실루엣도 보이지 않는다 (힌트도 ???)
+  const url = rec || e.grade !== 'legendary' ? preview(e.id) : null;
   if (url) {
     const img = el('img');
     img.src = url;

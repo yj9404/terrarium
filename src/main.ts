@@ -4,11 +4,12 @@ import './style.css';
 import { createControls, type PixelScale, type Projection } from './render/controls';
 import { createCritters } from './render/critters';
 import { pickCell } from './render/pick';
+import { preview } from './render/preview';
 import { CENTER, createStage } from './render/scene';
 import { createVoxels } from './render/voxels';
 import { TIME } from './sim/params';
-import { codexEntry } from './sim/codex';
-import { Cell, Kind, type Tool, X, XZ, Z, daylight, morningTick } from './sim/world';
+import { DECO_ENTRY, codexEntry } from './sim/codex';
+import { Cell, Kind, type Tool, Variant, X, XZ, Z, daylight, morningTick } from './sim/world';
 import { createCodexPanel } from './ui/codex';
 import { mergeCodex, readCodex, writeCodex } from './ui/codex-store';
 import { ICONS } from './ui/icons';
@@ -16,8 +17,8 @@ import { $, segmented, toggle } from './ui/panel';
 import { createNameTag } from './ui/nametag';
 import { createStatus } from './ui/status';
 import { readSave, writeSave } from './ui/storage';
-import { TOOL_NAMES, deathText, infoText, tagText } from './ui/text';
-import { CRITTER_STRIDE, type FromWorker, type Snapshot, type ToWorker } from './worker/protocol';
+import { type Followed, TOOL_NAMES, deathText, infoText, tagText } from './ui/text';
+import { CRITTER_STRIDE, DECO_STRIDE, type FromWorker, type Snapshot, type ToWorker } from './worker/protocol';
 
 /** 복셀 재구성은 이 간격(ms) 이상 벌어지게 한다 */
 const REBUILD_INTERVAL = 100;
@@ -118,6 +119,24 @@ function showInfo(text: string): void {
   info.hidden = false;
 }
 
+/** 전설 발견: 화면 위쪽에 크게 몇 초 동안 (다른 등급은 showInfo 한 줄) */
+const legendEl = $('legend');
+const legendPic = $<HTMLImageElement>('legend-pic');
+const legendName = $('legend-name');
+let legendTimer = 0;
+function showLegend(ids: string[]): void {
+  legendName.textContent = ids.map((id) => codexEntry(id)?.name.ko ?? id).join(', ');
+  const pic = preview(ids[0]);
+  if (pic) legendPic.src = pic;
+  else legendPic.removeAttribute('src');
+  // 애니메이션을 처음부터 다시
+  legendEl.hidden = true;
+  void legendEl.offsetWidth;
+  legendEl.hidden = false;
+  clearTimeout(legendTimer);
+  legendTimer = window.setTimeout(() => (legendEl.hidden = true), 6000);
+}
+
 worker.onmessage = (e: MessageEvent<FromWorker>) => {
   const m = e.data;
   if (m.type === 'info') {
@@ -144,7 +163,10 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
   if (m.type === 'codex') {
     const added = mergeCodex(codex, m.day, m.found, m.max, Date.now());
     writeCodex(codex);
-    if (added.length) showInfo(`새 종 발견 · ${added.map((id) => codexEntry(id)?.name.ko ?? id).join(', ')}`);
+    const legends = added.filter((id) => codexEntry(id)?.grade === 'legendary');
+    const others = added.filter((id) => !legends.includes(id));
+    if (others.length) showInfo(`새 종 발견 · ${others.map((id) => codexEntry(id)?.name.ko ?? id).join(', ')}`);
+    if (legends.length) showLegend(legends);
     if (codexPanel.hidden !== true) renderCodex();
     return;
   }
@@ -276,30 +298,42 @@ const codex = readCodex();
 const codexPanel = $('codex-panel');
 const codexButton = $<HTMLButtonElement>('codex');
 codexButton.innerHTML = ICONS.codex;
-/** 도감 id → 상자 안에서 찾는 방법: 생물 종류 또는 칸 종류 */
-const FIND: Record<string, { kind: number } | { cells: number[] }> = {
+/** 도감 id → 상자 안에서 찾는 방법: 생물 종류(변이가 있으면 그 변이만), 칸 종류, 장식 개체 종류 */
+type Find = { kind: number; variant?: number } | { cells: number[] } | { deco: number };
+const FIND: Record<string, Find> = {
   moss: { cells: [Cell.MOSS] },
   grass: { cells: [Cell.LEAF, Cell.STEM] },
   fern: { cells: [Cell.FERN] },
   succulent: { cells: [Cell.SUCC] },
   clover: { cells: [Cell.CLOVER] },
-  flower: { cells: [Cell.FLOWER] },
-  mushroom: { cells: [Cell.FUNG] },
+  flower: { cells: [Cell.FLOWER, Cell.FLOWER_BLUE] },
+  mushroom: { cells: [Cell.FUNG, Cell.FUNG_GLOW] },
   bug: { kind: Kind.BUG },
   snail: { kind: Kind.SNAIL },
   worm: { kind: Kind.WORM },
   spider: { kind: Kind.SPIDER },
+  'white-bug': { kind: Kind.BUG, variant: Variant.WHITE },
+  'gold-snail': { kind: Kind.SNAIL, variant: Variant.GOLD },
+  'rainbow-snail': { kind: Kind.SNAIL, variant: Variant.RAINBOW },
+  'silver-spider': { kind: Kind.SPIDER, variant: Variant.SILVER },
+  'blue-flower': { cells: [Cell.FLOWER_BLUE] },
+  'glow-mushroom': { cells: [Cell.FUNG_GLOW] },
+  ...Object.fromEntries(Object.entries(DECO_ENTRY).map(([kind, id]) => [id, { deco: Number(kind) }])),
 };
 /** 지금 스냅샷에서 id에 해당하는 것 하나: 생물이면 id, 칸이면 칸 번호. 없으면 null */
 function locateEntry(id: string): { critter: number } | { cell: number } | null {
   const f = FIND[id];
   if (!f || !snap) return null;
+  const ids: number[] = [];
   if ('kind' in f) {
     const C = snap.critters;
-    const ids: number[] = [];
-    for (let o = 0; o < C.length; o += CRITTER_STRIDE) if (C[o + 4] === f.kind) ids.push(C[o]);
-    return ids.length ? { critter: ids[Math.floor(Math.random() * ids.length)] } : null;
+    for (let o = 0; o < C.length; o += CRITTER_STRIDE) if (C[o + 4] === f.kind && (f.variant === undefined || C[o + 8] === f.variant)) ids.push(C[o]);
   }
+  if ('deco' in f) {
+    const D = snap.deco;
+    for (let o = 0; o < D.length; o += DECO_STRIDE) if (D[o + 1] === f.deco) ids.push(D[o]);
+  }
+  if (!('cells' in f)) return ids.length ? { critter: ids[Math.floor(Math.random() * ids.length)] } : null;
   const hits: number[] = [];
   const cells = snap.cells;
   for (let i = 0; i < cells.length; i++) if (f.cells.includes(cells[i])) hits.push(i);
@@ -331,7 +365,7 @@ codexButton.addEventListener('click', () => setCodex(codexPanel.hidden === true)
 const tag = createNameTag(document.body);
 let followId: number | null = null;
 /** 따라가던 개체의 마지막 종류: 스냅샷에서 사라지면(죽거나 먹힘) 안내에 쓴다 */
-let followKind = 0;
+let followKind: Followed = { kind: 0, variant: 0 };
 const followAt = new THREE.Vector3();
 /** 도감 "찾기"로 고른 칸: 움직이지 않으니 그 자리를 가운데에 둔다 */
 let focusAt: THREE.Vector3 | null = null;
@@ -346,8 +380,8 @@ function startFollow(id: number): void {
   const i = critters.info(id);
   if (!i) return;
   followId = id;
-  followKind = i.kind;
-  tag.setText(tagText(i.kind, i.fullness, i.days));
+  followKind = i;
+  tag.setText(tagText(i));
   if (critters.locate(id, followAt)) view.follow(followAt, true);
 }
 function stopFollow(): void {
@@ -369,7 +403,8 @@ function refreshFollow(): void {
     stopFollow();
     return;
   }
-  tag.setText(tagText(i.kind, i.fullness, i.days));
+  followKind = i;
+  tag.setText(tagText(i));
 }
 /** 매 프레임: 카메라 중심을 개체로 옮기고 이름표를 머리 위에 둔다 */
 function followFrame(): void {

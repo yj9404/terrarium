@@ -9,7 +9,9 @@ export const SNAPSHOT_INTERVAL = 140;
  * critters 배열 한 개체의 칸 수: id, x, y, z, kind, dir, 배부름(0~100 %), 산 날.
  * id는 세계 안에서 개체마다 고유하고 저장해도 그대로라, 화면이 같은 개체를 이어 그리고 따라간다 (SPEC-v2 3절)
  */
-export const CRITTER_STRIDE = 8;
+export const CRITTER_STRIDE = 9;
+/** 장식 개체 한 마리의 칸 수: [id, 종류(DecoKind), x, y, z] */
+export const DECO_STRIDE = 5;
 
 export type ToWorker =
   /**
@@ -48,8 +50,10 @@ export interface Snapshot {
   cells: Uint8Array;
   /** 칸별 표시값 0~255: 흙은 수분, 식물·버섯은 에너지, 나머지 0 */
   values: Uint8Array;
-  /** 생물: CRITTER_STRIDE개씩 [id, x, y, z, kind, dir, 배부름 %, 산 날] */
+  /** 생물: CRITTER_STRIDE개씩 [id, x, y, z, kind, dir, 배부름 %, 산 날, 변이] */
   critters: Int32Array;
+  /** 도감 장식 개체: DECO_STRIDE개씩 [id, 종류, x, y, z] */
+  deco: Int32Array;
   /** 실제 초당 틱 수 (개발용 표시) */
   tps: number;
   status?: Status;

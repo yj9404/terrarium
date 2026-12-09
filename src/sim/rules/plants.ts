@@ -4,7 +4,7 @@
  * 종마다 다른 빛 반응·자라는 방식은 종별 파일(fern, succulent, clover, flower)에 있다.
  */
 import { CLOVER, FERN, FLOWER, LEAF_GROW, MOSS_SPREAD, PLANT, STEM_GROW, SUCC } from '../params';
-import { Cell, H4, N, TOP, X, XZ, Z, type World, addMoist, idx } from '../world';
+import { Cell, H4, N, TOP, X, XZ, Z, type World, addMoist, idx, isFlower, isFungus } from '../world';
 import { cloverResponse, growClover } from './clover';
 import { fernBurn, fernResponse, growFern } from './fern';
 import { COVER_DIRS, place, randomSurface, stemLimit } from './flora';
@@ -14,7 +14,7 @@ import { growSucc } from './succulent';
 
 // import한 값을 지역 상수로 복사해 둔다. Vitest의 모듈 변환은 import를 getter 접근으로 바꾸는데,
 // 틱마다 수십만 번 도는 루프에서는 그것만으로 몇 배 느려진다 (브라우저 번들에는 영향 없음).
-const { AIR, SOIL, ROCK, CLAY, MOSS, STEM, LEAF, DEAD, SEED, FUNG, FERN: FERN_CELL, SUCC: SUCC_CELL, CLOVER: CLOVER_CELL, FLOWER: FLOWER_CELL } =
+const { AIR, SOIL, ROCK, CLAY, MOSS, STEM, LEAF, DEAD, SEED, FERN: FERN_CELL, SUCC: SUCC_CELL, CLOVER: CLOVER_CELL } =
   Cell;
 const xz = XZ;
 const n = N;
@@ -146,11 +146,11 @@ export function updatePlants(w: World, dl: number): void {
   for (let i = xz; i < n - xz; i++) {
     const t = type[i];
     if (moved[i] === tick) continue;
-    if (t === FUNG) {
+    if (isFungus(t)) {
       fungus(w, i);
       continue;
     }
-    if (t === FLOWER_CELL) {
+    if (isFlower(t)) {
       flower(w, i);
       continue;
     }

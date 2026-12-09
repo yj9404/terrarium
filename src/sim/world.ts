@@ -37,11 +37,20 @@ export const Cell = {
   CLOVER: 14,
   /** 꽃: 다 자란 줄기 끝 칸이 피운다. 에너지 칸은 남은 개화 일수로 쓴다 */
   FLOWER: 15,
+  /** 푸른 꽃: 꽃의 희귀 변이 (SPEC-v2 2절). 규칙은 꽃과 같고 색만 다르다 */
+  FLOWER_BLUE: 16,
+  /** 밤에 빛나는 버섯: 버섯의 희귀 변이. 규칙은 버섯과 같다 */
+  FUNG_GLOW: 17,
 } as const;
 export type CellType = (typeof Cell)[keyof typeof Cell];
 
 /** 식물(광합성하는 칸)인가. MOSS·STEM·LEAF와 FERN·SUCC·CLOVER가 각각 연속된 값이라는 점에 기대고 있다. 꽃은 광합성하지 않는다 */
 export const isPlant = (t: number): boolean => (t >= Cell.MOSS && t <= Cell.LEAF) || (t >= Cell.FERN && t <= Cell.CLOVER);
+
+/** 꽃 (희귀 변이 포함) */
+export const isFlower = (t: number): boolean => t === Cell.FLOWER || t === Cell.FLOWER_BLUE;
+/** 버섯 (희귀 변이 포함) */
+export const isFungus = (t: number): boolean => t === Cell.FUNG || t === Cell.FUNG_GLOW;
 
 /** 지표 덮개: 물이 스며 지나가고, 낙엽·씨앗이 그 아래 흙에 닿고, 생물이 그 안을 걷는다 */
 export const isCover = (t: number): boolean => t === Cell.MOSS || t === Cell.CLOVER;
@@ -93,6 +102,58 @@ export interface World {
   critters: Critters;
   /** 30틱마다의 개체 수 기록과 관찰 일지 (journal.ts) */
   journal: Journal;
+  /**
+   * 도감 장식 개체와 그 조건 (deco.ts). 먹이사슬에 끼지 않는다.
+   * 희귀 변이·장식 개체의 무작위는 decoRng만 써서, 생태계 쪽 난수 흐름(rng)을 바꾸지 않는다
+   */
+  deco: DecoState;
+  decoRng: Rng;
+}
+
+/** 생물 겉모습 변이 (SPEC-v2 2절). 능력치는 원래 종과 같다 */
+export const Variant = { NONE: 0, WHITE: 1, GOLD: 2, RAINBOW: 3, SILVER: 4 } as const;
+
+/** 장식 개체 종류 */
+export const DecoKind = {
+  FIREFLY: 0,
+  AURORA: 1,
+  BUTTERFLY: 2,
+  GLASSWING: 3,
+  GIANT_MUSHROOM: 4,
+  FROG: 5,
+  FOSSIL: 6,
+  RAINBOW: 7,
+} as const;
+
+/** 장식 개체 하나: 화면이 이 자리를 중심으로 움직임을 그린다 (반딧불이·나비는 화면에서만 날아다닌다) */
+export interface Deco {
+  id: number;
+  kind: number;
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface DecoState {
+  items: Deco[];
+  nextId: number;
+  /** 습한 밤·습한 날·웅덩이와 쥐며느리 조건·기본 11종 공존이 이어진 수 */
+  humidNights: number;
+  humidDays: number;
+  pondDays: number;
+  coexistDays: number;
+  /** 이번 밤이 이미 습한 밤으로 판정됐는지, 이번 밤·오늘이 시작될 때의 결로 물방울 수 */
+  nightHumid: boolean;
+  rainNightStart: number;
+  rainDayStart: number;
+  /** 어제 하루 결로 물방울 수 */
+  rainYesterday: number;
+  /** 오늘 기록에서 한 번이라도 본 기본 종 (비트마다 한 종) */
+  seenToday: number;
+  /** 꽃 5송이 이상이 이어지기 시작한 틱 (−1이면 아님) */
+  flowersSince: number;
+  /** 나비가 떠나는 틱 */
+  butterflyUntil: number;
 }
 
 export type Species = 'bugs' | 'spiders' | 'snails' | 'worms';
@@ -162,6 +223,8 @@ export interface Counters {
   drowned: number;
   /** 종별로 휴면 알이 깨어난 횟수 */
   hatched: Record<Species, number>;
+  /** 결로로 맺힌 물방울 수 (도감 조건부 항목의 "습한 밤·비 온 날"에 쓴다) */
+  rain: number;
   /** 종별로 태어난 새끼 수와 죽은 수 (잡아먹힘 포함) */
   births: Record<Species, number>;
   deaths: Record<Species, number>;
@@ -189,6 +252,8 @@ export interface Critter {
   cool: number;
   /** 잡아먹혀 이번 틱에 빠질 개체 */
   eaten: boolean;
+  /** 겉모습 변이 (Variant) */
+  variant: number;
 }
 
 export interface Critters {
@@ -199,6 +264,27 @@ export interface Critters {
   nextId: number;
   /** 휴면 알 (SPEC-v2 3절): 종마다 알이 깨어날 틱. −1이면 기다리는 알이 없다 (그 종이 살아 있음) */
   dormant: Record<Species, number>;
+}
+
+/** 장식 쪽 난수의 시드를 생태계 쪽과 갈라 놓는 값 */
+const DECO_SEED = 0x5f3c2a91;
+
+export function newDecoState(): DecoState {
+  return {
+    items: [],
+    nextId: 1,
+    humidNights: 0,
+    humidDays: 0,
+    pondDays: 0,
+    coexistDays: 0,
+    nightHumid: false,
+    rainNightStart: 0,
+    rainDayStart: 0,
+    rainYesterday: 0,
+    seenToday: 0,
+    flowersSince: -1,
+    butterflyUntil: -1,
+  };
 }
 
 export function daylight(tick: number): number {
@@ -303,6 +389,8 @@ export function createWorld(seed: number): World {
     lidOpen: false,
     tick: morningTick(),
     rng: new Rng(seed),
+    decoRng: new Rng(seed ^ DECO_SEED),
+    deco: newDecoState(),
     counters: {
       sprouts: 0,
       fungi: 0,
@@ -310,6 +398,7 @@ export function createWorld(seed: number): World {
       blooms: 0,
       drowned: 0,
       hatched: { bugs: 0, spiders: 0, snails: 0, worms: 0 },
+      rain: 0,
       births: { bugs: 0, spiders: 0, snails: 0, worms: 0 },
       deaths: { bugs: 0, spiders: 0, snails: 0, worms: 0 },
     },

@@ -6,7 +6,7 @@ import { JOURNAL, TIME, WATER } from './params';
 import { Cell, type LogEvent, N, type Sample, type World } from './world';
 
 // import한 값을 지역 상수로 복사해 둔다 (Vitest의 getter 변환이 큰 루프를 느리게 만든다)
-const { WATER: W, SOIL, MOSS, STEM, LEAF, FUNG, FERN, SUCC, CLOVER, FLOWER } = Cell;
+const { WATER: W, SOIL, MOSS, STEM, LEAF, FUNG, FERN, SUCC, CLOVER, FLOWER, FLOWER_BLUE, FUNG_GLOW } = Cell;
 const n = N;
 
 /** 지금의 개체 수 (격자 한 번 훑기) */
@@ -25,11 +25,11 @@ export function sample(w: World): Sample {
     const t = type[i];
     if (t === MOSS) moss++;
     else if (t === STEM || t === LEAF) plants++;
-    else if (t === FUNG) fungi++;
+    else if (t === FUNG || t === FUNG_GLOW) fungi++;
     else if (t === FERN) ferns++;
     else if (t === SUCC) succulents++;
     else if (t === CLOVER) clover++;
-    else if (t === FLOWER) flowers++;
+    else if (t === FLOWER || t === FLOWER_BLUE) flowers++;
     else if (t === W) water++;
     else if (t === SOIL) soil += moist[i];
   }
