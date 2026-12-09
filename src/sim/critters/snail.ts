@@ -1,4 +1,7 @@
-/** 달팽이 (SPEC 6절): 밤이나 습할 때 활발하다. 버섯을 가장 좋아하고 꽃·클로버도 먹으며, 껍데기 때문에 거미에게 먹히지 않는다 */
+/**
+ * 달팽이 (SPEC 6절): 밤이나 습할 때 활발하다. 버섯을 가장 좋아하고 꽃·클로버도 먹으며, 껍데기 때문에 거미에게 먹히지 않는다.
+ * 잎·꽃은 배고플 때만 먹는다
+ */
 import { SNAIL } from '../params';
 import { Cell, type Critter, H4, XZ, type World, daylight } from '../world';
 import { cellOf, escapeWater, maybeTurn, reverse, shouldFall, sniff, surfaceSoil, tryMove, unstick } from './common';
@@ -15,9 +18,8 @@ function eat(w: World, n: Critter): void {
     const cover = t === MOSS || t === CLOVER;
     if (
       t === FUNG ||
-      t === LEAF ||
       t === DEAD ||
-      t === FLOWER ||
+      ((t === LEAF || t === FLOWER) && n.e < SNAIL.leafBelow) ||
       (cover && n.e < SNAIL.mossBelow && energy[j] > SNAIL.mossMinEnergy)
     ) {
       type[j] = AIR;

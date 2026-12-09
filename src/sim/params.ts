@@ -531,6 +531,11 @@ export const SNAIL = {
   foodGain: 0.25,
   mossBelow: 1.3,
   mossMinEnergy: 0.85,
+  /**
+   * 잎·꽃은 배고플 때(e < leafBelow)만 먹는다. 버섯·낙엽은 eatBelow 그대로.
+   * 언제나 먹게 두면 시드 1에서 달팽이가 10 → 32마리로 느는 동안 풀이 528 → 232칸으로 줄었다 (뒤 20일 −30%)
+   */
+  leafBelow: 0.8,
   sniffBelow: 1.3,
   sniffRange: 8,
   dryMoisture: 0.15,
