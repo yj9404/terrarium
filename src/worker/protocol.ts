@@ -12,8 +12,11 @@ export const SNAPSHOT_INTERVAL = 140;
 export const CRITTER_STRIDE = 8;
 
 export type ToWorker =
-  /** 저장이 있으면 save로 되살리고 now(벽시계 ms)까지 따라잡는다. 없거나 버전이 다르면 seed로 새로 */
-  | { type: 'init'; seed: number; save: string | null; now: number }
+  /**
+   * 저장이 있으면 save로 되살리고 now(벽시계 ms)까지 따라잡는다. 없거나 버전이 다르면 seed로 새로.
+   * codexKnown·codexMax는 도감에 이미 있는 항목과 최대 수 (이미 아는 항목은 다시 발견으로 치지 않는다)
+   */
+  | { type: 'init'; seed: number; save: string | null; now: number; codexKnown: string[]; codexMax: Record<string, number> }
   /** 지금 상태를 저장해 보내 달라 (탭을 숨길 때) */
   | { type: 'save-now' }
   /** 남은 따라잡기를 화면 갱신 없이 최대 속도로 끝낸다 */
@@ -90,4 +93,13 @@ export interface CatchUp {
   skipping: boolean;
 }
 
-export type FromWorker = Snapshot | InfoReply | ToolFailed | Saved | Started | CatchUp;
+/** 도감: 새로 발견한 항목과 지금까지의 최대 수. 발견하거나 최대 수가 늘었을 때만 보낸다 */
+export interface CodexUpdate {
+  type: 'codex';
+  /** 발견한 상자 일차 */
+  day: number;
+  found: string[];
+  max: Record<string, number>;
+}
+
+export type FromWorker = Snapshot | InfoReply | ToolFailed | Saved | Started | CatchUp | CodexUpdate;

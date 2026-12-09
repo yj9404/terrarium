@@ -1,5 +1,6 @@
 /** 화면에 쓰는 문장. 시뮬레이션은 사실(숫자·종류)만 넘기고 문장은 여기서 만든다 */
 import type { CellInfo } from '../sim/tools';
+import { codexEntry } from '../sim/codex';
 import { Cell, type Flora, Kind, type LogEvent, type Species, type Tool } from '../sim/world';
 
 export const CELL_NAMES: Record<number, string> = {
@@ -84,6 +85,8 @@ export function eventText(e: LogEvent): string {
     }
     case 'extinct':
       return `${SPECIES_NAMES[e.what]}${subject(SPECIES_NAMES[e.what])} 모두 사라졌습니다`;
+    case 'discover':
+      return `새 종 발견 · ${e.ids.map((id) => codexEntry(id)?.name.ko ?? id).join(', ')}`;
     case 'hatch':
       return `흙 속 알에서 ${SPECIES_NAMES[e.what]}${subject(SPECIES_NAMES[e.what])} 깨어났습니다`;
     case 'tool':
@@ -107,7 +110,7 @@ export function deathText(kind: number): string {
 }
 
 /** 사라짐 같은 큰 사건은 일지에서 눈에 띄게 */
-export const isMajor = (e: LogEvent): boolean => e.kind === 'extinct' || e.kind === 'hatch';
+export const isMajor = (e: LogEvent): boolean => e.kind === 'extinct' || e.kind === 'hatch' || e.kind === 'discover';
 
 export function infoText(info: CellInfo): string {
   const c = info.critter;

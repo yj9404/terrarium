@@ -10,7 +10,7 @@ import { hash } from './textures';
 /** 작은 칸 한 변 (칸의 1/4) */
 export const S = 0.25;
 
-type Vox = [number, number, number, string];
+export type Vox = [number, number, number, string];
 
 const FACES = [
   { n: [1, 0, 0], c: [[1, 0, 0], [1, 1, 0], [1, 1, 1], [1, 0, 1]] },

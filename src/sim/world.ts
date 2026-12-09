@@ -135,6 +135,8 @@ export type LogEvent =
   | { day: number; kind: 'extinct'; what: Species | Flora }
   /** 전멸한 종이 휴면 알에서 다시 나왔다 */
   | { day: number; kind: 'hatch'; what: Species }
+  /** 도감에 없던 항목을 처음 발견했다. 같은 기록에서 함께 발견한 것은 한 사건으로 묶는다 (id는 sim/codex.ts의 CODEX) */
+  | { day: number; kind: 'discover'; ids: string[] }
   | { day: number; kind: 'tool'; tool: Tool }
   | { day: number; kind: 'lid'; open: boolean }
   /** 다시 열었을 때 자리 비운 동안을 따라잡은 날 수 */

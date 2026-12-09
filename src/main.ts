@@ -4,17 +4,20 @@ import './style.css';
 import { createControls, type PixelScale, type Projection } from './render/controls';
 import { createCritters } from './render/critters';
 import { pickCell } from './render/pick';
-import { createStage } from './render/scene';
+import { CENTER, createStage } from './render/scene';
 import { createVoxels } from './render/voxels';
 import { TIME } from './sim/params';
-import { type Tool, daylight, morningTick } from './sim/world';
+import { codexEntry } from './sim/codex';
+import { Cell, Kind, type Tool, X, XZ, Z, daylight, morningTick } from './sim/world';
+import { createCodexPanel } from './ui/codex';
+import { mergeCodex, readCodex, writeCodex } from './ui/codex-store';
 import { ICONS } from './ui/icons';
 import { $, segmented, toggle } from './ui/panel';
 import { createNameTag } from './ui/nametag';
 import { createStatus } from './ui/status';
 import { readSave, writeSave } from './ui/storage';
 import { TOOL_NAMES, deathText, infoText, tagText } from './ui/text';
-import type { FromWorker, Snapshot, ToWorker } from './worker/protocol';
+import { CRITTER_STRIDE, type FromWorker, type Snapshot, type ToWorker } from './worker/protocol';
 
 /** 복셀 재구성은 이 간격(ms) 이상 벌어지게 한다 */
 const REBUILD_INTERVAL = 100;
@@ -138,6 +141,13 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
     showCatchUp(m.done, m.total, m.skipping);
     return;
   }
+  if (m.type === 'codex') {
+    const added = mergeCodex(codex, m.day, m.found, m.max, Date.now());
+    writeCodex(codex);
+    if (added.length) showInfo(`새 종 발견 · ${added.map((id) => codexEntry(id)?.name.ko ?? id).join(', ')}`);
+    if (codexPanel.hidden !== true) renderCodex();
+    return;
+  }
   snap = m;
   dirty = true;
   critters.setSnapshot(m, performance.now());
@@ -170,8 +180,18 @@ function showCatchUp(done: number, total: number, skipping: boolean): void {
   catchUpBox.hidden = false;
 }
 
-// 저장이 있으면 이어서, 없으면 새로 시작한다. 시드는 새로 시작할 때만 쓰며 매번 새로 뽑는다
-void readSave().then((save) => send({ type: 'init', seed: (Math.random() * 2 ** 32) >>> 0, save, now: Date.now() }));
+// 저장이 있으면 이어서, 없으면 새로 시작한다. 시드는 새로 시작할 때만 쓰며 매번 새로 뽑는다.
+// 도감은 상자와 따로 저장되어 이미 아는 항목을 Worker에 알려 둔다
+void readSave().then((save) =>
+  send({
+    type: 'init',
+    seed: (Math.random() * 2 ** 32) >>> 0,
+    save,
+    now: Date.now(),
+    codexKnown: Object.keys(codex.entries),
+    codexMax: Object.fromEntries(Object.entries(codex.entries).map(([id, e]) => [id, e.maxCount])),
+  }),
+);
 // 탭을 숨기거나 떠날 때 저장한다 (그 사이에도 Worker가 10초마다 저장한다)
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') send({ type: 'save-now' });
@@ -251,12 +271,75 @@ reset.addEventListener('click', () => {
   }, RESET_CONFIRM);
 });
 
+// ---------- 도감 (SPEC-v2 2절): 상자와 따로 저장하고 "처음부터"에도 남는다 ----------
+const codex = readCodex();
+const codexPanel = $('codex-panel');
+const codexButton = $<HTMLButtonElement>('codex');
+codexButton.innerHTML = ICONS.codex;
+/** 도감 id → 상자 안에서 찾는 방법: 생물 종류 또는 칸 종류 */
+const FIND: Record<string, { kind: number } | { cells: number[] }> = {
+  moss: { cells: [Cell.MOSS] },
+  grass: { cells: [Cell.LEAF, Cell.STEM] },
+  fern: { cells: [Cell.FERN] },
+  succulent: { cells: [Cell.SUCC] },
+  clover: { cells: [Cell.CLOVER] },
+  flower: { cells: [Cell.FLOWER] },
+  mushroom: { cells: [Cell.FUNG] },
+  bug: { kind: Kind.BUG },
+  snail: { kind: Kind.SNAIL },
+  worm: { kind: Kind.WORM },
+  spider: { kind: Kind.SPIDER },
+};
+/** 지금 스냅샷에서 id에 해당하는 것 하나: 생물이면 id, 칸이면 칸 번호. 없으면 null */
+function locateEntry(id: string): { critter: number } | { cell: number } | null {
+  const f = FIND[id];
+  if (!f || !snap) return null;
+  if ('kind' in f) {
+    const C = snap.critters;
+    const ids: number[] = [];
+    for (let o = 0; o < C.length; o += CRITTER_STRIDE) if (C[o + 4] === f.kind) ids.push(C[o]);
+    return ids.length ? { critter: ids[Math.floor(Math.random() * ids.length)] } : null;
+  }
+  const hits: number[] = [];
+  const cells = snap.cells;
+  for (let i = 0; i < cells.length; i++) if (f.cells.includes(cells[i])) hits.push(i);
+  return hits.length ? { cell: hits[Math.floor(Math.random() * hits.length)] } : null;
+}
+const codexView = createCodexPanel(codexPanel, (id) => {
+  const at = locateEntry(id);
+  if (!at) return;
+  setCodex(false);
+  if ('critter' in at) return startFollow(at.critter);
+  // 칸은 움직이지 않으니 그 자리를 화면 가운데에 둔다
+  const i = at.cell;
+  startFocus(new THREE.Vector3((i % X) - CENTER, Math.floor(i / XZ), (Math.floor(i / X) % Z) - CENTER));
+});
+function renderCodex(): void {
+  codexView.render(codex, (id) => FIND[id] !== undefined && locateEntry(id) !== null);
+}
+function setCodex(open: boolean): void {
+  codexPanel.hidden = !open;
+  codexButton.setAttribute('aria-expanded', String(open));
+  if (!open) return;
+  // 좁은 화면에서는 현황 패널과 겹치므로 닫는다
+  if (innerWidth < PANEL_OPEN_MIN_WIDTH) setPanel(false);
+  renderCodex();
+}
+codexButton.addEventListener('click', () => setCodex(codexPanel.hidden === true));
+
 // ---------- 따라가기 (SPEC-v2 3절): 개체 id로 쫓는다 ----------
 const tag = createNameTag(document.body);
 let followId: number | null = null;
 /** 따라가던 개체의 마지막 종류: 스냅샷에서 사라지면(죽거나 먹힘) 안내에 쓴다 */
 let followKind = 0;
 const followAt = new THREE.Vector3();
+/** 도감 "찾기"로 고른 칸: 움직이지 않으니 그 자리를 가운데에 둔다 */
+let focusAt: THREE.Vector3 | null = null;
+function startFocus(p: THREE.Vector3): void {
+  stopFollow();
+  focusAt = p;
+  view.follow(p, true);
+}
 const tagAt = new THREE.Vector3();
 
 function startFollow(id: number): void {
@@ -268,6 +351,10 @@ function startFollow(id: number): void {
   if (critters.locate(id, followAt)) view.follow(followAt, true);
 }
 function stopFollow(): void {
+  if (focusAt) {
+    focusAt = null;
+    view.follow(null);
+  }
   if (followId === null) return;
   followId = null;
   view.follow(null);
@@ -286,6 +373,7 @@ function refreshFollow(): void {
 }
 /** 매 프레임: 카메라 중심을 개체로 옮기고 이름표를 머리 위에 둔다 */
 function followFrame(): void {
+  if (focusAt) view.follow(focusAt);
   if (followId === null || !critters.locate(followId, followAt)) return;
   view.follow(followAt);
   tagAt.copy(followAt).setY(followAt.y + TAG_LIFT).project(view.camera);

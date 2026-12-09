@@ -3,8 +3,9 @@
  * 시뮬레이션 루프는 여기서만 돈다. 메인 스레드는 스냅샷을 받아 그리기만 한다.
  * 스냅샷은 매 틱이 아니라 약 140ms마다 Transferable로 보낸다.
  */
+import { type CodexWatch, createWatch, observe } from '../sim/codex';
 import { dayOf, note, sample } from '../sim/journal';
-import { TIME } from '../sim/params';
+import { JOURNAL, TIME } from '../sim/params';
 import { catchUpTicks, deserialize, serialize } from '../sim/save';
 import { newWorld } from '../sim/setup';
 import { step } from '../sim/step';
@@ -55,6 +56,28 @@ let catchUpTotal = 0;
 let skipping = false;
 let lastCatchUpPost = 0;
 let lastSave = performance.now();
+/** 도감 판정 (SPEC-v2 2절). "처음부터"를 눌러도 이어진다 */
+let watch: CodexWatch = createWatch([]);
+let codexFound: string[] = [];
+let codexRaised = false;
+
+/** 한 틱 돌리고, 개체 수 기록이 남은 틱이면 도감 판정을 한다 (따라잡는 동안에도) */
+function advance(w: World): void {
+  step(w);
+  if (w.tick % JOURNAL.sampleTicks !== 0) return;
+  const s = w.journal.samples[w.journal.samples.length - 1];
+  if (!s || s.tick !== w.tick) return;
+  const r = observe(w, s, watch);
+  if (r.found.length) codexFound.push(...r.found);
+  if (r.raised) codexRaised = true;
+}
+
+function postCodex(w: World): void {
+  if (!codexFound.length && !codexRaised) return;
+  ctx.postMessage({ type: 'codex', day: dayOf(w.tick), found: codexFound, max: { ...watch.max } } satisfies FromWorker);
+  codexFound = [];
+  codexRaised = false;
+}
 
 function buildSnapshot(w: World): Snapshot {
   const { cells, values } = packCells(w);
@@ -89,7 +112,7 @@ function postCatchUp(): void {
 function catchUp(w: World, now: number): void {
   const budget = skipping ? SKIP_BUDGET : CATCH_UP_BUDGET;
   while (catchUpLeft > 0 && performance.now() - now < budget) {
-    step(w);
+    advance(w);
     catchUpLeft--;
     tpsCount++;
   }
@@ -113,6 +136,7 @@ function stopCatchUp(): void {
 }
 
 function start(msg: Extract<ToWorker, { type: 'init' }>): void {
+  watch = createWatch(msg.codexKnown, msg.codexMax);
   const loaded = msg.save ? deserialize(msg.save) : null;
   if (loaded) {
     world = loaded.world;
@@ -140,12 +164,13 @@ function loop(): void {
     if (running) {
       backlog = Math.min(MAX_BACKLOG, backlog + (dt * speed * TIME.ticksPerSecond) / 1000);
       while (backlog >= 1 && performance.now() - now < LOOP_BUDGET) {
-        step(world);
+        advance(world);
         backlog--;
         tpsCount++;
       }
     }
   }
+  if (world) postCodex(world);
   if (now - tpsSince >= TPS_WINDOW) {
     tps = (tpsCount * 1000) / (now - tpsSince);
     tpsCount = 0;
