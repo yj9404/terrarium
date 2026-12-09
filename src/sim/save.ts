@@ -10,7 +10,7 @@
 import { waterTotal } from './census';
 import { SAVE, TIME } from './params';
 import { Rng } from './rng';
-import { type Counters, type Critter, type Critters, type DecoState, type Journal, N, type World, createWorld, updateSurface } from './world';
+import { type Counters, type Critter, type CodexRngId, type Critters, type DecoState, type Journal, N, type World, createWorld, updateSurface } from './world';
 
 /**
  * 형식을 바꾸면 올린다. 버전이 다른 저장은 버리고 새로 시작한다.
@@ -44,7 +44,7 @@ interface SaveData {
   journal: Journal;
   grid: { type: string; moist: string; nutr: string; energy: string };
   deco?: DecoState;
-  decoRng?: number;
+  codexRng?: Record<string, number>;
 }
 
 // ---------- base64 (Node·브라우저 공통, 외부 API 없이) ----------
@@ -168,7 +168,7 @@ export function serialize(w: World, savedAt: number): string {
     critters: packCritters(w.critters),
     journal: w.journal,
     deco: w.deco,
-    decoRng: w.decoRng.state,
+    codexRng: Object.fromEntries(Object.entries(w.codexRng).map(([id, r]) => [id, r.state])),
     grid: {
       type: toBase64(w.type),
       moist: packUnit(w.moist, MOIST_SCALE),
@@ -218,7 +218,7 @@ export function deserialize(text: string): Loaded | null {
   };
   w.journal = d.journal;
   if (d.deco) w.deco = { ...w.deco, ...d.deco };
-  if (d.decoRng !== undefined) w.decoRng.state = d.decoRng;
+  for (const [id, state] of Object.entries(d.codexRng ?? {})) if (id in w.codexRng) w.codexRng[id as CodexRngId].state = state;
   w.moved.fill(0);
   updateSurface(w);
   // 수분을 줄이며 생긴 차이를 습도로 돌려 물 총량을 저장 때와 같게 한다

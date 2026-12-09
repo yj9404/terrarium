@@ -15,7 +15,7 @@ const addNutrient = (w: World, s: number, v: number) => (w.nutr[s] = Math.min(1,
 /** 버섯을 j에 돋운다 */
 export function sproutFungus(w: World, j: number): void {
   // 희귀 변이는 장식 쪽 난수로 정해 생태계 난수 흐름을 바꾸지 않는다
-  w.type[j] = w.decoRng.chance(CODEX.glowMushroom) ? Cell.FUNG_GLOW : FUNG;
+  w.type[j] = w.codexRng['glow-mushroom'].chance(CODEX.glowMushroom) ? Cell.FUNG_GLOW : FUNG;
   w.energy[j] = FUNGUS.spawnEnergy;
   w.moved[j] = w.tick;
   w.counters.fungi++;

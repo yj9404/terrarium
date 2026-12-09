@@ -18,7 +18,7 @@ export function tryBloom(w: World, i: number, x: number, y: number, z: number): 
   const s = idx(x, sy, z);
   if (type[s] !== SOIL || w.nutr[s] <= FLOWER.minNutrient || !rng.chance(FLOWER.chance)) return false;
   // 희귀 변이는 장식 쪽 난수로 정해 생태계 난수 흐름을 바꾸지 않는다
-  place(w, i, w.decoRng.chance(CODEX.blueFlower) ? Cell.FLOWER_BLUE : Cell.FLOWER, FLOWER.bloomDaysMin + rng.next() * FLOWER.bloomDaysSpread);
+  place(w, i, w.codexRng['blue-flower'].chance(CODEX.blueFlower) ? Cell.FLOWER_BLUE : Cell.FLOWER, FLOWER.bloomDaysMin + rng.next() * FLOWER.bloomDaysSpread);
   w.counters.blooms++;
   return true;
 }

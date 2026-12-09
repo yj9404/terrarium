@@ -502,7 +502,7 @@ export const SPIDER = {
 } as const;
 
 /**
- * 도감의 희귀 변이와 장식 개체 (SPEC-v2 2절). 장식 개체는 먹이사슬에 끼지 않고, 무작위는 world.decoRng만 쓴다.
+ * 도감의 희귀 변이와 장식 개체 (SPEC-v2 2절). 장식 개체는 먹이사슬에 끼지 않고, 무작위는 판정마다 따로 둔 world.codexRng만 쓴다.
  * "비"는 결로로 맺힌 물방울 수. 닫힌 상자의 밤 하나에 38~88개, 하루에 1,066~3,174개 맺힌다 (시드 1, 60일)
  */
 export const CODEX = {
@@ -520,8 +520,11 @@ export const CODEX = {
   fireflyNights: 3,
   fireflyMinMoss: 1000,
   fireflyCount: 8,
-  /** 반딧불이가 나온 밤에 그중 한 마리가 오로라 반딧불이일 확률 */
-  auroraChance: 1 / 50,
+  /**
+   * 반딧불이가 나온 밤에 그중 한 마리가 오로라 반딧불이일 확률. 반딧불이 밤이 90일에 26~54번이라
+   * SPEC 1/50이면 3시드였다 (전설 목표: 90일 × 5시드에서 1~2시드)
+   */
+  auroraChance: 1 / 120,
   /** 나비: 꽃이 minFlowers송이 이상인 채로 holdTicks가 지나면 나와 stayTicks 동안 머문다 */
   butterflyFlowers: 5,
   butterflyHoldTicks: 600,
@@ -531,7 +534,8 @@ export const CODEX = {
    * 기준은 90일 × 5시드 450일의 하루 물방울 상위 10% (중앙 2,146 · 상위 25% 2,463 · 최대 3,182)
    */
   heavyRain: 2844,
-  glasswingChance: 1 / 30,
+  /** 비 많은 다음 날 나오는 나비는 90일에 시드마다 2~9마리. 1/30이면 1시드, 1/8이면 4시드, 1/15면 2시드 (90일 × 5시드) */
+  glasswingChance: 1 / 15,
   /** 거대 버섯: 하루 물방울이 이만큼 이상인 날이 days일 이어지면 낙엽 더미(지표 낙엽 칸 둘레 3×3×3에 낙엽 minLitter칸 이상) 위에 */
   humidDayRain: 2300,
   giantDays: 5,
@@ -543,7 +547,7 @@ export const CODEX = {
    * 확률 없이는 5시드 모두에서 나타났다
    */
   silverSpiderDays: 30,
-  silverSpiderChance: 1 / 4,
+  silverSpiderChance: 1 / 6,
   /** 웅덩이 개구리: 웅덩이 물이 pondCells칸 이상인 날이 pondDays일 이어지고 쥐며느리가 minBugs마리 이상이면 */
   frogPondCells: 200,
   frogPondDays: 20,
@@ -565,9 +569,9 @@ export const CODEX = {
   gardenDays: 30,
   /**
    * 조건이 맞은 날마다 이 확률로 뜬다. 조건은 5시드 모두 30일째부터 90일까지 끊기지 않아(61일)
-   * 확률 없이는 모두 31일째에 떴다. 1/150이면 90일 안에 시드마다 약 1/3
+   * 확률 없이는 모두 31일째에 떴다. 1/100이면 90일 안에 시드마다 약 45%
    */
-  gardenChance: 1 / 150,
+  gardenChance: 1 / 100,
   /** 장식 개체 자리를 찾는 시도 수 */
   attempts: 300,
 } as const;

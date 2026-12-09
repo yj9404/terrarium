@@ -104,10 +104,44 @@ export interface World {
   journal: Journal;
   /**
    * 도감 장식 개체와 그 조건 (deco.ts). 먹이사슬에 끼지 않는다.
-   * 희귀 변이·장식 개체의 무작위는 decoRng만 써서, 생태계 쪽 난수 흐름(rng)을 바꾸지 않는다
+   * 희귀 변이·장식 개체의 무작위는 판정마다 따로 둔 codexRng만 써서, 생태계 쪽 난수 흐름(rng)을 바꾸지 않고
+   * 한 판정의 확률을 바꿔도 다른 판정의 결과가 그대로다
    */
   deco: DecoState;
-  decoRng: Rng;
+  codexRng: Record<CodexRngId, Rng>;
+}
+
+/** 무작위를 쓰는 도감 판정마다의 난수 흐름 (도감 항목 id) */
+export const CODEX_RNG = [
+  'white-bug',
+  'gold-snail',
+  'blue-flower',
+  'glow-mushroom',
+  'firefly',
+  'aurora-firefly',
+  'butterfly',
+  'glasswing',
+  'giant-mushroom',
+  'silver-spider',
+  'pond-frog',
+  'fossil',
+  'garden-rainbow',
+] as const;
+export type CodexRngId = (typeof CODEX_RNG)[number];
+
+/** 시드와 항목 id로 그 판정의 시드를 만든다 (FNV-1a로 id를 섞고 murmur3 마무리로 고르게 편다) */
+export function codexSeed(seed: number, id: string): number {
+  let h = 0x811c9dc5 ^ seed;
+  for (let k = 0; k < id.length; k++) h = Math.imul(h ^ id.charCodeAt(k), 0x01000193);
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x85ebca6b);
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35);
+  return (h ^ (h >>> 16)) >>> 0;
+}
+
+export function codexRngs(seed: number): Record<CodexRngId, Rng> {
+  return Object.fromEntries(CODEX_RNG.map((id) => [id, new Rng(codexSeed(seed, id))])) as Record<CodexRngId, Rng>;
 }
 
 /** 생물 겉모습 변이 (SPEC-v2 2절). 능력치는 원래 종과 같다 */
@@ -269,9 +303,6 @@ export interface Critters {
   dormant: Record<Species, number>;
 }
 
-/** 장식 쪽 난수의 시드를 생태계 쪽과 갈라 놓는 값 */
-const DECO_SEED = 0x5f3c2a91;
-
 export function newDecoState(): DecoState {
   return {
     items: [],
@@ -394,7 +425,7 @@ export function createWorld(seed: number): World {
     lidOpen: false,
     tick: morningTick(),
     rng: new Rng(seed),
-    decoRng: new Rng(seed ^ DECO_SEED),
+    codexRng: codexRngs(seed),
     deco: newDecoState(),
     counters: {
       sprouts: 0,

@@ -8,7 +8,7 @@ import { Rng } from '../src/sim/rng';
 import { deserialize, serialize } from '../src/sim/save';
 import { newWorld } from '../src/sim/setup';
 import { step } from '../src/sim/step';
-import { Cell, DecoKind, Kind, Variant, type World, XZ, createWorld, daylight, idx } from '../src/sim/world';
+import { CODEX_RNG, Cell, DecoKind, Kind, Variant, type World, XZ, codexSeed, createWorld, daylight, idx } from '../src/sim/world';
 import { deathText, eventText, tagText } from '../src/ui/text';
 
 const forever = { lifeMin: 1e9, lifeSpread: 0 };
@@ -27,6 +27,11 @@ function record(w: World, over: Partial<ReturnType<typeof sample>> = {}): void {
 
 const kinds = (w: World) => w.deco.items.map((d) => d.kind);
 
+/** 모든 도감 판정의 확률 판정이 늘 맞게 */
+function always(w: World): void {
+  for (const id of CODEX_RNG) w.codexRng[id] = new Always(1);
+}
+
 describe('도감 장식 개체와 변이', () => {
   it('처음 배치한 거미는 배부름이 가득 찬 채 시작한다', () => {
     const w = newWorld(3);
@@ -37,7 +42,7 @@ describe('도감 장식 개체와 변이', () => {
   it('장식 쪽 난수는 생태계를 바꾸지 않는다: 변이 칸을 원래 칸으로 보면 격자와 생물이 같다', () => {
     const a = newWorld(5);
     const b = newWorld(5);
-    b.decoRng = new Always(1);
+    always(b);
     for (let t = 0; t < 600; t++) {
       step(a);
       step(b);
@@ -53,6 +58,51 @@ describe('도감 장식 개체와 변이', () => {
     expect(white > 0).toBe(b.counters.births.bugs > 0);
     expect(a.critters.bugs.every((c) => c.variant === Variant.NONE || c.variant === Variant.WHITE)).toBe(true);
   }, 90_000);
+
+  it('판정마다 난수 흐름이 따로라 한 항목의 확률을 바꿔도 다른 항목의 결과는 그대로다', () => {
+    // 같은 시드에서도 항목마다 시드가 다르다
+    expect(new Set(CODEX_RNG.map((id) => codexSeed(5, id))).size).toBe(CODEX_RNG.length);
+    const P = CODEX as unknown as Record<string, number>;
+    /** 반딧불이·화석이 자주 나오게 조건을 채워 둔 세계를 days일 돌린다 */
+    function run(over: Record<string, number>) {
+      const saved = Object.fromEntries(Object.keys(over).map((k) => [k, P[k]]));
+      Object.assign(P, over);
+      try {
+        const w = newWorld(8);
+        w.tick = TIME.dayTicks * CODEX.fossilAfterDay;
+        /** 밤마다 나온 반딧불이 [종류, x, y, z] */
+        const flies: number[][] = [];
+        let had = false;
+        for (let t = 0; t < TIME.dayTicks * 2; t++) {
+          // 장식 조건만 채운다 (생태계는 그대로 흐른다)
+          w.deco.humidNights = CODEX.fireflyNights;
+          step(w);
+          const now = w.deco.items.filter((d) => d.kind === DecoKind.FIREFLY || d.kind === DecoKind.AURORA);
+          if (now.length && !had) flies.push(...now.map((d) => [d.kind, d.x, d.y, d.z]));
+          had = now.length > 0;
+        }
+        return { w, flies };
+      } finally {
+        Object.assign(P, saved);
+      }
+    }
+    const { w: base, flies: baseFlies } = run({ fossilChance: 1, auroraChance: 0 });
+    // 오로라 확률과 흰 쥐며느리 확률만 바꾼다
+    const { w: changed, flies: changedFlies } = run({ fossilChance: 1, auroraChance: 1, whiteBug: 1 });
+    for (const id of CODEX_RNG)
+      if (id !== 'aurora-firefly' && id !== 'white-bug') expect(changed.codexRng[id].state, id).toBe(base.codexRng[id].state);
+    // 반딧불이 자리와 화석 자리가 같다 (오로라는 반딧불이 한 마리가 바뀐 것)
+    const where = (w: World, ks: number[]) => w.deco.items.filter((d) => ks.includes(d.kind)).map((d) => [d.x, d.y, d.z]);
+    expect(baseFlies.length).toBeGreaterThan(0);
+    expect(changedFlies.map((f) => f.slice(1))).toEqual(baseFlies.map((f) => f.slice(1)));
+    expect(baseFlies.some((f) => f[0] === DecoKind.AURORA)).toBe(false);
+    expect(changedFlies.some((f) => f[0] === DecoKind.AURORA)).toBe(true);
+    expect(where(changed, [DecoKind.FOSSIL])).toEqual(where(base, [DecoKind.FOSSIL]));
+    expect(where(base, [DecoKind.FOSSIL]).length).toBeGreaterThan(0);
+    // 생태계 쪽 난수와 격자도 그대로
+    expect(changed.rng.state).toBe(base.rng.state);
+    expect(Array.from(changed.type).map((t) => (t === Cell.FLOWER_BLUE ? Cell.FLOWER : t))).toEqual(Array.from(base.type).map((t) => (t === Cell.FLOWER_BLUE ? Cell.FLOWER : t)));
+  }, 180_000);
 
   it('습한 밤이 3번 이어지고 이끼가 많으면 다음 밤에 반딧불이가 나오고 새벽에 떠난다', () => {
     const w = newWorld(2);
@@ -83,6 +133,8 @@ describe('도감 장식 개체와 변이', () => {
 
   it('금빛 달팽이는 20일, 거미는 30일을 넘기면 겉모습이 바뀌고 도감에 잡힌다', () => {
     const w = createWorld(4);
+    // 거미가 30일을 넘기는 순간의 확률 판정은 늘 맞게
+    always(w);
     const snail = newCritter(w, 10, w.surface[10 * 64 + 10] + 1, 10, 1, forever);
     snail.variant = Variant.GOLD;
     snail.age = CODEX.rainbowSnailDays * TIME.dayTicks + 1;
@@ -116,7 +168,7 @@ describe('도감 장식 개체와 변이', () => {
     while (w.critters.bugs.length < CODEX.frogMinBugs) w.critters.bugs.push(newCritter(w, 5, w.surface[5 * 64 + 5] + 1, 5, 1, forever));
     w.deco.pondDays = CODEX.frogPondDays - 1;
     // 조건이 맞은 날의 출현 확률은 늘 맞게
-    w.decoRng = new Always(1);
+    always(w);
     w.tick = TIME.dayTicks * 21;
     updateDeco(w);
     const frog = w.deco.items.find((d) => d.kind === DecoKind.FROG);
@@ -134,7 +186,7 @@ describe('도감 장식 개체와 변이', () => {
 
   it('40일 이후에만 드러난 돌 칸에 화석이 생긴다', () => {
     const w = newWorld(1);
-    w.decoRng = new Always(1);
+    always(w);
     w.tick = TIME.dayTicks * CODEX.fossilAfterDay;
     updateDeco(w);
     expect(kinds(w)).not.toContain(DecoKind.FOSSIL);
@@ -148,7 +200,7 @@ describe('도감 장식 개체와 변이', () => {
 
   it('꽃·버섯을 뺀 9종이 30일 이어지고 그동안 꽃과 버섯을 한 번 이상 봤으면 무지개가 뜬다', () => {
     const w = newWorld(1);
-    w.decoRng = new Always(1);
+    always(w);
     const core = { moss: 1, plants: 1, ferns: 1, succulents: 1, clover: 1, flowers: 0, fungi: 0, bugs: 1, snails: 1, worms: 1, spiders: 1 };
     /** 하루를 9종(과 덧붙인 것)으로 보내고 하루 끝까지 */
     const day = (over: Partial<typeof core> = {}) => {
@@ -182,10 +234,10 @@ describe('도감 장식 개체와 변이', () => {
     w.deco.items.push({ id: w.critters.nextId++, kind: DecoKind.FOSSIL, x: 3, y: 4, z: 5 });
     w.deco.humidNights = 2;
     w.critters.snails[0].variant = Variant.GOLD;
-    w.decoRng.next();
+    w.codexRng.fossil.next();
     const back = deserialize(serialize(w, 0))!.world;
     expect(back.deco).toEqual(w.deco);
-    expect(back.decoRng.state).toBe(w.decoRng.state);
+    for (const id of CODEX_RNG) expect(back.codexRng[id].state).toBe(w.codexRng[id].state);
     expect(back.critters.snails[0].variant).toBe(Variant.GOLD);
   });
 

@@ -1,10 +1,8 @@
 /**
- * 화면 없이 N일 돌려 도감 항목마다 몇 개 시드에서 나타났는지 센다. 시드마다 별도 프로세스로 나란히 돈다.
+ * 화면 없이 N일 돌려 도감 항목마다 몇 개 시드에서 나타났는지 센다. 메모리를 아끼려고 시드를 하나씩 차례로 돌린다.
  *   npm run codex -- --days 60 --seeds 5 [--seed 1]
  * 표의 칸은 시드마다 처음 나타난 날 (안 나타났으면 ·). 끝에 장식 조건이 얼마나 자주 맞았는지 덧붙인다.
  */
-import { fork } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { CODEX, type Grade, createWatch, observe } from '../src/sim/codex';
 import { CODEX as CODEX_P, JOURNAL, TIME } from '../src/sim/params';
@@ -18,7 +16,6 @@ const { values } = parseArgs({
     days: { type: 'string', default: '60' },
     seeds: { type: 'string', default: '5' },
     seed: { type: 'string', default: '1' },
-    child: { type: 'boolean', default: false },
   },
 });
 const days = Number(values.days);
@@ -133,20 +130,13 @@ function runSeed(seed: number): Result {
   };
 }
 
-if (values.child) {
-  process.send?.(runSeed(firstSeed));
-} else {
-  const script = fileURLToPath(import.meta.url);
-  const jobs = Array.from(
-    { length: seeds },
-    (_, k) =>
-      new Promise<Result>((resolve, reject) => {
-        const p = fork(script, ['--child', '--days', String(days), '--seed', String(firstSeed + k)]);
-        p.on('message', (r) => resolve(r as Result));
-        p.on('exit', (code) => code && reject(new Error(`시드 ${firstSeed + k} 실패 (${code})`)));
-      }),
-  );
-  const results = await Promise.all(jobs);
+{
+  // 메모리를 아끼려고 시드를 하나씩 차례로 돌린다 (한 번에 세계 하나만 메모리에 둔다)
+  const results: Result[] = [];
+  for (let k = 0; k < seeds; k++) {
+    console.error(`시드 ${firstSeed + k} 돌리는 중…`);
+    results.push(runSeed(firstSeed + k));
+  }
   const GRADE_NAMES: Record<Grade, string> = { basic: '기본', rare: '희귀', conditional: '조건부', legendary: '전설' };
   console.log(`${days}일 × ${seeds}시드 · 칸은 처음 나타난 날`);
   console.log(['등급', '항목', ...results.map((r) => `시드${r.seed}`), '시드 수'].join('\t'));

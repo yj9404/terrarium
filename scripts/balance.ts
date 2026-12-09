@@ -1,5 +1,6 @@
 /**
  * 화면 없이 N일 돌려 일별 집계를 출력한다. Worker를 거치지 않고 src/sim/을 직접 부른다.
+ * 메모리를 아끼려고 시드를 한 프로세스에서 하나씩 차례로 돌린다 (세계는 한 번에 하나만 둔다).
  *   npm run balance -- --days 60 --seeds 5 [--seed 1] [--quiet]
  * --seed는 첫 시드(기본 1), 시드는 그 값부터 1씩 늘린다. --quiet면 시드별 일별 표를 생략한다.
  * 끝에 밸런스 목표(60일 × 5시드 기준)를 하나씩 판정한다.
@@ -165,7 +166,7 @@ for (let s = firstSeed; s < firstSeed + seeds; s++) {
     let fungusSeen = false;
     for (let k = 0; k < TIME.dayTicks; k++) {
       step(w);
-      if (!fungusSeen && k % 30 === 0 && w.type.includes(Cell.FUNG)) fungusSeen = true;
+      if (!fungusSeen && k % 30 === 0 && (w.type.includes(Cell.FUNG) || w.type.includes(Cell.FUNG_GLOW))) fungusSeen = true;
       if (d <= EARLY_DAYS && k % 30 === 0) earlyBugPeak = Math.max(earlyBugPeak, w.critters.bugs.length);
     }
     if (fungusSeen) fungusDays++;

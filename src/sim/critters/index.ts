@@ -27,8 +27,8 @@ interface Breed {
 
 /** 태어날 때의 희귀 변이 (SPEC-v2 2절). 장식 쪽 난수로 정해 생태계 난수 흐름을 바꾸지 않는다 */
 function birthVariant(w: World, species: keyof Counters['births']): number {
-  if (species === 'bugs') return w.decoRng.chance(CODEX.whiteBug) ? Variant.WHITE : Variant.NONE;
-  if (species === 'snails') return w.decoRng.chance(CODEX.goldSnail) ? Variant.GOLD : Variant.NONE;
+  if (species === 'bugs') return w.codexRng['white-bug'].chance(CODEX.whiteBug) ? Variant.WHITE : Variant.NONE;
+  if (species === 'snails') return w.codexRng['gold-snail'].chance(CODEX.goldSnail) ? Variant.GOLD : Variant.NONE;
   return Variant.NONE;
 }
 
