@@ -88,6 +88,11 @@ export interface World {
   /** 이번 틱에 이미 움직인 칸 표시 (값이 현재 tick이면 움직인 것) */
   moved: Uint32Array;
   /**
+   * 화면 전용: 이번 틱에 공중을 떨어지고 있는 물 칸(빗방울) 표시 (값이 현재 tick이면 빗방울).
+   * 스냅샷이 이 표시로 빗방울과 고인 물을 나눠 보낸다. 시뮬레이션 규칙은 읽지 않으므로 밸런스와 상관없고 저장하지 않는다
+   */
+  fell: Uint32Array;
+  /**
    * 공기 습도 (물 칸 0.5 단위와 같은 척도).
    * 물 총량의 장부 역할도 한다: Float32 반올림으로 생기는 아주 작은 차이는 여기로 넘겨
    * 총량을 정확히 보존한다 (addMoist 참고).
@@ -421,6 +426,7 @@ export function createWorld(seed: number): World {
     surface: new Int16Array(XZ),
     light: new Float32Array(N),
     moved: new Uint32Array(N),
+    fell: new Uint32Array(N),
     humidity: INITIAL.humidity,
     lidOpen: false,
     tick: morningTick(),

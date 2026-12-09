@@ -6,12 +6,16 @@ import { BUG, SNAIL, SPIDER, TIME, WORM } from '../sim/params';
 import { Cell, type Critter, Kind, N, type World, isFungus, isPlant } from '../sim/world';
 import { CRITTER_STRIDE, DECO_STRIDE } from './protocol';
 
-/** 셀 타입 사본과 칸별 표시값 0~255 (흙은 수분, 식물·버섯은 에너지) */
+/** 셀 타입 사본과 칸별 표시값 0~255 (흙은 수분, 식물·버섯은 에너지, 물은 이번 틱에 떨어지는 빗방울이면 255) */
 export function packCells(w: World): { cells: Uint8Array; values: Uint8Array } {
   const cells = w.type.slice();
   const values = new Uint8Array(N);
   for (let i = 0; i < N; i++) {
     const t = cells[i];
+    if (t === Cell.WATER) {
+      values[i] = w.fell[i] === w.tick ? 255 : 0;
+      continue;
+    }
     const v = t === Cell.SOIL ? w.moist[i] : isPlant(t) || isFungus(t) ? w.energy[i] : 0;
     values[i] = v <= 0 ? 0 : v >= 1 ? 255 : (v * 255) | 0;
   }

@@ -6,10 +6,12 @@
  *   이끼·클로버는 멀리서 텍스처 판, 가까이서 덩어리 모델(LOD).
  *   모양 변형(크기, 방향, 색 조합)은 칸 위치 해시로 고르므로 같은 칸은 늘 같은 모습이다.
  *   보이는 면에는 모서리 음영(정점 AO, ao.ts)을 입힌다.
- * - 물: 고인 물은 반투명 상자, 떨어지는 빗방울은 작은 반투명 물방울.
+ * - 물: 고인 물은 열마다 수면 높이로 만든 매끄러운 수면(water.ts), 빗방울은 작은 반투명 물방울.
+ *   빗방울인지는 칸 모양으로 짐작하지 않고 시뮬레이션이 붙여 보낸 표시(표시값 255)만 따른다.
+ *   예전에는 "아래나 옆에 물이 있으면 고인 물"로 짐작해, 웅덩이 바로 위나 다른 빗방울 옆을 지나는 빗방울이 큰 상자로 그려졌다.
  */
 import * as THREE from 'three';
-import { Cell, N, TOP, X, XZ, Y, Z, idx, isGround } from '../sim/world';
+import { Cell, N, TOP, X, XZ, Y, Z, idx } from '../sim/world';
 import type { Snapshot } from '../worker/protocol';
 import { FACE_DIR, addAoFace, fillOcclusion, packAo, withAo } from './ao';
 import { Instances } from './instances';
@@ -35,9 +37,8 @@ import {
 } from './models';
 import { CENTER } from './scene';
 import { createTerrainTextures, hash } from './textures';
+import { createWater } from './water';
 
-/** 내부 칸 수. 물 인스턴스 상한으로 쓴다 (넘칠 일이 없다) */
-const INTERIOR = (X - 2) * (Z - 2) * TOP;
 const TAU = Math.PI * 2;
 /** 이끼 판 높이 (칸의 1/4) */
 export const MOSS_PLATE = 0.25;
@@ -92,8 +93,8 @@ const soilShade = (m: number) => Math.min(1, Math.max(0, 0.5 + (m - 0.5) * SOIL_
  */
 const SOIL_DRY = 1.75;
 const SOIL_WET = 0.7;
-/** 칸마다 밝기 차이 (선형 배율 ±) */
-const CELL_NOISE = 0.12;
+/** 칸마다 밝기 차이 (선형 배율 ±). 작게 둬서 지형 굴곡은 색 차이가 아니라 모서리 음영(AO)으로 읽히게 한다 */
+const CELL_NOISE = 0.05;
 /** 수분 표시값(0~255) → 선형 밝기 배율. pow를 칸마다 부르지 않게 표로 둔다 */
 const SOIL_BRIGHT = new Float32Array(256);
 for (let k = 0; k < 256; k++) SOIL_BRIGHT[k] = Math.pow(SOIL_DRY + (SOIL_WET - SOIL_DRY) * soilShade(k / 255), 2.2);
@@ -155,6 +156,10 @@ export interface VoxelLayer {
   materials: THREE.Material[];
   /** cut이 주어지면 그 면(법선 nx,nz, 원점 통과) 바로 뒤의 칸도 그린다 */
   rebuild(snap: Snapshot, cut: { nx: number; nz: number } | null): void;
+  /** 매 프레임: 수면 높이 따라가기와 잔물결 */
+  update(now: number): void;
+  /** 격자 열 (x, z)의 지금 그리는 수면 높이 (장면 y). 물이 없으면 NaN */
+  waterLevel(x: number, z: number): number;
   /** 매 프레임: 화면에서 칸 한 변의 픽셀 수. 이끼 LOD를 정한다 */
   setDetail(cellPixels: number): void;
   /** 측정용: 이끼 LOD를 강제한다 (true 덩어리, false 판, null 자동) */
@@ -174,13 +179,7 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Vox
   const mossPlateMat = textured(tx.mossTop);
   const cloverPlateMat = textured(tx.cloverTop);
   const modelMat = new THREE.MeshLambertMaterial({ vertexColors: true, clippingPlanes: clipPlanes });
-  const waterMat = new THREE.MeshLambertMaterial({
-    color: 0x50a0d7,
-    transparent: true,
-    opacity: 0.6,
-    depthWrite: false,
-    clippingPlanes: clipPlanes,
-  });
+  const water = createWater(scene, clipPlanes);
   // 빗방울: 고인 물보다 밝고 더 비친다
   const dropMat = new THREE.MeshLambertMaterial({
     color: 0x9ccff0,
@@ -238,14 +237,7 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Vox
     drop,
   ];
 
-  const water = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), waterMat, INTERIOR);
-  water.renderOrder = 1;
-  water.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  water.frustumCulled = false;
-  water.count = 0;
-  scene.add(water);
-  // 행렬은 이동만 있다. InstancedMesh가 처음에 단위 행렬로 채워 두므로 이동 칸(12~14)만 고쳐 쓴다
-  const waterM = water.instanceMatrix.array as Float32Array;
+  const pushDrop = (x: number, y: number, z: number) => drop.push(x - CENTER, y, z - CENTER);
 
   let forced: boolean | null = null;
   let detail = false;
@@ -315,14 +307,13 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Vox
   }
 
   return {
-    materials: [...soilMat, ...rockMat, ...mossSoilMat, clayMat, litterMat, mossPlateMat, cloverPlateMat, modelMat, waterMat, dropMat],
+    materials: [...soilMat, ...rockMat, ...mossSoilMat, clayMat, litterMat, mossPlateMat, cloverPlateMat, modelMat, water.material, dropMat],
     rebuild(snap, cut) {
       const T = snap.cells;
       const V = snap.values;
       const cnx = cut ? cut.nx : 0;
       const cnz = cut ? cut.nz : 0;
       fillOcclusion(T, occ, cut, CENTER);
-      let nw = 0;
       for (const l of all) l.begin();
       for (let y = 1; y <= TOP; y++)
         for (let z = 1; z < Z - 1; z++)
@@ -336,27 +327,10 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Vox
             /** 칸 바닥 높이 (모델 원점) */
             const yb = y - 0.5;
             switch (t) {
-              case Cell.WATER: {
-                // 받쳐 주는 땅·물이 아래에 없고 옆에도 물이 없으면 떨어지는 빗방울이다
-                const below = T[i - XZ];
-                const pooled =
-                  below === Cell.WATER ||
-                  below === Cell.OUT ||
-                  isGround(below) ||
-                  T[i + 1] === Cell.WATER ||
-                  T[i - 1] === Cell.WATER ||
-                  T[i + X] === Cell.WATER ||
-                  T[i - X] === Cell.WATER;
-                if (!pooled) {
-                  drop.push(wx, y, wz);
-                  continue;
-                }
-                const o = nw++ * 16;
-                waterM[o + 12] = wx;
-                waterM[o + 13] = y;
-                waterM[o + 14] = wz;
+              case Cell.WATER:
+                // 고인 물은 아래에서 열마다 수면으로 모은다
+                if (V[i] === 255) drop.push(wx, y, wz);
                 continue;
-              }
               case Cell.SOIL:
               case Cell.ROCK:
               case Cell.CLAY: {
@@ -397,8 +371,9 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Vox
                 continue;
               case Cell.MOSS: {
                 const v = V[i] / 255;
-                const r = lin(172 - 110 * v + n * 10) / MOSS_FULL[0];
-                const g = lin(160 - 30 * v + n * 16) / MOSS_FULL[1];
+                // 칸 노이즈는 작게: 굴곡은 AO로 읽히게
+                const r = lin(172 - 110 * v + n * 4) / MOSS_FULL[0];
+                const g = lin(160 - 30 * v + n * 6) / MOSS_FULL[1];
                 const b = lin(80 - 40 * v) / MOSS_FULL[2];
                 mossPlate.push(wx, yb, wz);
                 mossPlate.color(r, g, b);
@@ -458,12 +433,13 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Vox
               }
             }
           }
+      water.setCells(T, V, pushDrop);
       for (const l of all) l.end();
-      water.count = nw;
-      water.instanceMatrix.clearUpdateRanges();
-      water.instanceMatrix.addUpdateRange(0, Math.max(1, nw) * 16);
-      water.instanceMatrix.needsUpdate = true;
     },
+    update(now) {
+      water.update(now);
+    },
+    waterLevel: (x, z) => water.level(x, z),
     setDetail(cellPixels) {
       const on = forced ?? cellPixels >= MOSS_DETAIL_PX;
       if (on !== detail) showDetail(on);

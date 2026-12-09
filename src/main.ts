@@ -55,7 +55,8 @@ const send = (m: ToWorker) => worker.postMessage(m);
 
 const stage = createStage(canvas);
 const voxels = createVoxels(stage.scene, stage.clipPlanes);
-const critters = createCritters(stage.scene, stage.clipPlanes);
+// 물 위의 생물은 화면의 수면 높이에 세운다
+const critters = createCritters(stage.scene, stage.clipPlanes, voxels.waterLevel);
 const view = createControls(stage.renderer, canvas, stage.clipPlanes, [...stage.materials, ...voxels.materials]);
 
 let snap: Snapshot | null = null;
@@ -465,6 +466,7 @@ let frames = 0;
 let fpsSince = performance.now();
 
 function frame(now: number): void {
+  voxels.update(now);
   critters.update(now);
   followFrame();
   if (view.update()) dirty = true;

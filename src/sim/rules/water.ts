@@ -39,8 +39,12 @@ export function waterCell(w: World, i: number, dl: number): void {
   const b = i - XZ;
   const below = type[b];
 
-  // 1. 떨어진다
-  if (below === Cell.AIR) return moveCell(w, i, b);
+  // 1. 떨어진다. 지난 틱에도 공중이었거나 아래가 계속 비어 있으면 빗방울로 표시한다 (화면 전용).
+  // 고인 물 바닥이 스며들어 물기둥이 한 칸씩 내려앉는 것은 표시하지 않는다
+  if (below === Cell.AIR) {
+    w.fell[b] = w.fell[i] === w.tick - 1 || type[b - XZ] === Cell.AIR ? w.tick : 0;
+    return moveCell(w, i, b);
+  }
   // 2. 아래 흙이 빨아들인다. 이끼·클로버는 물이 스며 지나간다 (이끼는 최대 2겹)
   if (absorb(w, i, b)) return;
   if (below === Cell.MOSS || below === Cell.CLOVER) {
@@ -74,6 +78,7 @@ export function condense(w: World, dl: number): void {
     if (w.type[i] !== Cell.AIR) continue;
     w.type[i] = Cell.WATER;
     w.moved[i] = w.tick;
+    w.fell[i] = w.tick;
     w.humidity -= WATER.cellAmount;
     w.counters.rain++;
   }

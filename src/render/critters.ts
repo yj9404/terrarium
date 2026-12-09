@@ -9,8 +9,9 @@
  * 따라가기(SPEC-v2 3절)를 위해 개체 id로 지금 위치와 이름표 정보를 찾고, 화면에서 누른 곳의 개체를 고를 수 있다.
  */
 import * as THREE from 'three';
-import { Cell, Kind, TOP, Variant, XZ, idx } from '../sim/world';
-import { CRITTER_STRIDE, SNAPSHOT_INTERVAL, type Snapshot } from '../worker/protocol';
+import { walkable } from '../sim/critters/common';
+import { Cell, Kind, TOP, Variant, X, XZ, idx } from '../sim/world';
+import { CRITTER_STRIDE, type Snapshot } from '../worker/protocol';
 import { Instances } from './instances';
 import {
   BUG_LEGS_A,
@@ -35,24 +36,60 @@ import {
 } from './models';
 import { createDeco } from './deco';
 import { CENTER } from './scene';
+import { hash } from './textures';
 import { isBuriedLitter, MOSS_PLATE } from './voxels';
 
 /**
- * 모델 크기 배율. 쥐며느리 몸길이(더듬이 빼고 작은 칸 6개 = 1.5칸)가 칸의 약 60%가 되게 하고,
- * 다른 생물도 같은 배율로 줄여 서로의 크기 비는 그대로 둔다
+ * 모델 크기 배율. 쥐며느리 몸길이(더듬이 빼고 작은 칸 6개 = 1.5칸)가 칸의 약 90%가 되게 해
+ * 기본 줌에서도 점이 아니라 형태로 보이게 한다. 다른 생물도 같은 배율이라 서로의 크기 비는 그대로다
  */
-const CRITTER_SCALE = 0.4;
+const CRITTER_SCALE = 0.6;
 const K = CRITTER_SCALE;
 /** 줄인 뒤 작은 칸 한 변 */
 const SK = S * K;
 /** 발밑 그림자 반지름 (칸): 줄인 몸 바닥을 조금 넘게 */
-const SHADOW_R = { [Kind.BUG]: 0.34, [Kind.SNAIL]: 0.38, [Kind.SPIDER]: 0.46 } as Record<number, number>;
+const SHADOW_R = { [Kind.BUG]: 0.5, [Kind.SNAIL]: 0.56, [Kind.SPIDER]: 0.68 } as Record<number, number>;
 const SHADOW_OPACITY = 0.35;
 /** 그림자를 바닥보다 이만큼 띄운다 (깊이 겹침 방지는 polygonOffset이 주로 맡는다) */
 const SHADOW_LIFT = 0.01;
 
-/** 이보다 멀리 옮겨 간 개체(갓 태어났거나 크게 떨어짐)는 보간하지 않고 바로 옮긴다 */
+/** 지금 그리는 길 끝에서 이보다 멀리 옮겨 간 개체(갓 태어났거나 크게 떨어짐)는 따라가지 않고 바로 옮긴다 */
 const TELEPORT = 2.5;
+/** 남은 길이 이보다 길면(빨리 감기 등) 넘는 만큼 건너뛴다 (칸) */
+const MAX_LAG = 3.5;
+/**
+ * 종별 움직임. 스냅샷마다 온 칸을 길(waypoint)로 쌓고, 그 칸들을 지나는 Catmull-Rom 곡선을 따라 움직인다.
+ * - lag: 남은 길을 이 시간(초) 안에 따라잡으려는 빠르기. 클수록 느긋하게 미끄러진다 (달팽이)
+ * - accel: 가감속 (칸/초²). 출발할 때 이만큼씩 빨라지고, 길 끝에서는 이 감속으로 멈출 수 있게 미리 늦춘다
+ * - minSpeed: 움직이는 동안의 가장 느린 빠르기 (칸/초). 끝에서 한없이 느려지지 않게
+ * - stride: 걸음 한 주기(다리 한 번 앞뒤, 눈자루 한 번 흔들기)에 가는 거리 (칸)
+ * - look: 멈춰서 두리번거릴 때 몸을 돌리는 최대 각 (라디안)
+ */
+const GAIT: Record<number, { lag: number; accel: number; minSpeed: number; stride: number; look: number }> = {
+  [Kind.BUG]: { lag: 0.22, accel: 16, minSpeed: 1.2, stride: 0.3, look: 0.6 },
+  [Kind.SPIDER]: { lag: 0.16, accel: 26, minSpeed: 1.6, stride: 0.42, look: 0.4 },
+  [Kind.SNAIL]: { lag: 0.7, accel: 3, minSpeed: 0.3, stride: 0.55, look: 0.3 },
+  [Kind.WORM]: { lag: 0.5, accel: 4, minSpeed: 0.4, stride: 0.5, look: 0 },
+};
+/** 칸을 오르내리며 옆으로도 옮길 때(턱 오르기·내리기) 모서리를 뚫지 않게 곡선 위로 더 띄우는 높이 (높이 차 1칸 기준) */
+const HOP = 0.55;
+/** 두리번거리기: 멈춘 지 이만큼(초) 지나면, 초당 이 확률로 시작해 LOOK_TIME + 0~LOOK_SPREAD 초 동안 */
+const LOOK_AFTER = 0.8;
+const LOOK_RATE = 0.35;
+const LOOK_TIME = 1.3;
+const LOOK_SPREAD = 0.8;
+/** 다리·몸 움직임 진폭 (줄이기 전 모델 단위): 쥐며느리 다리 앞뒤, 몸 들썩임, 거미 다리 각, 달팽이 눈자루 각 */
+const BUG_LEG_SWING = 0.15;
+const BUG_BOB = 0.035;
+const SPIDER_LEG_SWING = 0.6;
+const SNAIL_EYE_SWING = 0.45;
+const SNAIL_EYE_IDLE = 0.1;
+/** 거미줄: 매달린 거미 배 위(모델 단위 높이·뒤쪽 거리)에서 위쪽 고정점까지. 매달린 동안 살짝 흔들린다 (칸) */
+const SILK_TOP = 4 * S;
+const SILK_BACK = 1.5 * S;
+const SILK_SWAY = 0.04;
+/** 유리벽에 매달렸을 때 줄을 거는 높이 (거미 칸 위로, 칸) */
+const SILK_GLASS = 2.5;
 /** 단면 뒤 이 깊이(칸)까지의 지렁이를 단면에 보인다 */
 const WORM_SECTION_DEPTH = 3;
 /** 지렁이: 마디 수, 마디 간격(칸), 기억해 두는 지난 칸 수 */
@@ -68,20 +105,49 @@ const DIR_YAW = [Math.PI / 2, -Math.PI / 2, 0, Math.PI];
 /** 거미 다리: 오른쪽(+x), 왼쪽 */
 const SIDES = [1, -1] as const;
 
+/** 길의 한 점: 시뮬레이션이 보낸 한 칸 */
+interface Waypoint {
+  /** 장면 좌표 (몸 바닥) */
+  x: number;
+  y: number;
+  z: number;
+  /** 격자 칸 */
+  gx: number;
+  gy: number;
+  gz: number;
+  /** 물 위에 놓였다: 높이는 화면의 수면(천천히 따라가는)을 따른다 */
+  wet: boolean;
+  /** 거미가 매달렸으면 거미줄 위쪽 고정점 높이, 아니면 NaN */
+  anchor: number;
+}
+
 interface Track {
   id: number;
-  fx: number;
-  fy: number;
-  fz: number;
-  tx: number;
-  ty: number;
-  tz: number;
   kind: number;
+  /** 지금 지나는 구간 a → queue[0]. prev는 a 앞의 점(곡선 모양), queue[1]은 그다음 점 */
+  prev: Waypoint | null;
+  a: Waypoint;
+  queue: Waypoint[];
+  /** 구간 안 위치 (0~1) */
+  u: number;
+  /** 빠르기 (칸/초) */
+  v: number;
+  /** 지금 그리는 위치 (몸 바닥) */
+  pos: THREE.Vector3;
   /** 지금 보이는 방향과 향하려는 방향 */
   yaw: number;
   goal: number;
-  /** 개체마다 다른 걸음 위상 */
+  /** 걸음 위상: 실제로 간 거리에 비례해 돈다 */
+  gait: number;
+  /** 개체마다 다른 위상 */
   phase: number;
+  /** 멈춰 있던 시간, 다음 두리번거리기를 시작할 멈춘 시간, 두리번거리기 경과(음수면 안 함)·길이·방향, 지금까지 두리번거린 횟수 (난수 대신 해시에 쓴다) */
+  idle: number;
+  nextLook: number;
+  look: number;
+  lookDur: number;
+  lookSide: number;
+  looks: number;
   /** 지렁이: 지나온 자리 [x, y, z, …], 최근 것부터 */
   trail: number[];
   /** 이름표: 배부름(0~100 %)과 산 날 */
@@ -113,7 +179,11 @@ export interface CritterLayer {
   pick(camera: THREE.Camera, canvas: HTMLCanvasElement, clientX: number, clientY: number): number | null;
 }
 
+/** 격자 열 (x, z)의 지금 그리는 수면 높이 (장면 y). 물이 없으면 NaN */
+export type WaterLevel = (x: number, z: number) => number;
+
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+const dist = (p: Waypoint, q: Waypoint) => Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z);
 
 /**
  * 걷는 생물을 세울 높이. 시뮬레이션에서 생물은 이끼·낙엽·잎·씨앗 칸 안에도 설 수 있으므로
@@ -130,8 +200,38 @@ function standY(cells: Uint8Array, x: number, y: number, z: number): number {
   return yy - 0.5 + (t === Cell.MOSS || t === Cell.CLOVER ? MOSS_PLATE : t === Cell.DEAD ? LEAF_TOP : 0);
 }
 
+/** 옆 칸 (+x, −x, +z, −z) 인덱스 차 */
+const SIDE_OFFSETS = [1, -1, X, -X];
+
+/**
+ * 매달린 거미(발밑이 빈 칸)의 거미줄 고정점 높이. 붙잡고 있는 옆의 벽·줄기(걸을 수 없는 칸)를 따라 올라가
+ * 그 꼭대기에 줄을 건다 (여럿이면 가장 높은 것). 유리벽이면 SILK_GLASS만큼 위에. 거미 바로 위가 먼저 막히면 그 아랫면.
+ * 매달리지 않았으면 NaN
+ */
+function silkAnchor(cells: Uint8Array, x: number, y: number, z: number): number {
+  const i = idx(x, y, z);
+  const below = cells[i - XZ];
+  if (below !== Cell.AIR && below !== Cell.SEED) return NaN;
+  let ceiling = y + 1;
+  while (ceiling <= TOP && cells[i + (ceiling - y) * XZ] === Cell.AIR) ceiling++;
+  let top = -1;
+  for (const o of SIDE_OFFSETS) {
+    const t = cells[i + o];
+    if (walkable(t)) continue;
+    // 유리벽은 어디든 붙일 수 있어 조금 위에 건다 (뚜껑까지 긴 줄이 늘어지지 않게)
+    if (t === Cell.OUT) {
+      top = Math.max(top, y + SILK_GLASS);
+      continue;
+    }
+    let yy = y;
+    while (yy < ceiling && !walkable(cells[i + o + (yy + 1 - y) * XZ])) yy++;
+    top = Math.max(top, yy + 0.5);
+  }
+  return top < 0 ? NaN : Math.min(top, ceiling - 0.5);
+}
+
 /** clipPlanes는 controls가 단면을 켜고 끌 때 채우고 비우는 배열 (비었으면 단면 없음) */
-export function createCritters(scene: THREE.Scene, clipPlanes: readonly THREE.Plane[]): CritterLayer {
+export function createCritters(scene: THREE.Scene, clipPlanes: readonly THREE.Plane[], waterLevel: WaterLevel = () => NaN): CritterLayer {
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
   const layer = (list: Parameters<typeof voxGeometry>[0], colored = false) =>
     new Instances(scene, voxGeometry(list).scale(K, K, K), mat, colored);
@@ -182,6 +282,25 @@ export function createCritters(scene: THREE.Scene, clipPlanes: readonly THREE.Pl
     wormHead,
     wormBody,
   ];
+  // 거미줄: 매달린 거미마다 선 하나. 1px 선이라 굵기는 없고 반투명하게 둔다
+  const silkMat = new THREE.LineBasicMaterial({ color: 0xf4f1e6, transparent: true, opacity: 0.6, depthWrite: false });
+  const silkGeo = new THREE.BufferGeometry();
+  let silkPos = new Float32Array(0);
+  const silk = new THREE.LineSegments(silkGeo, silkMat);
+  silk.frustumCulled = false;
+  scene.add(silk);
+  let silkN = 0;
+  const pushSilk = (x: number, y0: number, z: number, y1: number) => {
+    if ((silkN + 1) * 6 > silkPos.length) {
+      const old = silkPos;
+      silkPos = new Float32Array(Math.max(96, old.length * 2));
+      silkPos.set(old);
+      silkGeo.dispose();
+      silkGeo.setAttribute('position', new THREE.BufferAttribute(silkPos, 3).setUsage(THREE.DynamicDrawUsage));
+    }
+    silkPos.set([x, y0, z, x, y1, z], silkN * 6);
+    silkN++;
+  };
   const deco = createDeco(scene, clipPlanes);
   const wormColors = Array.from({ length: WORM_SEGMENTS }, (_, k) => new THREE.Color(wormSegmentColor(k)));
 
@@ -197,15 +316,136 @@ export function createCritters(scene: THREE.Scene, clipPlanes: readonly THREE.Pl
     shown.set(id, v.copy(p));
   };
   const projected = new THREE.Vector3();
-  let since = 0;
   let lastUpdate = 0;
   const m1 = new THREE.Matrix4();
   const m2 = new THREE.Matrix4();
   const pos = new THREE.Vector3();
 
-  /** 지금 보간 중인 위치 */
-  const current = (t: Track, a: number, out: THREE.Vector3) =>
-    out.set(t.fx + (t.tx - t.fx) * a, t.fy + (t.ty - t.fy) * a, t.fz + (t.tz - t.fz) * a);
+  /** 길 한 점의 높이: 물 위면 화면의 수면을 따른다 (수면이 천천히 오르내리므로 물가에서 잠깐 떠오르는 일이 작게 보인다) */
+  function pointY(p: Waypoint): number {
+    if (!p.wet) return p.y;
+    const h = waterLevel(p.gx, p.gz);
+    return Number.isFinite(h) && Math.abs(h - p.y) < 1.2 ? h : p.y;
+  }
+
+  /** 남은 길이 (칸): 지금 구간의 남은 부분 + 그 뒤 구간들 */
+  function remaining(t: Track): number {
+    if (!t.queue.length) return 0;
+    let r = (1 - t.u) * dist(t.a, t.queue[0]);
+    for (let k = 1; k < t.queue.length; k++) r += dist(t.queue[k - 1], t.queue[k]);
+    return r;
+  }
+
+  /** 길을 따라 d칸 나아간다. 구간을 다 지나면 다음 구간으로 (지렁이는 지난 자리를 기억한다) */
+  function advance(t: Track, d: number): void {
+    while (d > 0 && t.queue.length) {
+      const b = t.queue[0];
+      const len = Math.max(1e-6, dist(t.a, b));
+      const left = (1 - t.u) * len;
+      if (d < left) {
+        t.u += d / len;
+        return;
+      }
+      d -= left;
+      t.prev = t.a;
+      t.a = b;
+      t.queue.shift();
+      t.u = 0;
+      if (t.kind === Kind.WORM) {
+        t.trail.unshift(b.x, b.y, b.z);
+        t.trail.length = Math.min(t.trail.length, WORM_TRAIL * 3);
+      }
+    }
+    if (!t.queue.length) t.u = 0;
+  }
+
+  /**
+   * 지금 구간 위의 자리와 수평 진행 방향. prev·a·b·c를 지나는 Catmull-Rom 곡선이라 모퉁이가 둥글다.
+   * 턱을 오르내리며 옆으로도 가는 구간은 곡선 위로 조금 띄워 모서리를 뚫지 않게 한다.
+   */
+  const tangent = { x: 0, z: 0 };
+  function placeOnPath(t: Track, out: THREE.Vector3): void {
+    const p1 = t.a;
+    const p2 = t.queue[0];
+    if (!p2) {
+      out.set(p1.x, pointY(p1), p1.z);
+      tangent.x = tangent.z = 0;
+      return;
+    }
+    const p0 = t.prev ?? p1;
+    const p3 = t.queue[1] ?? p2;
+    const u = t.u;
+    const u2 = u * u;
+    const u3 = u2 * u;
+    const cr = (a: number, b: number, c: number, d: number) =>
+      0.5 * (2 * b + (c - a) * u + (2 * a - 5 * b + 4 * c - d) * u2 + (3 * b - a - 3 * c + d) * u3);
+    const dcr = (a: number, b: number, c: number, d: number) =>
+      0.5 * (c - a + 2 * (2 * a - 5 * b + 4 * c - d) * u + 3 * (3 * b - a - 3 * c + d) * u2);
+    const y0 = pointY(p0);
+    const y1 = pointY(p1);
+    const y2 = pointY(p2);
+    const y3 = pointY(p3);
+    out.set(cr(p0.x, p1.x, p2.x, p3.x), cr(y0, y1, y2, y3), cr(p0.z, p1.z, p2.z, p3.z));
+    const dy = Math.abs(y2 - y1);
+    if (dy >= 0.5 && Math.abs(p2.x - p1.x) + Math.abs(p2.z - p1.z) > 0.3) out.y += HOP * Math.min(1, dy) * 4 * u * (1 - u);
+    tangent.x = dcr(p0.x, p1.x, p2.x, p3.x);
+    tangent.z = dcr(p0.z, p1.z, p2.z, p3.z);
+  }
+
+  /** 개체마다·횟수마다 다른 0~1 값 (화면 전용이라 시뮬레이션 난수를 쓰지 않는다) */
+  const rand = (t: Track, salt: number) => hash(t.id * 0.731, t.looks + salt * 0.37, 2.9);
+
+  /** 한 프레임 움직임: 빠르기를 정하고 길을 따라 나아간 뒤, 걸음 위상·방향·두리번거리기를 고친다 */
+  function move(t: Track, dt: number, turn: number): void {
+    const g = GAIT[t.kind];
+    let rem = remaining(t);
+    if (rem > MAX_LAG) {
+      advance(t, rem - MAX_LAG);
+      rem = MAX_LAG;
+    }
+    // 남은 길을 lag 안에 따라잡을 빠르기, 길 끝에서 accel로 멈출 수 있는 빠르기 중 작은 쪽으로 가감속한다
+    const accel = g.accel * Math.max(1, rem);
+    const want = rem > 1e-3 ? Math.min(Math.max(g.minSpeed, rem / g.lag), Math.sqrt(2 * accel * rem)) : 0;
+    t.v = want > t.v ? Math.min(want, t.v + accel * dt) : Math.max(want, t.v - 2 * accel * dt);
+    const step = Math.min(rem, t.v * dt);
+    if (rem <= 1e-3) {
+      advance(t, rem);
+      t.v = 0;
+    } else advance(t, step);
+    t.gait += (step / g.stride) * Math.PI * 2;
+    placeOnPath(t, t.pos);
+    if (Math.abs(tangent.x) + Math.abs(tangent.z) > 1e-3) t.goal = Math.atan2(tangent.x, tangent.z);
+    if (t.yaw !== t.goal) t.yaw = Math.abs(t.goal - t.yaw) < 1e-3 ? t.goal : t.yaw + wrap(t.goal - t.yaw) * turn;
+    // 두리번거리기: 멈춘 지 LOOK_AFTER초 넘으면 띄엄띄엄(평균 1/LOOK_RATE초 간격) 한쪽, 반대쪽으로 몸을 돌렸다 돌아온다
+    if (t.v > 0.05 || !g.look) {
+      if (t.idle > 0) {
+        t.idle = 0;
+        t.look = -1;
+        t.nextLook = LOOK_AFTER + (rand(t, 1) * 2) / LOOK_RATE;
+      }
+      return;
+    }
+    t.idle += dt;
+    if (t.look >= 0) {
+      t.look += dt;
+      if (t.look >= t.lookDur) {
+        t.look = -1;
+        t.nextLook = t.idle + LOOK_AFTER + (rand(t, 1) * 2) / LOOK_RATE;
+      }
+    } else if (t.idle >= t.nextLook) {
+      t.look = 0;
+      t.lookDur = LOOK_TIME + rand(t, 2) * LOOK_SPREAD;
+      t.lookSide = rand(t, 3) < 0.5 ? -1 : 1;
+      t.looks++;
+    }
+  }
+
+  /** 두리번거리며 더 돌린 각 */
+  function lookYaw(t: Track): number {
+    if (t.look < 0) return 0;
+    const f = t.look / t.lookDur;
+    return GAIT[t.kind].look * t.lookSide * Math.sin(f * Math.PI * 2) * Math.sin(f * Math.PI);
+  }
 
   /** 몸 기준 (회전축 위치 pivot, 그 축 둘레 회전 rot) 부분의 행렬: 몸 위치 · 몸 회전 · 축 이동 · 부분 회전 */
   function part(yaw: number, pivot: THREE.Vector3, rot: THREE.Matrix4): THREE.Matrix4 {
@@ -291,77 +531,90 @@ export function createCritters(scene: THREE.Scene, clipPlanes: readonly THREE.Pl
   }
 
   return {
-    setSnapshot(snap, now) {
-      const a = Math.min(1, (now - since) / SNAPSHOT_INTERVAL);
+    setSnapshot(snap) {
       const next = new Map<number, Track>();
       order = [];
       const C = snap.critters;
+      const T = snap.cells;
       for (let o = 0; o < C.length; o += CRITTER_STRIDE) {
         const id = C[o];
         const kind = C[o + 4];
-        const cx = C[o + 1];
-        const cy = C[o + 2];
-        const cz = C[o + 3];
-        const tx = cx - CENTER;
-        const tz = cz - CENTER;
+        const gx = C[o + 1];
+        const gy = C[o + 2];
+        const gz = C[o + 3];
+        const worm = kind === Kind.WORM;
         // 지렁이는 흙 속 칸 가운데쯤, 걷는 생물은 그 칸에 그려진 것 위에
-        const ty = kind === Kind.WORM ? cy - SK / 2 : standY(snap.cells, cx, cy, cz);
-        const prev = tracks.get(id);
-        let fx = tx;
-        let fy = ty;
-        let fz = tz;
-        let trail: number[] = [];
-        if (prev) {
-          current(prev, a, pos);
-          if (Math.abs(pos.x - tx) + Math.abs(pos.y - ty) + Math.abs(pos.z - tz) <= TELEPORT) {
-            [fx, fy, fz] = [pos.x, pos.y, pos.z];
-            trail = prev.trail;
-            if (kind === Kind.WORM && (prev.tx !== tx || prev.ty !== ty || prev.tz !== tz)) {
-              trail.unshift(prev.tx, prev.ty, prev.tz);
-              trail.length = Math.min(trail.length, WORM_TRAIL * 3);
-            }
-          }
-        }
-        const dx = tx - fx;
-        const dz = tz - fz;
-        const goal = Math.abs(dx) + Math.abs(dz) > 1e-3 ? Math.atan2(dx, dz) : (prev?.goal ?? DIR_YAW[C[o + 5]]);
-        const t: Track = {
-          id,
-          fx,
-          fy,
-          fz,
-          tx,
-          ty,
-          tz,
-          kind,
-          yaw: prev?.yaw ?? goal,
-          goal,
-          phase: prev?.phase ?? ((id * 0.618) % 1) * Math.PI * 2,
-          trail,
-          fullness: C[o + 6],
-          days: C[o + 7],
-          variant: C[o + 8],
+        const p: Waypoint = {
+          x: gx - CENTER,
+          y: worm ? gy - SK / 2 : standY(T, gx, gy, gz),
+          z: gz - CENTER,
+          gx,
+          gy,
+          gz,
+          wet: !worm && T[idx(gx, gy - 1, gz)] === Cell.WATER,
+          anchor: kind === Kind.SPIDER ? silkAnchor(T, gx, gy, gz) : NaN,
         };
+        let t = tracks.get(id);
+        const end = t ? (t.queue.at(-1) ?? t.a) : null;
+        if (t && end && Math.abs(end.x - p.x) + Math.abs(end.y - p.y) + Math.abs(end.z - p.z) <= TELEPORT) {
+          // 같은 칸이면 길을 늘리지 않고 상태만 고친다. 칸이 바뀌었거나 선 높이가 달라졌으면 길에 더한다
+          if (end.gx === gx && end.gy === gy && end.gz === gz && Math.abs(end.y - p.y) < 0.01) {
+            end.wet = p.wet;
+            end.anchor = p.anchor;
+          } else t.queue.push(p);
+        } else if (t) {
+          // 너무 멀리 옮겨 갔다: 따라가지 않고 그 자리로
+          Object.assign(t, { prev: null, a: p, queue: [], u: 0, v: 0, trail: [] });
+          t.pos.set(p.x, p.y, p.z);
+        } else {
+          const yaw = DIR_YAW[C[o + 5]];
+          t = {
+            id,
+            kind,
+            prev: null,
+            a: p,
+            queue: [],
+            u: 0,
+            v: 0,
+            pos: new THREE.Vector3(p.x, p.y, p.z),
+            yaw,
+            goal: yaw,
+            gait: 0,
+            phase: ((id * 0.618) % 1) * Math.PI * 2,
+            idle: 0,
+            nextLook: LOOK_AFTER,
+            look: -1,
+            lookDur: 1,
+            lookSide: 1,
+            looks: 0,
+            trail: [],
+            fullness: 0,
+            days: 0,
+            variant: 0,
+          };
+        }
+        t.fullness = C[o + 6];
+        t.days = C[o + 7];
+        t.variant = C[o + 8];
         next.set(id, t);
         order.push(t);
       }
       tracks = next;
-      since = now;
       deco.set(snap.deco);
     },
     update(now) {
-      const a = Math.min(1, (now - since) / SNAPSHOT_INTERVAL);
+      const dt = Math.min(0.1, Math.max(0, now - lastUpdate) / 1000);
       const turn = Math.min(1, Math.max(0, now - lastUpdate) * TURN_RATE);
       lastUpdate = now;
       const time = now / 1000;
       const cut = clipPlanes[0];
       for (const l of all) l.begin();
+      silkN = 0;
       shown.clear();
       poolUsed = 0;
       for (const t of order) {
-        current(t, a, pos);
-        if (t.yaw !== t.goal) t.yaw = Math.abs(t.goal - t.yaw) < 1e-3 ? t.goal : t.yaw + wrap(t.goal - t.yaw) * turn;
-        const yaw = t.yaw;
+        move(t, dt, turn);
+        pos.copy(t.pos);
         if (t.kind === Kind.WORM) {
           // 흙 속이라 단면이 없으면 어차피 안 보인다
           if (cut) {
@@ -372,33 +625,50 @@ export function createCritters(scene: THREE.Scene, clipPlanes: readonly THREE.Pl
           continue;
         }
         if (cut && cut.distanceToPoint(pos) < 0) continue;
-        markShown(t.id, pos);
-        const moving = a < 1 && Math.abs(t.tx - t.fx) + Math.abs(t.tz - t.fz) + Math.abs(t.ty - t.fy) > 0.01;
+        const yaw = t.yaw + lookYaw(t);
+        const g = GAIT[t.kind];
+        /** 걷는 정도 0~1: 멈추면 다리가 제자리로 돌아온다 */
+        const walk = Math.min(1, t.v / (2 * g.minSpeed));
         const ph = t.phase;
         const sin = Math.sin(yaw);
         const cos = Math.cos(yaw);
-        shadow.push(pos.x, pos.y + SHADOW_LIFT, pos.z, 0, SHADOW_R[t.kind]);
+        // 매달린 거미: 위쪽 고정점에서 거미줄을 내리고 살짝 흔들린다. 공중이라 그림자는 없다
+        // 지금 구간을 매달린 칸에서 시작했을 때. 고정점은 구간 양 끝 중 높은 쪽 (오르내리는 동안 줄 길이만 바뀐다)
+        const hanging = t.kind === Kind.SPIDER && Number.isFinite(t.a.anchor);
+        const nextAnchor = t.queue[0]?.anchor ?? NaN;
+        const anchor = Number.isFinite(nextAnchor) ? Math.max(t.a.anchor, nextAnchor) : t.a.anchor;
+        if (hanging) {
+          pos.x += Math.sin(time * 1.3 + ph) * SILK_SWAY;
+          pos.z += Math.cos(time * 1.1 + ph) * SILK_SWAY;
+        }
+        markShown(t.id, pos);
+        if (!hanging) shadow.push(pos.x, pos.y + SHADOW_LIFT, pos.z, 0, SHADOW_R[t.kind]);
         if (t.kind === Kind.BUG) {
-          // 걷는 동안 몸이 살짝 들썩이고 다리 두 묶음이 번갈아 앞뒤로
-          const bob = moving ? Math.abs(Math.sin(time * 9 + ph)) * 0.02 * K : 0;
-          const w = moving ? Math.sin(time * 14 + ph) * 0.06 * K : 0;
+          // 간 거리만큼 걸음이 돌아 몸이 살짝 들썩이고 다리 두 묶음이 번갈아 앞뒤로
+          const bob = Math.abs(Math.sin(t.gait)) * BUG_BOB * K * walk;
+          const w = Math.sin(t.gait) * BUG_LEG_SWING * K * walk;
           (t.variant === Variant.WHITE ? bugWhite : bug).pushSinCos(pos.x, pos.y + bob, pos.z, sin, cos);
           bugLegsA.pushSinCos(pos.x + sin * w, pos.y + bob, pos.z + cos * w, sin, cos);
           bugLegsB.pushSinCos(pos.x - sin * w, pos.y + bob, pos.z - cos * w, sin, cos);
         } else if (t.kind === Kind.SNAIL) {
           (t.variant === Variant.GOLD ? snailGold : t.variant === Variant.RAINBOW ? snailRainbow : snail).pushSinCos(pos.x, pos.y, pos.z, sin, cos);
-          // 눈자루: 기어가는 동안 크게, 멈춰 있으면 살짝 흔들린다
-          const swing = Math.sin(time * 1.7 + ph) * (moving ? 0.25 : 0.08);
+          // 눈자루: 기어가는 동안 간 거리만큼 크게 흔들리고, 멈춰 있으면 천천히 살짝 (두리번거릴 때는 더)
+          const idle = SNAIL_EYE_IDLE * (t.look >= 0 ? 2.5 : 1);
+          const swing = Math.sin(t.gait) * SNAIL_EYE_SWING * walk + Math.sin(time * 1.7 + ph) * idle * (1 - walk);
           snailEyes.pushMatrix(part(yaw, snailEyesPivot, m2.makeRotationX(swing)));
         } else {
           const silver = t.variant === Variant.SILVER;
           (silver ? spiderSilver : spider).pushSinCos(pos.x, pos.y, pos.z, sin, cos);
+          if (hanging) {
+            const top = pos.y + SILK_TOP * K;
+            if (anchor > top) pushSilk(pos.x - sin * SILK_BACK * K, top, pos.z - cos * SILK_BACK * K, anchor);
+          }
           // 다리 8개: 오른쪽은 +x로 뻗은 다리, 왼쪽은 반대로 꺾인 다리를 반 바퀴 돌려 쓴다.
-          // 이웃한 다리끼리 위상이 반대라 번갈아 움직인다
+          // 이웃한 다리끼리 위상이 반대라 번갈아 움직인다. 위상은 간 거리만큼 돈다
           for (const side of SIDES)
             for (let k = 0; k < 4; k++) {
               const legPh = (k + (side > 0 ? 0 : 1)) % 2;
-              const swing = moving ? Math.sin(time * 16 + ph + legPh * Math.PI) * 0.35 : 0;
+              const swing = Math.sin(t.gait + legPh * Math.PI) * SPIDER_LEG_SWING * walk;
               legPivot.set(side * SPIDER_LEG_X * K, SPIDER_LEG_Y * K, (2 - k + 0.5) * SK);
               const fwd = side > 0 === k < 2;
               const mesh = silver ? (fwd ? legFwdSilver : legBackSilver) : fwd ? legFwd : legBack;
@@ -407,15 +677,20 @@ export function createCritters(scene: THREE.Scene, clipPlanes: readonly THREE.Pl
         }
       }
       for (const l of all) l.end();
+      silkGeo.setDrawRange(0, silkN * 2);
+      const silkAttr = silkGeo.getAttribute('position') as THREE.BufferAttribute | undefined;
+      if (silkAttr && silkN) {
+        silkAttr.clearUpdateRanges();
+        silkAttr.addUpdateRange(0, silkN * 6);
+        silkAttr.needsUpdate = true;
+      }
       deco.draw(time, cut, markShown);
     },
     locate(id, out) {
       const t = tracks.get(id);
       if (!t) return deco.locate(id, lastUpdate / 1000, out);
       // 단면 앞으로 끌어낸 지렁이는 그린 자리를 따른다
-      const drawn = shown.get(id);
-      if (drawn) out.copy(drawn);
-      else current(t, Math.min(1, (lastUpdate - since) / SNAPSHOT_INTERVAL), out);
+      out.copy(shown.get(id) ?? t.pos);
       return true;
     },
     info(id) {

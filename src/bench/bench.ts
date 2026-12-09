@@ -145,7 +145,7 @@ async function main(): Promise<void> {
   const canvas = document.getElementById('view') as HTMLCanvasElement;
   const stage = createStage(canvas);
   const voxels = createVoxels(stage.scene, stage.clipPlanes);
-  const critters = createCritters(stage.scene, stage.clipPlanes);
+  const critters = createCritters(stage.scene, stage.clipPlanes, voxels.waterLevel);
   const view = createControls(stage.renderer, canvas, stage.clipPlanes, [...stage.materials, ...voxels.materials]);
   stage.setDaylight(1);
   const gl = stage.renderer.getContext() as WebGL2RenderingContext;
@@ -238,6 +238,7 @@ async function main(): Promise<void> {
         lastBuild = now;
       }
       const t1 = performance.now();
+      voxels.update(now);
       critters.update(now);
       const t2 = performance.now();
       const q = measuring && timer ? gl.createQuery() : null;
@@ -302,6 +303,7 @@ async function main(): Promise<void> {
         voxels.rebuild(snap, view.cutPlane());
         lastSnap = now;
       }
+      voxels.update(now);
       critters.update(now);
       stage.renderer.render(stage.scene, view.camera);
       requestAnimationFrame(loop);

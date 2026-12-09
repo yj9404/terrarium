@@ -55,16 +55,27 @@ function calm(c: Rgb, center: Rgb): Rgb {
 }
 const calmed = (px: Px, center: Rgb): Px => (x, y, v, pv) => calm(px(x, y, v, pv), center);
 
-// 흙: 채도를 낮춘 짙은 흙색에 알갱이와 회색 돌 조각
+/**
+ * 흙·이끼·클로버는 생물이 그 위를 다니는 바탕이라 더 조용하게 둔다: 큰 면은 거의 단색(아주 옅은 두 톤),
+ * 무늬는 칸 가장자리 한 줄의 드문 점과 면 안의 드문 알갱이(2×2 덩어리 노이즈 상위 몇 %)로만.
+ * 예전에는 화소의 약 80%가 밝거나 어두운 점이라 자글자글해 생물과 지형이 묻혔다.
+ * - QUIET_SPECK: 면 안에서 드문 알갱이가 되는 덩어리 노이즈 문턱 (넘는 비율이 곧 알갱이 비율)
+ * - EDGE_SPECK: 가장자리 한 줄에서 점이 되는 화소 노이즈 문턱
+ */
+const QUIET_SPECK = 0.955;
+const EDGE_SPECK = 0.7;
+const edge = (x: number, y: number) => x === 0 || y === 0 || x === TEX - 1 || y === TEX - 1;
+/** 바탕(아주 옅은 두 톤) · 가장자리 점 · 드문 밝은 알갱이 · 드문 어두운 알갱이로 화소 색을 고른다 */
+const quiet =
+  (base: Rgb, alt: Rgb, rim: Rgb, light: Rgb, dark: Rgb): Px =>
+  (x, y, v, pv) =>
+    pv > QUIET_SPECK + (1 - QUIET_SPECK) / 2 ? light : pv > QUIET_SPECK ? dark : edge(x, y) && v > EDGE_SPECK ? rim : v > 0.5 ? alt : base;
+
+// 흙: 채도를 낮춘 짙은 흙색. 드문 회색 돌 조각과 어두운 부스러기
 const SOIL_CENTER: Rgb = [81, 59, 44];
-const soilRaw: Px = (_x, _y, v, pv) =>
-  pv > 0.94 ? [138, 132, 122] : pv > 0.84 ? [56, 40, 31] : v > 0.6 ? [92, 68, 50] : v > 0.25 ? [81, 59, 44] : [70, 51, 38];
-const soilPx = calmed(soilRaw, SOIL_CENTER);
+const soilPx = calmed(quiet([81, 59, 44], [84, 61, 46], [71, 52, 39], [128, 122, 113], [62, 45, 34]), SOIL_CENTER);
 const MOSS_CENTER: Rgb = [78, 138, 46];
-const mossPx = calmed(
-  (_x, _y, v) => (v > 0.88 ? [155, 196, 90] : v > 0.6 ? [106, 163, 60] : v > 0.25 ? [78, 138, 46] : [62, 115, 38]),
-  MOSS_CENTER,
-);
+const mossPx = calmed(quiet([78, 138, 46], [81, 141, 48], [67, 122, 41], [112, 168, 64], [62, 115, 38]), MOSS_CENTER);
 // 돌: 흙과 같은 방식의 회색. 밝은 결정, 짙은 금, 세 단계 바탕
 const ROCK_CENTER: Rgb = [127, 127, 133];
 const rockRaw: Px = (_x, _y, v, pv) =>
@@ -86,16 +97,15 @@ const litterPx: Px = (_x, _y, v, pv) =>
   pv > 0.86 ? [106, 72, 44] : v > 0.66 ? [143, 90, 46] : v > 0.33 ? [138, 109, 52] : [124, 63, 42];
 
 /**
- * 클로버 덮개: 짙은 초록 바탕에 8×8 칸마다 세 잎(동그란 잎 셋)과 옅은 무늬. models.ts cloverPatch와 같은 색.
- * 이끼보다 푸르고 밝아 멀리서도 이끼 판과 갈린다
+ * 클로버 덮개: 거의 단색인 초록 바탕에 칸마다 세 잎(동그란 잎 셋) 하나만 옅게. models.ts cloverPatch와 같은 계열 색.
+ * 이끼보다 푸르고 밝아 멀리서도 이끼 판과 갈린다. 예전에는 8×8마다(한 면에 넷) 밝은 세 잎이 있어 촘촘한 무늬가 됐다
  */
 const CLOVER_CENTER: Rgb = [54, 124, 62];
-const cloverPx = calmed((x, y, v) => {
-  const qx = x & 7;
-  const qy = y & 7;
-  const leaf = (cx: number, cy: number) => (qx - cx) ** 2 + (qy - cy) ** 2 <= 2.3;
-  if (leaf(2.5, 2.5) || leaf(5.5, 2.5) || leaf(4, 5)) return qx === 4 && qy >= 3 && qy <= 4 ? [163, 214, 149] : v > 0.7 ? [104, 186, 104] : [88, 173, 92];
-  return v > 0.6 ? [54, 124, 62] : [47, 112, 55];
+const cloverBase = quiet([54, 124, 62], [57, 127, 64], [46, 110, 54], [84, 160, 88], [47, 112, 55]);
+const cloverPx = calmed((x, y, v, pv) => {
+  const leaf = (cx: number, cy: number) => (x - cx) ** 2 + (y - cy) ** 2 <= 2.3;
+  if (leaf(6.5, 6.5) || leaf(9.5, 6.5) || leaf(8, 9)) return v > 0.7 ? [80, 158, 84] : [72, 150, 78];
+  return cloverBase(x, y, v, pv);
 }, CLOVER_CENTER);
 
 export interface TerrainTextures {
@@ -115,11 +125,11 @@ export function createTerrainTextures(): TerrainTextures {
   const n = TEX;
   return {
     soilSide: texture(soilPx, 1),
-    soilTop: texture((x, y, v, pv) => (pv > 0.9 ? calm([100, 76, 57], SOIL_CENTER) : soilPx(x, y, v, pv)), 2),
+    soilTop: texture(soilPx, 2),
     mossTop: texture(mossPx, 3),
     mossSide: texture((x, y, v, pv) => {
       const e = Math.round(((2 + hash(Math.floor((x * 8) / n), 9, 4) * 3) * n) / 8);
-      return y < e ? mossPx(x, y, v, pv) : y < e + n / 8 && v > 0.5 ? calm([62, 115, 38], MOSS_CENTER) : soilPx(x, y, v, pv);
+      return y < e ? mossPx(x, y, v, pv) : y < e + n / 16 && v > 0.6 ? calm([62, 115, 38], MOSS_CENTER) : soilPx(x, y, v, pv);
     }, 4),
     rockSide: texture(rockPx, 5),
     rockTop: texture((x, y, v, pv) => (pv > 0.9 ? calm([150, 150, 155], ROCK_CENTER) : rockPx(x, y, v, pv)), 6),

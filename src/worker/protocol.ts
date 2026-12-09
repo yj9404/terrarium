@@ -48,7 +48,7 @@ export interface Snapshot {
   tick: number;
   /** 셀 타입 그대로 */
   cells: Uint8Array;
-  /** 칸별 표시값 0~255: 흙은 수분, 식물·버섯은 에너지, 나머지 0 */
+  /** 칸별 표시값 0~255: 흙은 수분, 식물·버섯은 에너지, 물은 이번 틱에 공중을 떨어지는 빗방울이면 255(고인 물 0), 나머지 0 */
   values: Uint8Array;
   /** 생물: CRITTER_STRIDE개씩 [id, x, y, z, kind, dir, 배부름 %, 산 날, 변이] */
   critters: Int32Array;
