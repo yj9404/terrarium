@@ -210,6 +210,7 @@ export function newCritter(
     dir,
     rest: 0,
     wet: 0,
+    cool: 0,
     eaten: false,
   };
 }

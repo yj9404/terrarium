@@ -34,6 +34,8 @@ const CAPS = { bugs: BUG.cap, snails: SNAIL.cap, worms: WORM.cap } as const;
 type Capped = keyof typeof CAPS;
 /** 풀이 포화했는지: 뒤 TREND_DAYS일을 반으로 나눠 평균을 비교한다 */
 const TREND_DAYS = 20;
+/** 첫 주 쥐며느리 급증을 보는 기간과 목표 상한 (보고만 한다) */
+const EARLY_DAYS = 7;
 
 /** 밸런스 목표 */
 const GOAL = {
@@ -114,6 +116,10 @@ interface SeedResult {
   crash: number;
   /** 버섯이 하나라도 있던 날 수 */
   fungusDays: number;
+  /** 첫 EARLY_DAYS일 동안 쥐며느리 최고치 (30틱마다 확인) */
+  earlyBugPeak: number;
+  /** 1일차부터 하루 끝 클로버 최저치 */
+  cloverMin: number;
   /** 종별로 휴면 알이 깨어난 횟수 */
   hatched: Record<Species, number>;
   /** 종별로 처음 0이 된 날 (없으면 0) */
@@ -150,6 +156,8 @@ for (let s = firstSeed; s < firstSeed + seeds; s++) {
   const extinct = { spiders: 0, snails: 0, worms: 0, bugs: 0, moss: 0 };
   const habitat: Record<(typeof HABITAT_KEYS)[number], number[]> = { fernLight: [], fernMoisture: [], succLight: [], succMoisture: [] };
   let fungusDays = 0;
+  let earlyBugPeak = prev.bugs;
+  let cloverMin = Infinity;
   let last = prev;
   const t0 = performance.now();
   for (let d = 1; d <= days; d++) {
@@ -158,12 +166,14 @@ for (let s = firstSeed; s < firstSeed + seeds; s++) {
     for (let k = 0; k < TIME.dayTicks; k++) {
       step(w);
       if (!fungusSeen && k % 30 === 0 && w.type.includes(Cell.FUNG)) fungusSeen = true;
+      if (d <= EARLY_DAYS && k % 30 === 0) earlyBugPeak = Math.max(earlyBugPeak, w.critters.bugs.length);
     }
     if (fungusSeen) fungusDays++;
     prev = last;
     last = census(w);
     for (const k of Object.keys(daily) as Capped[]) daily[k].push(last[k]);
     plantsDaily.push(last.plants);
+    cloverMin = Math.min(cloverMin, last.clover);
     for (const key of ['spiders', 'snails', 'worms', 'bugs', 'moss'] as const)
       if (!extinct[key] && last[key] === 0) extinct[key] = d;
     if (d >= SETTLE_DAY) {
@@ -192,6 +202,8 @@ for (let s = firstSeed; s < firstSeed + seeds; s++) {
     plantTrend: trend(plantsDaily),
     crash: crashAndRebound(daily.bugs),
     fungusDays,
+    earlyBugPeak,
+    cloverMin,
     hatched: { ...w.counters.hatched },
     extinct,
     habitat: {
@@ -219,6 +231,8 @@ console.log(
     pad('달팽새끼', 8) +
     pad('전멸(거미/달팽/지렁/쥐며/이끼)', 32) +
     pad('알(쥐/거/달/지)', 16) +
+    pad(`쥐${EARLY_DAYS}일최고`, 10) +
+    pad('클로버최저', 10) +
     pad('물총량차', 9) +
     pad('ms/틱', 6),
 );
@@ -236,6 +250,8 @@ for (const r of results) {
       pad(r.final.snailBirths, 8) +
       pad([e.spiders, e.snails, e.worms, e.bugs, e.moss].map(gone).join('/'), 32) +
       pad(`${r.hatched.bugs}/${r.hatched.spiders}/${r.hatched.snails}/${r.hatched.worms}`, 16) +
+      pad(r.earlyBugPeak, 10) +
+      pad(r.cloverMin, 10) +
       pad(r.drift.toExponential(1), 9) +
       pad(r.msPerTick.toFixed(2), 6),
   );

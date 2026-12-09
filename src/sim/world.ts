@@ -183,6 +183,8 @@ export interface Critter {
   rest: number;
   /** 물 위(발밑이 물)에 이어서 있던 틱. 물가에 닿으면 0 */
   wet: number;
+  /** 다시 새끼를 칠 수 있을 때까지 남은 틱 (번식 쿨다운) */
+  cool: number;
   /** 잡아먹혀 이번 틱에 빠질 개체 */
   eaten: boolean;
 }

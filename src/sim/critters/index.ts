@@ -21,11 +21,13 @@ interface Breed {
   lifeSpread: number;
   /** 있으면 조건이 맞아도 틱마다 이 확률로만 새끼를 친다 */
   breedChance?: number;
+  /** 있으면 새끼를 친 뒤 이 틱 동안 다시 치지 못한다 */
+  breedCooldown?: number;
 }
 
 /**
  * 죽은 개체를 빼고(onDeath), 조건이 맞으면 새끼를 친다. canBreed는 종별 추가 조건(부모와 이번에 태어난 새끼들을 받는다).
- * 새끼는 부모 자리에서 반대 방향을 보고 태어난다.
+ * 새끼는 부모 자리에서 반대 방향을 보고 태어난다. breedCooldown이 있으면 친 뒤 그만큼 쉰다.
  */
 function lifecycle(
   w: World,
@@ -47,8 +49,10 @@ function lifecycle(
       onDeath(c);
       continue;
     }
-    if (c.e > p.breedEnergy && c.age > p.breedAge && list.length + kids.length < p.cap && canBreed(c, kids) && (p.breedChance === undefined || w.rng.chance(p.breedChance))) {
+    if (c.cool > 0) c.cool--;
+    else if (c.e > p.breedEnergy && c.age > p.breedAge && list.length + kids.length < p.cap && canBreed(c, kids) && (p.breedChance === undefined || w.rng.chance(p.breedChance))) {
       c.e -= p.breedCost;
+      c.cool = p.breedCooldown ?? 0;
       kids.push(newCritter(w, c.x, c.y, c.z, p.childEnergy, p, reverse(c.dir)));
     }
     if (c.e > p.maxEnergy) c.e = p.maxEnergy;
