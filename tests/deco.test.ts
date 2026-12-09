@@ -146,21 +146,35 @@ describe('도감 장식 개체와 변이', () => {
     expect(w.type[idx(f!.x, f!.y, f!.z) + XZ]).not.toBe(Cell.ROCK);
   });
 
-  it('기본 11종을 모두 본 날이 30일 이어지면 무지개가 뜨고, 하루라도 빠지면 사라진다', () => {
+  it('꽃·버섯을 뺀 9종이 30일 이어지고 그동안 꽃과 버섯을 한 번 이상 봤으면 무지개가 뜬다', () => {
     const w = newWorld(1);
-    w.deco.coexistDays = CODEX.gardenDays - 1;
-    const all = { moss: 1, plants: 1, ferns: 1, succulents: 1, clover: 1, flowers: 1, fungi: 1, bugs: 1, snails: 1, worms: 1, spiders: 1 };
-    w.tick = TIME.dayTicks * 40 - JOURNAL.sampleTicks;
-    record(w, all);
-    updateDeco(w);
-    w.tick += JOURNAL.sampleTicks;
-    record(w, all);
-    updateDeco(w);
-    expect(kinds(w)).toContain(DecoKind.RAINBOW);
-    w.tick += TIME.dayTicks;
-    record(w, { ...all, fungi: 0 });
-    updateDeco(w);
+    w.decoRng = new Always(1);
+    const core = { moss: 1, plants: 1, ferns: 1, succulents: 1, clover: 1, flowers: 0, fungi: 0, bugs: 1, snails: 1, worms: 1, spiders: 1 };
+    /** 하루를 9종(과 덧붙인 것)으로 보내고 하루 끝까지 */
+    const day = (over: Partial<typeof core> = {}) => {
+      w.tick += TIME.dayTicks - JOURNAL.sampleTicks;
+      record(w, { ...core, ...over });
+      updateDeco(w);
+      w.tick += JOURNAL.sampleTicks;
+      record(w, { ...core, ...over });
+      updateDeco(w);
+    };
+    w.tick = TIME.dayTicks * 10;
+    // 30일 동안 9종은 날마다 있었지만 버섯은 한 번도 없었다
+    day();
+    day({ flowers: 1 });
+    for (let k = 2; k < CODEX.gardenDays; k++) day();
+    expect(w.deco.coexistDays).toBe(CODEX.gardenDays);
     expect(kinds(w)).not.toContain(DecoKind.RAINBOW);
+    // 버섯이 하루 나타나면 꽃·버섯이 모두 지난 30일 안에 있어 뜬다 (꽃·버섯은 날마다 있을 필요가 없다)
+    day({ fungi: 1 });
+    expect(kinds(w)).toContain(DecoKind.RAINBOW);
+    // 꽃을 본 지 30일이 지나면 사라진다
+    while (kinds(w).includes(DecoKind.RAINBOW)) day();
+    expect(w.tick / TIME.dayTicks - w.deco.lastFlowerDay).toBe(CODEX.gardenDays);
+    // 9종 중 하나라도 하루 빠지면 처음부터 센다
+    day({ flowers: 1, fungi: 1, snails: 0 });
+    expect(w.deco.coexistDays).toBe(0);
   });
 
   it('저장하고 불러와도 장식 개체·조건·변이가 그대로다', () => {

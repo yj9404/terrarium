@@ -36,7 +36,10 @@ const BASIC: ((s: Sample) => number)[] = [
   (s) => s.worms,
   (s) => s.spiders,
 ];
-const ALL_BASIC = (1 << BASIC.length) - 1;
+const FLOWER_BIT = 1 << 5;
+const FUNGI_BIT = 1 << 6;
+/** 균형의 정원이 날마다 봐야 하는 9종: 꽃·버섯은 피고 지는 게 일상이라 뺀다 */
+const CORE = ((1 << BASIC.length) - 1) & ~FLOWER_BIT & ~FUNGI_BIT;
 
 const has = (w: World, kind: number) => w.deco.items.some((d) => d.kind === kind);
 const drop = (w: World, kind: number) => (w.deco.items = w.deco.items.filter((d) => d.kind !== kind));
@@ -128,11 +131,15 @@ function onDayEnd(w: World): void {
   if (d.humidDays === 0) drop(w, DecoKind.GIANT_MUSHROOM);
   else if (d.humidDays >= CODEX.giantDays && !has(w, DecoKind.GIANT_MUSHROOM)) onLitterHeap(w);
 
-  // 균형의 정원: 기본 11종을 모두 본 날이 이어지는 동안만
-  d.coexistDays = d.seenToday === ALL_BASIC ? d.coexistDays + 1 : 0;
+  // 균형의 정원: 기본 9종을 날마다 본 날이 이어지고, 그 기간 안에 꽃과 버섯도 한 번 이상 본 동안만
+  if (d.seenToday & FLOWER_BIT) d.lastFlowerDay = day;
+  if (d.seenToday & FUNGI_BIT) d.lastFungiDay = day;
+  d.coexistDays = (d.seenToday & CORE) === CORE ? d.coexistDays + 1 : 0;
   d.seenToday = 0;
-  if (d.coexistDays === 0) drop(w, DecoKind.RAINBOW);
-  else if (d.coexistDays >= CODEX.gardenDays && !has(w, DecoKind.RAINBOW)) add(w, DecoKind.RAINBOW, X >> 1, 0, Z >> 1);
+  const span = CODEX.gardenDays;
+  const garden = d.coexistDays >= span && day - d.lastFlowerDay < span && day - d.lastFungiDay < span;
+  if (!garden) drop(w, DecoKind.RAINBOW);
+  else if (!has(w, DecoKind.RAINBOW) && w.decoRng.chance(CODEX.gardenChance)) add(w, DecoKind.RAINBOW, X >> 1, 0, Z >> 1);
 
   // 웅덩이 개구리: 웅덩이가 크게 유지되고 쥐며느리가 많은 동안만
   d.pondDays = pondWater(w) >= CODEX.frogPondCells ? d.pondDays + 1 : 0;

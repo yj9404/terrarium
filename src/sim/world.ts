@@ -137,7 +137,7 @@ export interface Deco {
 export interface DecoState {
   items: Deco[];
   nextId: number;
-  /** 습한 밤·습한 날·웅덩이와 쥐며느리 조건·기본 11종 공존이 이어진 수 */
+  /** 습한 밤·습한 날·웅덩이와 쥐며느리 조건·기본 9종(꽃·버섯 뺌) 공존이 이어진 수 */
   humidNights: number;
   humidDays: number;
   pondDays: number;
@@ -150,6 +150,9 @@ export interface DecoState {
   rainYesterday: number;
   /** 오늘 기록에서 한 번이라도 본 기본 종 (비트마다 한 종) */
   seenToday: number;
+  /** 꽃·버섯을 마지막으로 본 날 (균형의 정원은 지난 30일 안에 둘 다 한 번 이상 봐야 한다) */
+  lastFlowerDay: number;
+  lastFungiDay: number;
   /** 꽃 5송이 이상이 이어지기 시작한 틱 (−1이면 아님) */
   flowersSince: number;
   /** 나비가 떠나는 틱 */
@@ -282,6 +285,8 @@ export function newDecoState(): DecoState {
     rainDayStart: 0,
     rainYesterday: 0,
     seenToday: 0,
+    lastFlowerDay: -1e6,
+    lastFungiDay: -1e6,
     flowersSince: -1,
     butterflyUntil: -1,
   };
