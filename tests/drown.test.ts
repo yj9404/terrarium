@@ -71,6 +71,26 @@ describe('물 위의 생물', () => {
     expect(w.counters.drowned).toBe(0);
   });
 
+  it('가장 가까운 물가가 벽 너머 대각선이어도 돌아서 헤엄쳐 나온다', () => {
+    const w = flat();
+    pool(w, 26, 5);
+    // 서·동·남이 두 칸 높이 벽인 막다른 자리. 남동 대각선 칸만 물 대신 흙이라 거기가 가장 가까운 물가다
+    for (const [x, z] of [
+      [25, 26],
+      [27, 26],
+      [26, 27],
+    ])
+      for (let y = ON; y <= ON + 1; y++) w.type[idx(x, y, z)] = Cell.ROCK;
+    w.type[idx(27, FLOOR, 27)] = Cell.SOIL;
+    const b = newCritter(w, 26, ON, 26, 5, forever, 0);
+    w.critters.bugs.push(b);
+    let t = 0;
+    for (; t < CRITTER.drownTicks && onWater(w, b); t++) updateCritters(w);
+    expect(onWater(w, b)).toBe(false);
+    // 반경 5 웅덩이를 돌아 나오는 데 넉넉히 60틱 (헤엄 확률 0.5)
+    expect(t).toBeLessThan(60);
+  });
+
   it('둘레가 높은 벽이라 못 나오면 일정 시간 뒤 죽어 낙엽이 된다', () => {
     const w = flat();
     pool(w, 26, 2);

@@ -78,60 +78,64 @@ export function tryMove(w: World, c: Critter, dir: number, climb: boolean): bool
 /** 발밑이 물이다 (물 위에 놓임) */
 export const onWater = (w: World, c: Critter): boolean => w.type[cellOf(c) - xz] === WATER;
 
-/** 반경 shoreRange 안에서 가장 가까운 물가(같은 높이나 한 칸 위에 디딜 곳이 있는 칸) 쪽 방향 두 개: 먼 축, 가까운 축. 없으면 null */
-function shoreDirs(w: World, c: Critter): [number, number] | null {
+/** 헤엄쳐 옮겨 갈 칸 (swim과 같은 규칙): 앞 칸이 걸을 수 있으면 그 칸, 막혔으면 한 칸 위. 못 가면 −1 */
+function swimTo(type: Uint8Array, i: number, x: number, z: number, dir: number): number {
+  const nx = x + DX[dir];
+  const nz = z + DZ[dir];
+  if (nx < 1 || nx > X - 2 || nz < 1 || nz > Z - 2) return -1;
+  const ahead = i + DX[dir] + DZ[dir] * X;
+  if (walkable(type[ahead])) return ahead;
+  if (((i / xz) | 0) < TOP && walkable(type[i + xz]) && walkable(type[ahead + xz])) return ahead + xz;
+  return -1;
+}
+
+/**
+ * 물가로 가는 첫 방향. 헤엄칠 수 있는 칸을 너비 우선으로 훑어(가로·세로 shoreRange 안) 디딜 곳이 있는 가장 가까운 칸을 찾는다.
+ * 가장 가까운 물가로 곧장 가려다 벽에 막혀 그 자리에서 맴도는 일을 막는다.
+ * 떨어져 내려서는 턱(아래가 빈 칸이고 그 밑이 물이 아닌 칸)은 물가로 치지 않는다: 그렇게 하면 물이 옆으로 밀려드는
+ * 웅덩이 가장자리로 자꾸 내려서 물 위로 다시 떠밀리는 일이 두 배로 늘고, 달팽이가 먹지 못해 굶어 줄었다
+ * (시드 11~15 60일차 달팽이 평균 30 → 7. 턱을 빼면 34)
+ * 길이 없으면 −1
+ */
+function shoreDir(w: World, c: Critter): number {
   const { type } = w;
   const r = CRITTER.shoreRange;
-  let bestD = Infinity;
-  let bx = 0;
-  let bz = 0;
-  for (let dz = -r; dz <= r; dz++)
-    for (let dx = -r; dx <= r; dx++) {
-      const d = Math.abs(dx) + Math.abs(dz);
-      if (d === 0 || d >= bestD) continue;
-      const x = c.x + dx;
-      const z = c.z + dz;
-      if (x < 1 || x > X - 2 || z < 1 || z > Z - 2) continue;
-      for (let y = c.y; y <= c.y + 1 && y <= TOP; y++) {
-        const i = idx(x, y, z);
-        if (walkable(type[i]) && support(type[i - xz])) {
-          bestD = d;
-          bx = dx;
-          bz = dz;
-          break;
-        }
-      }
+  const start = cellOf(c);
+  const first = new Map<number, number>([[start, -1]]);
+  const queue = [start];
+  for (let q = 0; q < queue.length; q++) {
+    const i = queue[q];
+    const from = first.get(i)!;
+    const x = i % X;
+    const z = ((i / X) | 0) % Z;
+    for (let d = 0; d < 4; d++) {
+      if (Math.abs(x + DX[d] - c.x) > r || Math.abs(z + DZ[d] - c.z) > r) continue;
+      const j = swimTo(type, i, x, z, d);
+      if (j < 0 || first.has(j)) continue;
+      const dir = from < 0 ? d : from;
+      const under = type[j - xz];
+      if (support(under)) return dir;
+      // 아래가 빈 칸(떨어짐)인 칸은 물가로도, 지나는 길로도 치지 않는다
+      if (under !== WATER) continue;
+      first.set(j, dir);
+      queue.push(j);
     }
-  if (bestD === Infinity) return null;
-  const xDir = bx > 0 ? 0 : bx < 0 ? 1 : -1;
-  const zDir = bz > 0 ? 2 : bz < 0 ? 3 : -1;
-  return Math.abs(bx) >= Math.abs(bz) ? [xDir, zDir] : [zDir, xDir];
+  }
+  return -1;
 }
 
 /** 물 위에서 한 칸 헤엄친다: 앞 칸이 걸을 수 있으면 아래가 물이어도 들어가고, 막혔으면 한 칸 위로 오른다 */
 function swim(w: World, c: Critter, dir: number): boolean {
-  if (dir < 0) return false;
-  const { type } = w;
-  const nx = c.x + DX[dir];
-  const nz = c.z + DZ[dir];
-  if (nx < 1 || nx > X - 2 || nz < 1 || nz > Z - 2) return false;
-  const ahead = idx(nx, c.y, nz);
-  if (walkable(type[ahead])) {
-    c.x = nx;
-    c.z = nz;
-    return true;
-  }
-  if (c.y < TOP && walkable(type[cellOf(c) + xz]) && walkable(type[ahead + xz])) {
-    c.x = nx;
-    c.z = nz;
-    c.y++;
-    return true;
-  }
-  return false;
+  const j = swimTo(w.type, cellOf(c), c.x, c.z, dir);
+  if (j < 0) return false;
+  c.x += DX[dir];
+  c.z += DZ[dir];
+  if (j - cellOf(c) === xz) c.y++;
+  return true;
 }
 
 /**
- * 물 위에 놓인 생물: 그 틱에는 먹거나 사냥하지 않고 가장 가까운 물가로 헤엄친다.
+ * 물 위에 놓인 생물: 그 틱에는 먹거나 사냥하지 않고 헤엄쳐 갈 수 있는 가장 가까운 물가로 간다.
  * drownTicks 넘게 못 나오면 에너지가 0이 되어 이번 틱 끝에 죽는다 (사체는 낙엽).
  * 물 위였으면 true
  */
@@ -146,10 +150,10 @@ export function escapeWater(w: World, c: Critter): boolean {
     return true;
   }
   if (!w.rng.chance(CRITTER.swimChance)) return true;
-  const dirs = shoreDirs(w, c);
-  if (dirs) {
-    if (swim(w, c, dirs[0])) c.dir = dirs[0];
-    else if (swim(w, c, dirs[1])) c.dir = dirs[1];
+  const dir = shoreDir(w, c);
+  if (dir >= 0) {
+    swim(w, c, dir);
+    c.dir = dir;
   } else if (!swim(w, c, c.dir)) c.dir = w.rng.int(4);
   return true;
 }
