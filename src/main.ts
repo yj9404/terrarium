@@ -12,7 +12,7 @@ import { createTerrain } from './render/terrain';
 import { createVoxels } from './render/voxels';
 import { TIME } from './sim/params';
 import { DECO_ENTRY, codexEntry } from './sim/codex';
-import { Cell, Kind, type Tool, Variant, X, XZ, Z, daylight, morningTick } from './sim/world';
+import { Cell, Kind, type Tool, Variant, X, XZ, Y, Z, daylight, idx, isCover, isGround, morningTick } from './sim/world';
 import { createCodexPanel } from './ui/codex';
 import { mergeCodex, readCodex, writeCodex } from './ui/codex-store';
 import { type Key, type Lang, applyStatic, lang, onLang, setLang, setText, setTip, t } from './ui/i18n';
@@ -42,6 +42,8 @@ const HOVER_INTERVAL = 120;
 const RESET_CONFIRM = 3000;
 /** 이름표는 개체 몸 바닥에서 이만큼(칸) 위에 붙인다 */
 const TAG_LIFT = 1.2;
+/** 눈높이에서는 개체가 가까워 같은 높이가 화면에서 멀다. 머리 바로 위에 붙인다 */
+const EYE_TAG_LIFT = 0.55;
 /** 이 폭 이상이면 현황 패널을 처음부터 펼쳐 둔다 */
 const PANEL_OPEN_MIN_WIDTH = 1000;
 /** 품질 선택을 저장하는 키 (상자 저장과 따로) */
@@ -344,6 +346,36 @@ const hideHint = () => hint.classList.add('gone');
 canvas.addEventListener('pointerdown', hideHint, { once: true });
 setTimeout(hideHint, HINT_TIMEOUT);
 
+// ---------- 눈높이 시점: 독의 눈 버튼으로 오가고, 눈높이에서는 위 막대의 "전체"로도 돌아간다 ----------
+const eyeButton = $<HTMLButtonElement>('eye');
+const eyeBar = $('eye-bar');
+eyeButton.innerHTML = ICONS.eye;
+function setEyeLevel(on: boolean): void {
+  eyeButton.setAttribute('aria-pressed', String(on));
+  eyeBar.hidden = !on;
+  view.setEyeLevel(on);
+  if (on) hideHint();
+}
+eyeButton.addEventListener('click', () => setEyeLevel(eyeButton.getAttribute('aria-pressed') !== 'true'));
+$('eye-exit').addEventListener('click', () => setEyeLevel(false));
+/** 눈높이 발밑: 장면 (x, z) 열의 지표(실사풍이면 매끄러운 지표)와 그 위를 덮은 이끼·클로버, 수면 중 가장 높은 곳 */
+view.setGround((x, z) => {
+  if (!snap) return NaN;
+  const gx = Math.round(x + CENTER);
+  const gz = Math.round(z + CENTER);
+  if (gx < 1 || gz < 1 || gx > X - 2 || gz > Z - 2) return NaN;
+  let g = realOn ? terrain.ground(gx, gz) : NaN;
+  for (let y = Y - 1; y > 0; y--) {
+    const t = snap.cells[idx(gx, y, gz)];
+    if (!isGround(t) && !isCover(t)) continue;
+    // 실사풍 지표는 칸 윗면보다 낮게 깎이기도 한다. 땅 칸이면 매끄러운 지표를 그대로 쓴다
+    if (Number.isNaN(g) || isCover(t)) g = Math.max(Number.isNaN(g) ? -Infinity : g, y + 0.5);
+    break;
+  }
+  const w = voxels.waterLevel(gx, gz);
+  return Number.isNaN(w) ? g : Math.max(Number.isNaN(g) ? -Infinity : g, w);
+});
+
 // 보기 설정과 개입 도구 줄은 한 번에 하나만 펼친다
 const settings = $('settings');
 const more = $('more');
@@ -513,7 +545,7 @@ function followFrame(): void {
   view.follow(followAt);
   // 이름표는 원래 창에 있어 PiP 창의 상자 위에는 붙일 수 없다
   if (pip.window) return tag.hide();
-  tagAt.copy(followAt).setY(followAt.y + TAG_LIFT).project(view.camera);
+  tagAt.copy(followAt).setY(followAt.y + (view.eyeLevel() ? EYE_TAG_LIFT : TAG_LIFT)).project(view.camera);
   if (tagAt.z < -1 || tagAt.z > 1) return tag.hide();
   const r = canvas.getBoundingClientRect();
   tag.place(r.left + ((tagAt.x + 1) / 2) * r.width, r.top + ((1 - tagAt.y) / 2) * r.height);
@@ -548,8 +580,8 @@ canvas.addEventListener('pointerup', (e) => {
 });
 let lastHover = 0;
 canvas.addEventListener('pointermove', (e) => {
-  // 끌어서 돌리면 따라가기를 놓는다 (중심은 상자 가운데로 돌아간다)
-  if (down && e.buttons !== 0 && Math.hypot(e.clientX - down.x, e.clientY - down.y) >= TAP_MOVE) stopFollow();
+  // 끌어서 돌리면 따라가기를 놓는다 (중심은 상자 가운데로 돌아간다). 눈높이에서는 개체 둘레를 도는 것이라 놓지 않는다
+  if (down && e.buttons !== 0 && !view.eyeLevel() && Math.hypot(e.clientX - down.x, e.clientY - down.y) >= TAP_MOVE) stopFollow();
   if (e.pointerType !== 'mouse' || e.buttons !== 0 || performance.now() - lastHover < HOVER_INTERVAL) return;
   lastHover = performance.now();
   const hit = cellAt(e.clientX, e.clientY);
@@ -586,8 +618,11 @@ function showPixels(s: PixelScale): void {
   view.setPixelScale(s);
 }
 /** 실사풍 화면: 품질이 실사풍이고 지형 메시가 준비됐을 때만. 그림자 종류가 이에 따라 다르므로 setQuality보다 먼저 부른다 */
+/** 실사풍으로 그리고 있다 (품질이 실사풍이고 지형 메시가 준비됨) */
+let realOn = false;
 function applyRealistic(): void {
   const on = PROFILES[quality].realistic && terrain.ready();
+  realOn = on;
   stage.setRealistic(on);
   voxels.setRealistic(on);
   glass.setVisible(on);
@@ -732,6 +767,9 @@ function frame(): void {
     lastBuild = now;
   }
   if (snap) applySky(snap.tick);
+  const focus = view.focus();
+  const dof = PROFILES[quality].dof;
+  stage.setDof(focus && dof && realOn ? { ...focus, mode: dof } : null);
   stage.render(view.camera);
   if (snap && !firstAt) firstAt = performance.now();
   stepAuto(now);

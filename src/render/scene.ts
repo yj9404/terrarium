@@ -6,6 +6,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { TIME } from '../sim/params';
 import { TOP, X } from '../sim/world';
+import { DofPass, type DofState } from './dof';
 import type { QualityProfile } from './quality';
 
 /** 격자 좌표 → 장면 좌표 이동량. 상자 가운데가 원점에 오도록 x·z를 민다 */
@@ -76,7 +77,9 @@ export interface Stage {
   setRealistic(on: boolean): void;
   /** 그림자 맵과 블룸을 켜고 끈다. 그림자를 바꾸면 장면의 재질을 다시 컴파일한다 */
   setQuality(q: QualityProfile): void;
-  /** 장면을 그린다. 밤 블룸이 켜져 있으면 합성을 거친다 */
+  /** 눈높이 시점의 피사계 심도. null이면 끈다 */
+  setDof(dof: DofState | null): void;
+  /** 장면을 그린다. 밤 블룸이나 피사계 심도가 켜져 있으면 합성을 거친다 */
   render(camera: THREE.Camera): void;
 }
 
@@ -143,23 +146,30 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   base.receiveShadow = true;
   scene.add(base);
 
-  // 밤 블룸: 처음 켤 때 만든다 (낮음·보통에서는 렌더 타깃을 잡지 않는다)
+  // 밤 블룸·피사계 심도: 처음 켤 때 만든다 (켜지 않으면 렌더 타깃을 잡지 않는다).
+  // 피사계 심도가 장면 깊이를 읽도록 합성 버퍼에 깊이 텍스처를 붙인다 (캔버스처럼 MSAA는 쓰지 않는다)
   let composer: EffectComposer | null = null;
   let bloom: UnrealBloomPass | null = null;
   let renderPass: RenderPass | null = null;
+  let dofPass: DofPass | null = null;
+  let dof: DofState | null = null;
   let glowOn = false;
   let night = 0;
   const size = new THREE.Vector2();
   const lastSize = new THREE.Vector2();
-  function ensureComposer(camera: THREE.Camera): { composer: EffectComposer; bloom: UnrealBloomPass } {
+  function ensureComposer(camera: THREE.Camera): { composer: EffectComposer; bloom: UnrealBloomPass; dof: DofPass } {
     renderer.getDrawingBufferSize(size);
-    if (!composer || !bloom || !renderPass) {
-      composer = new EffectComposer(renderer);
+    if (!composer || !bloom || !renderPass || !dofPass) {
+      const target = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType });
+      target.depthTexture = new THREE.DepthTexture(size.x, size.y);
+      composer = new EffectComposer(renderer, target);
       renderPass = new RenderPass(scene, camera);
       // 배경을 투명하게 지워 CSS 하늘이 비치게 둔다 (블룸 합성은 알파를 블룸 밝기로 낸다)
       renderPass.clearAlpha = 0;
       bloom = new UnrealBloomPass(size.clone(), BLOOM.strength, BLOOM.radius, BLOOM.threshold);
+      dofPass = new DofPass();
       composer.addPass(renderPass);
+      composer.addPass(dofPass);
       composer.addPass(bloom);
       composer.addPass(new OutputPass());
       lastSize.set(0, 0);
@@ -171,7 +181,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
       lastSize.copy(size);
     }
     renderPass.camera = camera;
-    return { composer, bloom };
+    return { composer, bloom, dof: dofPass };
   }
 
   // ---------- 실사풍 빛: 해 길, 하늘 환경광 ----------
@@ -314,13 +324,20 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
         }
       });
     },
+    setDof(d) {
+      dof = d && d.amount > 0.001 ? d : null;
+    },
     render(camera) {
-      if (!glowOn || night <= 0) {
+      const glow = glowOn && night > 0;
+      if (!glow && !dof) {
         renderer.render(scene, camera);
         return;
       }
       const c = ensureComposer(camera);
+      c.bloom.enabled = glow;
       c.bloom.strength = BLOOM.strength * night;
+      if (dof) c.dof.set(dof, camera);
+      else c.dof.enabled = false;
       c.composer.render();
     },
   };

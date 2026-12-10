@@ -7,10 +7,14 @@
  * - 축소: 중심이 상자 가운데(home)로 돌아간다. 축소한 정도에 비례해 끝까지 축소하면 정확히 가운데다.
  * - 중심은 상자 안을 벗어나지 않는다. 회전은 늘 지금 중심을 기준으로 한다.
  * 따라가는 동안에는 중심이 개체이고, 놓으면 따라가기 전 중심과 배율로 부드럽게 돌아온다.
+ *
+ * 눈높이(eyelevel.ts): 켜 있는 동안 카메라와 입력은 그쪽이 맡는다. 원래 시점은 그대로 멈춰 두었다가(따라가기는 계속) 끄면 그 자리로 돌아온다.
  */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TOP, X, Z } from '../sim/world';
+import type { DofState } from './dof';
+import { createEyeLevel, type Pose } from './eyelevel';
 
 export type Projection = 'iso' | 'persp';
 /** 0 = 도트 효과 끄기 (기기 해상도로 그림). 1은 CSS 픽셀 하나가 도트 하나 (고해상도 화면에서는 기기 픽셀 2~3개) */
@@ -19,6 +23,8 @@ export type PixelScale = 0 | 1 | 2 | 3 | 4;
 /** 직교 카메라가 줌 1일 때 화면 세로로 담는 칸 수의 절반 */
 const ORTHO_HALF = 46;
 const FOV = 32;
+/** 등각(직교) 시점과 눈높이를 오갈 때 쓰는 좁은 화각: 직교에 가깝게 보이는 원근 카메라 자리로 바꿔 잇는다 */
+const ORTHO_AS_FOV = 12;
 const TAN_HALF_FOV = Math.tan(THREE.MathUtils.degToRad(FOV / 2));
 /** 아이소메트릭처럼 보이도록 대각선(45° + k·90°)에 스냅한다 */
 const SNAP_BASE = Math.PI / 4;
@@ -74,6 +80,14 @@ export interface ViewControls {
   setAzimuth(a: number): void;
   /** 확대할 때 다가갈 지점을 찾는 함수: 화면 좌표(client) → 장면 좌표, 못 찾으면 null */
   setAim(aim: (clientX: number, clientY: number) => THREE.Vector3 | null): void;
+  /** 눈높이 시점을 켜고 끈다. 끄면 원래 시점으로 부드럽게 돌아간다 */
+  setEyeLevel(on: boolean): void;
+  /** 눈높이 시점에 들어와 있다 (돌아가는 중은 아니다) */
+  eyeLevel(): boolean;
+  /** 눈높이에서 발밑 높이를 재는 함수: 장면 (x, z) → 지표·수면 높이 (장면 y), 모르면 NaN */
+  setGround(fn: (x: number, z: number) => number): void;
+  /** 눈높이 시점의 초점 (오가는 동안 amount가 0~1). 눈높이가 아니면 null. mode는 품질에 따라 부르는 쪽이 고른다 */
+  focus(): Omit<DofState, 'mode'> | null;
 }
 
 export function createControls(
@@ -120,6 +134,8 @@ export function createControls(
   const lift = (e: PointerEvent) => touches.delete(e.pointerId);
   canvas.addEventListener('pointerup', lift);
   canvas.addEventListener('pointercancel', lift);
+
+  const eye = createEyeLevel(canvas);
 
   const clip = new THREE.Plane(new THREE.Vector3(1, 0, 0), 0);
   let cutOn = false;
@@ -169,6 +185,7 @@ export function createControls(
     ortho.updateProjectionMatrix();
     persp.aspect = aspect;
     persp.updateProjectionMatrix();
+    eye.resize(aspect);
   }
   new ResizeObserver(resize).observe(container);
   resize();
@@ -261,9 +278,26 @@ export function createControls(
     BOUNDS.clampPoint(pivot, pivot);
   }
 
+  /** 원래 시점 카메라 자리를 원근 카메라 자리로: 직교면 좁은 화각으로 화면에 같은 크기가 되는 거리까지 물린다 */
+  const overview: Pose = { position: new THREE.Vector3(), quaternion: new THREE.Quaternion(), fov: FOV };
+  function overviewPose(): Pose {
+    overview.quaternion.copy(camera.quaternion);
+    if (camera === persp) {
+      overview.position.copy(persp.position);
+      overview.fov = FOV;
+      return overview;
+    }
+    const half = ortho.top / ortho.zoom;
+    const dist = half / Math.tan(THREE.MathUtils.degToRad(ORTHO_AS_FOV / 2));
+    overview.position.copy(ortho.position).sub(orbit.target).setLength(dist).add(orbit.target);
+    overview.fov = ORTHO_AS_FOV;
+    return overview;
+  }
+  const focusNdc = new THREE.Vector3();
+
   return {
     get camera() {
-      return camera;
+      return eye.active() ? eye.camera : camera;
     },
     setProjection(p) {
       const next = p === 'iso' ? ortho : persp;
@@ -309,6 +343,7 @@ export function createControls(
     },
     cellPixels() {
       const h = canvas.height;
+      if (eye.active()) return h / (2 * eye.focusDistance() * Math.tan(THREE.MathUtils.degToRad(eye.camera.fov / 2)));
       if (camera === ortho) return (h * ortho.zoom) / (ortho.top - ortho.bottom);
       return h / (2 * camera.position.distanceTo(orbit.target) * TAN_HALF_FOV);
     },
@@ -326,6 +361,21 @@ export function createControls(
     setAim(fn) {
       aim = fn;
     },
+    setEyeLevel(on) {
+      if (on) {
+        snapTarget = null;
+        eye.enter(overviewPose(), following ? followAt : orbit.target);
+      } else eye.exit();
+    },
+    eyeLevel: () => eye.on(),
+    setGround(fn) {
+      eye.setGround(fn);
+    },
+    focus() {
+      if (!eye.active()) return null;
+      focusNdc.copy(eye.focus()).project(eye.camera);
+      return { amount: eye.amount(), distance: eye.focusDistance(), centerY: THREE.MathUtils.clamp((focusNdc.y + 1) / 2, 0, 1) };
+    },
     setAzimuth(a) {
       snapTarget = null;
       const offset = camera.position.clone().sub(orbit.target);
@@ -335,11 +385,14 @@ export function createControls(
       orbit.update();
     },
     update() {
+      // 눈높이에 있는 동안 원래 시점은 입력을 받지 않는다 (따라가기로 중심만 옮겨 간다)
+      orbit.enabled = !eye.active();
       stepSnap();
       stepFollow();
       const z0 = zoomLevel();
       orbit.update();
       zoomPivot(z0, zoomLevel());
+      eye.update(overviewPose(), following ? followAt : null);
       return cutOn ? updateClip() : false;
     },
   };

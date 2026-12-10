@@ -407,14 +407,17 @@ button.corner {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-.hint .touch {
+.hint .touch,
+.eye-bar .touch {
   display: none;
 }
 @media (pointer: coarse) {
-  .hint .mouse {
+  .hint .mouse,
+  .eye-bar .mouse {
     display: none;
   }
-  .hint .touch {
+  .hint .touch,
+  .eye-bar .touch {
     display: inline;
   }
 }
