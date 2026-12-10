@@ -181,7 +181,8 @@ export interface VoxelLayer {
 }
 
 /** lift: 실사풍에서 모델을 매끄러운 지표에 붙이는 높이 차 (terrain.ts). 복셀 화면에서는 쓰지 않는다 */
-export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[], lift: LiftFn = () => 0): VoxelLayer {
+/** ground: 실사풍 물이 깊이를 잴 매끄러운 지표 높이 (terrain.ts) */
+export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[], lift: LiftFn = () => 0, groundAt: (x: number, z: number) => number = () => NaN): VoxelLayer {
   const tx = createTerrainTextures();
   const textured = (map: THREE.Texture) => new THREE.MeshLambertMaterial({ map, clippingPlanes: clipPlanes });
   const terrain = (map: THREE.Texture) => withAo(textured(map));
@@ -329,7 +330,7 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[], lift
   }
 
   return {
-    materials: [...soilMat, ...rockMat, ...mossSoilMat, clayMat, litterMat, mossPlateMat, cloverPlateMat, modelMat, water.material, dropMat],
+    materials: [...soilMat, ...rockMat, ...mossSoilMat, clayMat, litterMat, mossPlateMat, cloverPlateMat, modelMat, ...water.materials, dropMat],
     rebuild(snap, cut) {
       const T = snap.cells;
       const V = snap.values;
@@ -459,7 +460,7 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[], lift
               }
             }
           }
-      water.setCells(T, V, pushDrop);
+      water.setCells(T, V, pushDrop, cut);
       for (const l of all) l.end();
     },
     update(now) {
@@ -485,6 +486,7 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[], lift
     },
     setRealistic(on) {
       realistic = on;
+      water.setRealistic(on, on ? groundAt : null);
       for (const l of [soil, rock, mossSoil, clay]) l.visible = !on;
     },
   };

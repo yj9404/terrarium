@@ -12,6 +12,12 @@
  * - 품질(quality.ts)에 따라 수면 모양을 uniform으로 바꾼다 (다시 컴파일하지 않는다): 낮음은 평평, 보통은 잔물결,
  *   높음은 잔물결에 반사(보는 각이 눕을수록 하늘색이 비침)와 굴절 느낌(물결이 모은 빛무늬가 얕은 곳에 어른거림)을 더한다.
  * 수면을 고친 열이 있을 때만 지오메트리를 다시 채운다. 다 따라간 뒤에는 시간 uniform만 바뀐다.
+ * - 단면 보기에서 웅덩이가 잘리면 남는 쪽 단면에 물 옆면을 세워 물의 단면이 보이게 한다.
+ * 실사풍(품질 보통·높음, setRealistic):
+ * - 매끄러운 지형(terrain.ts)의 지표 높이로 깊이를 잰다. 얕은 곳은 거의 투명해 바닥 흙이 비치고 깊을수록 어둡다.
+ * - 물가: 물 열 둘레 한 칸까지 수면을 늘이고(물가 열) 거기서 깊이가 0이 되며 투명해진다. 지형보다 낮은 수면은 깊이 시험에
+ *   가려지므로 수면이 매끄러운 비탈과 맞닿은 선이 물가가 된다 (칸 경계에서 수면이 떠 보이지 않는다).
+ * - 재질은 MeshStandardMaterial: 잔물결 법선, 하늘 환경광 반사(보는 각이 눕을수록 세게, 프레넬), 빗방울이 떨어진 자리의 동심원 파문.
  */
 import * as THREE from 'three';
 import { Cell, TOP, X, idx, isGround } from '../sim/world';
@@ -49,15 +55,25 @@ const SPECULAR = {
   1: { shininess: 70, color: new THREE.Color('#6f8ea6') },
   2: { shininess: 140, color: new THREE.Color('#c9dcea') },
 } as const;
+/** 실사풍 물: 얕은 색·깊은 색 (sRGB), 이 깊이(칸)에서 거의 다 불투명해진다, 최대 불투명도 */
+const REAL = { shallow: new THREE.Color('#6d978a'), deep: new THREE.Color('#14302d'), depth: 0.95, alpha: 0.9, deepAt: 3 };
+/** 실사풍 반사: 정면에서 비치는 몫(F0), 프레넬 거듭제곱, 반사 세기 */
+const REAL_REFLECT = { f0: 0.06, power: 4, gain: 0.9 };
+/** 파문: 동시에 그리는 최대 수, 퍼지는 빠르기(칸/초), 사는 시간(초), 물결 간격(라디안/칸), 높이 */
+const RINGS = { max: 12, speed: 1.6, life: 2.4, freq: 13, amp: 0.035 };
+/** 단면(과 실사풍 유리벽)에 세우는 물 옆면을 안쪽으로 이만큼 들인다 (지형 면과 겹쳐 깜박이지 않게 지형이 앞에 온다) */
+const CUT_INSET = 0.02;
 /** 옆면 방향 (+x, −x, +z, −z) */
 const SIDE_DX = [1, -1, 0, 0];
 const SIDE_DZ = [0, 0, 1, -1];
 
 export interface WaterLayer {
   material: THREE.Material;
+  /** 복셀·실사풍 물 재질 (단면을 켜고 끌 때 다시 컴파일한다) */
+  materials: THREE.Material[];
   mesh: THREE.Mesh;
   /** 스냅샷 칸으로 열마다 목표 수면을 다시 정한다. 열의 덩어리에 들지 못한 고인 물 칸은 onLoose로 알린다 */
-  setCells(T: Uint8Array, V: Uint8Array, onLoose: (x: number, y: number, z: number) => void): void;
+  setCells(T: Uint8Array, V: Uint8Array, onLoose: (x: number, y: number, z: number) => void, cut?: WaterCut | null): void;
   /** 매 프레임: 수면 높이를 목표 쪽으로 옮기고 잔물결 시간을 넘긴다 */
   update(now: number): void;
   /** 격자 열 (x, z)의 지금 그리는 수면 높이 (장면 y). 물이 없으면 NaN */
@@ -66,6 +82,14 @@ export interface WaterLayer {
   setLook(look: WaterLook): void;
   /** 햇빛: 반사되는 하늘색과 빛무늬 밝기 */
   setDaylight(dl: number): void;
+  /** 실사풍 물을 켜고 끈다. ground는 열의 매끄러운 지표 높이 (장면 y) */
+  setRealistic(on: boolean, ground: ((x: number, z: number) => number) | null): void;
+}
+
+/** 단면: 장면에서 nx·x + nz·z ≥ 0인 쪽이 남는다 */
+export interface WaterCut {
+  nx: number;
+  nz: number;
 }
 
 const RIPPLE_GLSL = /* glsl */ `
@@ -165,12 +189,102 @@ if (vWaterUp > 0.5 && uWaterLook > 0.5) {
   return m;
 }
 
+interface RealUniforms extends WaterUniforms {
+  rings: { value: THREE.Vector4[] };
+}
+
+/** 실사풍 물 재질: 잔물결·파문 법선, 환경광 반사(프레넬), 깊이 색 (정점 색·알파) */
+function realMaterial(clipPlanes: THREE.Plane[], u: RealUniforms): THREE.MeshStandardMaterial {
+  const m = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    transparent: true,
+    depthWrite: false,
+    roughness: 0.05,
+    metalness: 0,
+    clippingPlanes: clipPlanes,
+  });
+  m.onBeforeCompile = (s) => {
+    s.uniforms.uWaterTime = u.time;
+    s.uniforms.uWaterLook = u.look;
+    s.uniforms.uWaterSky = u.sky;
+    s.uniforms.uWaterSun = u.sun;
+    s.uniforms.uRings = u.rings;
+    s.vertexShader = s.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+varying vec2 vWaterXZ;
+varying float vWaterUp;`,
+      )
+      .replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+vWaterXZ = (modelMatrix * vec4(transformed, 1.0)).xz;
+vWaterUp = objectNormal.y;`,
+      );
+    s.fragmentShader = s.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+${RIPPLE_GLSL}
+uniform vec4 uRings[${RINGS.max}];
+// 파문 기울기 (xz): 링마다 퍼지는 물결 한 줄기
+vec2 waterRings(vec2 p, float t) {
+  vec2 g = vec2(0.0);
+  for (int k = 0; k < ${RINGS.max}; k++) {
+    vec4 r = uRings[k];
+    float age = t - r.z;
+    if (age < 0.0 || age > ${RINGS.life.toFixed(2)}) continue;
+    vec2 d = p - r.xy;
+    float dist = length(d) + 1e-4;
+    float x = dist - age * ${RINGS.speed.toFixed(2)};
+    float env = exp(-x * x * 5.0) * (1.0 - age / ${RINGS.life.toFixed(2)}) * r.w;
+    g += d / dist * cos(x * ${RINGS.freq.toFixed(1)}) * env * ${(RINGS.freq * RINGS.amp).toFixed(3)};
+  }
+  return g;
+}`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+if (vWaterUp > 0.5) {
+  vec3 wave = waterWave(vWaterXZ, uWaterTime);
+  vec2 slope = wave.yz * ${RIPPLE_SLOPE.toFixed(3)} + waterRings(vWaterXZ, uWaterTime);
+  normal = normalize((viewMatrix * vec4(normalize(vec3(-slope.x, 1.0, -slope.y)), 0.0)).xyz);
+}`,
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        `if (vWaterUp > 0.5) {
+  float wFres = ${REAL_REFLECT.f0.toFixed(3)} + ${(1 - REAL_REFLECT.f0).toFixed(3)} * pow(1.0 - clamp(dot(normal, geometryViewDir), 0.0, 1.0), ${REAL_REFLECT.power.toFixed(1)});
+  #ifdef USE_ENVMAP
+  outgoingLight = mix(outgoingLight, radiance * ${REAL_REFLECT.gain.toFixed(2)}, wFres);
+  #else
+  outgoingLight = mix(outgoingLight, uWaterSky, wFres);
+  #endif
+  // 반사가 센 곳은 덜 비친다
+  diffuseColor.a = mix(diffuseColor.a, 1.0, wFres * 0.8);
+  if (uWaterLook > 1.5) outgoingLight += waterCaustic(vWaterXZ, uWaterTime) * ${CAUSTIC.toFixed(3)} * uWaterSun * (1.0 - diffuseColor.a);
+}
+#include <opaque_fragment>`,
+      );
+  };
+  m.customProgramCacheKey = () => 'water-real';
+  return m;
+}
+
 export function createWater(scene: THREE.Scene, clipPlanes: THREE.Plane[]): WaterLayer {
-  const uniforms: WaterUniforms = { time: { value: 0 }, look: { value: 1 }, sky: { value: SKY_DAY.clone() }, sun: { value: 1 } };
+  const rings = Array.from({ length: RINGS.max }, () => new THREE.Vector4(0, 0, -1e6, 0));
+  const uniforms: RealUniforms = { time: { value: 0 }, look: { value: 1 }, sky: { value: SKY_DAY.clone() }, sun: { value: 1 }, rings: { value: rings } };
   const time = uniforms.time;
   const material = rippleMaterial(clipPlanes, uniforms);
+  const realMat = realMaterial(clipPlanes, uniforms);
+  let realistic = false;
+  let groundAt: ((x: number, z: number) => number) | null = null;
+  let cut: WaterCut | null = null;
+  let ringNext = 0;
   const geometry = new THREE.BufferGeometry();
-  const mesh = new THREE.Mesh(geometry, material);
+  const mesh = new THREE.Mesh<THREE.BufferGeometry, THREE.Material>(geometry, material);
   mesh.renderOrder = 1;
   mesh.frustumCulled = false;
   scene.add(mesh);
@@ -188,6 +302,11 @@ export function createWater(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Wate
   /** 스냅샷 칸에서 고른 덩어리의 윗칸·아랫칸 y (없으면 −1) */
   const rawTop = new Int16Array(cols);
   const rawBot = new Int16Array(cols);
+  /** 열마다 수면 위에서 떨어지는 가장 낮은 빗방울 y (없으면 0). 다음 스냅샷에 사라졌으면 수면에 떨어진 것이다 */
+  const fall = new Int16Array(cols);
+  /** 실사풍: 열의 매끄러운 지표 높이, 물가 열 (물 열에 맞닿은 마른 열)인지 */
+  const gnd = new Float32Array(cols);
+  const shore = new Uint8Array(cols);
   let dirty = false;
   let last = 0;
 
@@ -217,9 +336,8 @@ export function createWater(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Wate
   const inside = (x: number, z: number) => x >= 1 && x <= W && z >= 1 && z <= W;
 
   /** 열 c 둘레(꼭짓점 (cx, cz) 를 공유하는 네 열) 중 c와 높이가 비슷한 열의 평균 수면과 깊이 */
-  const corner = { h: 0, d: 0 };
-  function cornerAt(c: number, cx: number, cz: number): void {
-    const h0 = cur[c];
+  const corner = { h: 0, d: 0, g: 0 };
+  function cornerAt(c: number, cx: number, cz: number, h0 = cur[c]): void {
     let h = 0;
     let d = 0;
     let n = 0;
@@ -234,8 +352,21 @@ export function createWater(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Wate
         d += cur[k] - bed[k];
         n++;
       }
-    corner.h = h / n;
-    corner.d = d / n;
+    corner.h = n ? h / n : h0;
+    corner.d = n ? d / n : 0;
+    if (realistic) {
+      // 깊이는 꼭짓점 둘레 열의 매끄러운 지표로 잰다 (물가에서 0이 되게)
+      let g = 0;
+      let m = 0;
+      for (let dz = -1; dz <= 0; dz++)
+        for (let dx = -1; dx <= 0; dx++) {
+          if (!inside(cx + dx, cz + dz)) continue;
+          g += gnd[colOf(cx + dx, cz + dz)];
+          m++;
+        }
+      corner.g = g / m;
+      corner.d = corner.h - corner.g;
+    }
   }
 
   let quads = 0;
@@ -248,19 +379,77 @@ export function createWater(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Wate
     nor[o] = nx;
     nor[o + 1] = nx === 0 && nz === 0 ? 1 : 0;
     nor[o + 2] = nz;
+    const c = v * 4;
+    if (realistic) {
+      // 얕으면 거의 투명(바닥 흙이 비친다), 깊을수록 어둡고 불투명하다. 물가(깊이 0 이하)는 완전히 투명
+      const d = Math.max(0, depth);
+      tint.copy(REAL.shallow).lerp(REAL.deep, Math.min(1, d / REAL.deepAt));
+      col[c] = tint.r;
+      col[c + 1] = tint.g;
+      col[c + 2] = tint.b;
+      col[c + 3] = REAL.alpha * (1 - Math.exp(-d / REAL.depth));
+      return;
+    }
     const k = Math.min(1, Math.max(0, depth / DEEP_AT));
     tint.copy(SHALLOW.color).lerp(DEEP.color, k);
-    const c = v * 4;
     col[c] = tint.r;
     col[c + 1] = tint.g;
     col[c + 2] = tint.b;
     col[c + 3] = SHALLOW.alpha + (DEEP.alpha - SHALLOW.alpha) * k;
   }
 
+  /** 단면에 붙어 남는 열 줄과 그 열들의 단면 쪽 옆면 번호. x, z 중 하나는 −1 (그 축 전체) */
+  function cutSide(): { x: number; z: number; side: number } | null {
+    if (!cut) return null;
+    const mid = Math.round(CENTER + 0.5);
+    if (cut.nx > 0) return { x: mid, z: -1, side: 1 };
+    if (cut.nx < 0) return { x: mid - 1, z: -1, side: 0 };
+    if (cut.nz > 0) return { x: -1, z: mid, side: 3 };
+    if (cut.nz < 0) return { x: -1, z: mid - 1, side: 2 };
+    return null;
+  }
+
+  /** 물가 열: 물이 없고 둘레 8칸에 물 열이 있는 열 */
+  function markShore(): void {
+    shore.fill(0);
+    for (let z = 1; z <= W; z++)
+      for (let x = 1; x <= W; x++) {
+        if (!active[colOf(x, z)]) continue;
+        for (let dz = -1; dz <= 1; dz++)
+          for (let dx = -1; dx <= 1; dx++) {
+            if (!inside(x + dx, z + dz)) continue;
+            const n = colOf(x + dx, z + dz);
+            if (!active[n]) shore[n] = 1;
+          }
+      }
+  }
+
+  /** 물가 열의 수면: 맞닿은 물 열 중 가장 높은 수면으로 늘이고, 꼭짓점은 물 열과 같은 규칙으로 평균한다 */
+  function shoreQuad(c: number, x: number, z: number, x0: number, z0: number): void {
+    let h0 = -Infinity;
+    for (let dz = -1; dz <= 1; dz++)
+      for (let dx = -1; dx <= 1; dx++) {
+        if (!inside(x + dx, z + dz)) continue;
+        const n = colOf(x + dx, z + dz);
+        if (active[n] && cur[n] > h0) h0 = cur[n];
+      }
+    // 맞닿은 물보다 높은 땅이면(늘 그렇다) 깊이 시험이 가린다. 둘레보다 낮은 마른 열이면 늘이지 않는다 (물이 떠 보인다)
+    if (gnd[c] < h0 - SMOOTH_STEP) return;
+    const v = quads * 4;
+    for (let k = 0; k < 4; k++) {
+      cornerAt(c, x + (k & 1), z + (k >> 1), h0);
+      vertex(v + k, x0 + (k & 1), corner.h, z0 + (k >> 1), 0, 0, corner.d);
+    }
+    quads++;
+  }
+
   function build(): void {
     let need = 0;
+    if (realistic) markShore();
     for (let c = 0; c < cols; c++) if (active[c]) need += 5;
+    else if (shore[c]) need++;
     reserve(need);
+    const cs = cutSide();
     quads = 0;
     // 윗면 꼭짓점 높이·깊이: 순서 (x0,z0) (x1,z0) (x0,z1) (x1,z1)
     const ch = [0, 0, 0, 0];
@@ -268,9 +457,12 @@ export function createWater(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Wate
     for (let z = 1; z <= W; z++)
       for (let x = 1; x <= W; x++) {
         const c = colOf(x, z);
-        if (!active[c]) continue;
         const x0 = x - 0.5 - CENTER;
         const z0 = z - 0.5 - CENTER;
+        if (!active[c]) {
+          if (shore[c]) shoreQuad(c, x, z, x0, z0);
+          continue;
+        }
         for (let k = 0; k < 4; k++) {
           cornerAt(c, x + (k & 1), z + (k >> 1));
           ch[k] = corner.h;
@@ -285,10 +477,16 @@ export function createWater(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Wate
         // 옆면: 드러난 쪽만. 위 끝은 윗면 꼭짓점과 같은 높이라 틈이 없다
         for (let s = 0; s < 4; s++) {
           let bottom = skirt[c * 4 + s];
-          if (Number.isNaN(bottom)) continue;
+          // 단면에 붙은 쪽: 잘려 나간 이웃과 상관없이 바닥까지 세운다 (실사풍은 매끄러운 바닥보다 조금 더 아래까지, 넘친 곳은 지형이 가린다)
+          const onCut = cs !== null && cs.side === s && (cs.x < 0 ? z === cs.z : x === cs.x);
+          if (onCut) bottom = realistic ? Math.min(bed[c], gnd[c]) - 0.3 : bed[c];
+          else if (Number.isNaN(bottom)) continue;
           const nx = x + SIDE_DX[s];
           const nz = z + SIDE_DZ[s];
-          if (inside(nx, nz)) {
+          // 실사풍 유리벽 쪽: 매끄러운 지형의 벽 면과 같은 면이라 단면처럼 안으로 들이고 바닥 아래까지 세운다
+          const wall = realistic && !inside(nx, nz);
+          if (wall) bottom = Math.min(bottom, gnd[c]) - 0.3;
+          if (!onCut && inside(nx, nz)) {
             const n = colOf(nx, nz);
             if (active[n]) {
               // 매끄럽게 이어진 이웃(꼭짓점을 같이 평균하는 높이 차)과 더 높은 이웃 쪽은 세우지 않는다
@@ -299,10 +497,11 @@ export function createWater(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Wate
           bottom = Math.min(bottom, cur[c]);
           // 그 옆의 두 꼭짓점 (바깥에서 볼 때 반시계가 되게 순서를 맞춘다)
           const [a, b] = s === 0 ? [3, 1] : s === 1 ? [0, 2] : s === 2 ? [2, 3] : [1, 0];
-          const ax = x0 + (a & 1);
-          const az = z0 + (a >> 1);
-          const bx = x0 + (b & 1);
-          const bz = z0 + (b >> 1);
+          const inset = onCut || wall ? CUT_INSET : 0;
+          const ax = x0 + (a & 1) - SIDE_DX[s] * inset;
+          const az = z0 + (a >> 1) - SIDE_DZ[s] * inset;
+          const bx = x0 + (b & 1) - SIDE_DX[s] * inset;
+          const bz = z0 + (b >> 1) - SIDE_DZ[s] * inset;
           const depth = cur[c] - bed[c];
           v = quads * 4;
           const sx = SIDE_DX[s];
@@ -326,6 +525,7 @@ export function createWater(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Wate
 
   return {
     material,
+    materials: [material, realMat],
     mesh,
     setLook(look) {
       uniforms.look.value = look;
@@ -337,7 +537,19 @@ export function createWater(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Wate
       uniforms.sun.value = dl;
       uniforms.sky.value.copy(SKY_NIGHT).lerp(SKY_DAY, dl);
     },
-    setCells(T, V, onLoose) {
+    setRealistic(on, ground) {
+      groundAt = ground;
+      if (on === realistic) return;
+      realistic = on;
+      mesh.material = on ? realMat : material;
+      dirty = true;
+    },
+    setCells(T, V, onLoose, cutNow = null) {
+      if ((cutNow?.nx ?? 0) !== (cut?.nx ?? 0) || (cutNow?.nz ?? 0) !== (cut?.nz ?? 0)) {
+        cut = cutNow ? { nx: cutNow.nx, nz: cutNow.nz } : null;
+        dirty = true;
+      }
+      if (realistic && groundAt) for (let z = 1; z <= W; z++) for (let x = 1; x <= W; x++) gnd[colOf(x, z)] = groundAt(x, z);
       for (let z = 1; z <= W; z++)
         for (let x = 1; x <= W; x++) {
           const c = colOf(x, z);
@@ -367,6 +579,21 @@ export function createWater(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Wate
             }
           rawTop[c] = bestTop;
           rawBot[c] = bestBot;
+          // 빗방울이 수면에 떨어졌으면 (지난번 수면 위에 있던 가장 낮은 방울이 사라졌으면) 파문을 남긴다
+          let f = 0;
+          if (bestTop >= 0)
+            for (let y = bestTop + 1; y <= TOP; y++) {
+              const i = idx(x, y, z);
+              if (T[i] === Cell.WATER && V[i] === 255) {
+                f = y;
+                break;
+              }
+            }
+          if (realistic && fall[c] > 0 && active[c] && (f === 0 || f > fall[c])) {
+            rings[ringNext].set(x - CENTER, z - CENTER, last / 1000, 0.7 + Math.random() * 0.3);
+            ringNext = (ringNext + 1) % RINGS.max;
+          }
+          fall[c] = f;
         }
       for (let z = 1; z <= W; z++)
         for (let x = 1; x <= W; x++) {

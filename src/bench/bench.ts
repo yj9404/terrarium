@@ -4,11 +4,15 @@
  * 시뮬레이션 계산은 측정 전에 끝내 두므로 숫자에는 렌더 쪽 비용만 들어간다.
  * ?flowers=N: 줄기 끝 N개를 꽃으로 바꿔 둔다. ?view와 같이 쓰면 첫 꽃을 화면 가운데에 두고 본다 (꽃 모델 확인용).
  * ?quality=low,medium,high (기본 셋 다): 품질마다 전체(낮)·전체(밤)·확대(낮)를 잰다. 도트 배율은 그 품질의 기본값.
+ * 보통·높음은 실사풍(매끄러운 지형, 움직이는 해, 하늘 환경광, 유리 결로, 실사풍 물)으로 잰다. 지형 메시는 화면과 같이
+ * 지형 Worker가 만들고, 다 만들어진 뒤에 재기 시작한다. 결로는 짙게(?fog=0.8 기본) 고정해 가장 무거운 때를 잰다.
  * ?lod: 이끼 LOD 비교 장면을 더한다 (보통 품질). ?view&quality=high&dl=0처럼 구경 모드에서 품질·햇빛을 고를 수 있다.
  */
 import * as THREE from 'three';
 import { createControls } from '../render/controls';
 import { createCritters } from '../render/critters';
+import { createCondensation } from '../render/glass';
+import { createTerrain } from '../render/terrain';
 import type { PixelScale } from '../render/controls';
 import { PROFILES, type Quality, type QualityProfile, type WaterLook } from '../render/quality';
 import { CENTER, createStage, nightness } from '../render/scene';
@@ -17,9 +21,9 @@ import { BUG, FLOWER, TIME } from '../sim/params';
 import { newWorld } from '../sim/setup';
 import { step } from '../sim/step';
 import { applyTool } from '../sim/tools';
-import { Cell, type Critter, DecoKind, N, Variant, X, XZ, Z, type World, idx } from '../sim/world';
+import { Cell, type Critter, DecoKind, N, Variant, X, XZ, Z, type World, daylight, idx } from '../sim/world';
 import { SNAPSHOT_INTERVAL, type Snapshot } from '../worker/protocol';
-import { packCells, packCritters, packDeco } from '../worker/snapshot';
+import { noteRain, packCells, packCritters, packDeco } from '../worker/snapshot';
 
 const params = new URLSearchParams(location.search);
 const DAYS = Number(params.get('days') ?? 20);
@@ -27,6 +31,8 @@ const SEED = Number(params.get('seed') ?? 1);
 const FLOWERS = Number(params.get('flowers') ?? 0);
 /** ?deco: 상자 가운데에 장식 개체와 변이를 한 줄로 늘어놓는다 (모델 눈 확인용) */
 const DECO = params.has('deco');
+/** 실사풍 결로 세기 (0~1). 습도와 상관없이 고정한다 */
+const FOG = Number(params.get('fog') ?? 0.8);
 const QUALITIES = (params.get('quality') ?? 'low,medium,high').split(',').filter((q): q is Quality => q in PROFILES);
 /** 원인을 가르는 실험용: 품질 프로필의 항목을 덮어쓴다 (?px=2, ?shadows=0, ?glow=0, ?water=1) */
 const OVERRIDE: Partial<QualityProfile> = {
@@ -144,11 +150,25 @@ async function main(): Promise<void> {
   }
   const frames: Snapshot[] = [];
   for (let f = 0; f < FRAMES; f++) {
-    for (let t = 0; t < TICKS_PER_FRAME; t++) step(w);
+    const rain: number[] = [];
+    for (let t = 0; t < TICKS_PER_FRAME; t++) {
+      step(w);
+      noteRain(w, rain);
+    }
     topUp();
     const { cells, values } = packCells(w);
     const deco = packDeco(w);
-    frames.push({ type: 'snapshot', tick: w.tick, cells, values, critters: packCritters(w), deco: shown ? Int32Array.from([...deco, ...shown.deco]) : deco, tps: 0 });
+    frames.push({
+      type: 'snapshot',
+      tick: w.tick,
+      cells,
+      values,
+      critters: packCritters(w),
+      deco: shown ? Int32Array.from([...deco, ...shown.deco]) : deco,
+      tps: 0,
+      humidity: w.humidity,
+      rain: Uint16Array.from(rain),
+    });
   }
   const cr = w.critters;
   const population = { bugs: cr.bugs.length, spiders: cr.spiders.length, snails: cr.snails.length, worms: cr.worms.length };
@@ -156,23 +176,50 @@ async function main(): Promise<void> {
   // ---------- 화면 ----------
   const canvas = document.getElementById('view') as HTMLCanvasElement;
   const stage = createStage(canvas);
-  const voxels = createVoxels(stage.scene, stage.clipPlanes);
-  const critters = createCritters(stage.scene, stage.clipPlanes, voxels.waterLevel);
+  const terrain = createTerrain(stage.scene);
+  const voxels = createVoxels(stage.scene, stage.clipPlanes, terrain.lift, terrain.ground);
+  const critters = createCritters(stage.scene, stage.clipPlanes, voxels.waterLevel, terrain.lift);
+  const glass = createCondensation(stage.scene, stage.clipPlanes);
+  glass.forceFog(FOG);
   const view = createControls(stage.renderer, canvas, stage.clipPlanes, [...stage.materials, ...voxels.materials]);
-  /** 품질과 햇빛을 화면과 같은 방법으로 맞춘다 */
+  /** 햇빛 dl에 맞는 시각: 스냅샷 날의 한낮(1) 또는 한밤(0). 그 사이는 오전에서 찾는다 */
+  const day0 = frames[0].tick - (frames[0].tick % TIME.dayTicks);
+  const tickFor = (dl: number) => {
+    if (dl >= 1) return day0 + TIME.dayTicks / 4;
+    if (dl <= 0) return day0 + (TIME.dayTicks * 3) / 4;
+    let t = day0;
+    while (daylight(t) < dl && t < day0 + TIME.dayTicks / 4) t++;
+    return t;
+  };
+  /** 품질과 햇빛을 화면과 같은 방법으로 맞춘다. 실사풍은 지형 메시가 준비된 뒤에만 켠다 */
   function setLook(q: Quality, dl: number): void {
     const p = { ...PROFILES[q], ...OVERRIDE };
+    terrain.setEnabled(p.realistic);
+    const real = p.realistic && terrain.ready();
+    stage.setRealistic(real);
+    voxels.setRealistic(real);
+    glass.setVisible(real);
     stage.setQuality(p);
     voxels.setQuality(p);
     critters.setQuality(p);
     view.setPixelScale(p.pixelScale);
     stage.setDaylight(dl);
+    stage.setTime(tickFor(dl));
+    glass.setDaylight(dl);
+    terrain.setNight(nightness(dl));
     voxels.setDaylight(dl, nightness(dl));
     critters.setNight(nightness(dl));
   }
+  /** 실사풍 품질이 있으면 지형 메시를 먼저 만들어 둔다 (Worker, 화면과 같은 경로) */
+  if (QUALITIES.some((q) => PROFILES[q].realistic) || params.has('view')) {
+    log('지형 메시 만드는 중…');
+    terrain.setEnabled(true);
+    terrain.sync(frames[0], null);
+    for (let k = 0; k < 600 && !terrain.ready(); k++) await nextFrame();
+  }
   setLook(QUALITIES[0] ?? 'medium', 1);
   // 개발자 도구에서 품질·햇빛을 바꿔 보며 비교할 수 있게 열어 둔다 (예: bench.setLook('high', 0))
-  Object.assign(window, { bench: { stage, voxels, critters, view, setLook, PROFILES } });
+  Object.assign(window, { bench: { stage, voxels, critters, terrain, glass, view, setLook, PROFILES } });
   const gl = stage.renderer.getContext() as WebGL2RenderingContext;
   /** GPU 실행 시간은 타이머 쿼리로 잰다 (readPixels로 기다리면 화면 갱신 주기에 묶여 16.7ms로 나온다) */
   const timer = gl.getExtension('EXT_disjoint_timer_query_webgl2') as { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number } | null;
@@ -258,12 +305,16 @@ async function main(): Promise<void> {
       if (view.update()) dirty = true;
       voxels.setDetail(view.cellPixels());
       if (now - lastSnap >= SNAPSHOT_INTERVAL) {
-        critters.setSnapshot(frames[f++ % FRAMES], now);
+        const snap = frames[f++ % FRAMES];
+        terrain.sync(snap, view.cutPlane());
+        glass.setSnapshot(snap);
+        critters.setSnapshot(snap, now);
         lastSnap = now;
         dirty = true;
       }
       if (dirty && now - lastBuild > REBUILD_INTERVAL) {
         const t0 = performance.now();
+        terrain.sync(frames[(f + FRAMES - 1) % FRAMES], view.cutPlane());
         voxels.rebuild(frames[(f + FRAMES - 1) % FRAMES], view.cutPlane());
         built = performance.now() - t0;
         if (measuring) rebuild.push(built);
@@ -273,6 +324,7 @@ async function main(): Promise<void> {
       const t1 = performance.now();
       voxels.update(now);
       critters.update(now);
+      glass.update(now);
       const t2 = performance.now();
       const q = measuring && timer ? gl.createQuery() : null;
       if (q && timer) gl.beginQuery(timer.TIME_ELAPSED_EXT, q);
@@ -298,6 +350,7 @@ async function main(): Promise<void> {
     voxels.forceMossDetail(null);
     return {
       scenario: sc.name,
+      realistic: PROFILES[sc.quality].realistic && terrain.ready(),
       canvas: `${canvas.width}×${canvas.height}`,
       drawCalls: calls,
       triangles,
@@ -335,12 +388,15 @@ async function main(): Promise<void> {
       voxels.setDetail(view.cellPixels());
       if (now - lastSnap >= SNAPSHOT_INTERVAL) {
         const snap = frames[f++ % FRAMES];
+        terrain.sync(snap, view.cutPlane());
+        glass.setSnapshot(snap);
         critters.setSnapshot(snap, now);
         voxels.rebuild(snap, view.cutPlane());
         lastSnap = now;
       }
       voxels.update(now);
       critters.update(now);
+      glass.update(now);
       stage.render(view.camera);
       requestAnimationFrame(loop);
     };
@@ -360,6 +416,8 @@ async function main(): Promise<void> {
     population,
     css: `${canvas.clientWidth}×${canvas.clientHeight} × devicePixelRatio ${devicePixelRatio}`,
     override: OVERRIDE,
+    fog: FOG,
+    terrain: terrain.stats(),
     gpu: dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : 'unknown',
     results,
   };

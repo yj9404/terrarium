@@ -454,3 +454,49 @@ export function valueNoise(x: number, y: number, z: number): number {
   const g1 = f0 + (f1 - f0) * v;
   return g0 + (g1 - g0) * w;
 }
+
+// ---------- 흙·돌 메시 설정 (화면과 지형 Worker가 같이 쓴다) ----------
+
+/** 흙 텍스처 한 장이 덮는 칸 수 */
+export const SOIL_TILE = 4;
+/** 돌 등치면과 해상도: 조금 부풀려(흙과 맞닿는 틈을 막는다) 칸 반 간격으로 더 둥글게 뽑는다 */
+export const ROCK_ISO = 0.4;
+const ROCK_RES = 2;
+/** 돌 표면 울퉁불퉁함 (장 값 단위). 장 기울기가 칸당 약 0.4라 0.1이면 약 0.25칸 */
+const ROCK_NOISE = { big: 0.22, small: 0.08, bigScale: 0.9, smallScale: 2.1 };
+/** 청크 수 (x 방향 청크 수 × z 방향). 청크 k의 원점은 chunkOrigin(k) */
+export const CHUNKS_X = X / CHUNK;
+export const CHUNK_COUNT = CHUNKS_X * (Z / CHUNK);
+export const chunkOrigin = (k: number): [number, number] => [(k % CHUNKS_X) * CHUNK, Math.floor(k / CHUNKS_X) * CHUNK];
+
+/** 땅 칸에서 만든 흙·돌 장과 높이 차 표 */
+export interface TerrainFields {
+  soil: Field;
+  rock: Field;
+  lift: Lift;
+}
+
+export function terrainFields(cells: Uint8Array): TerrainFields {
+  const soil = blurField(cells, (t) => t === Cell.SOIL || t === Cell.CLAY);
+  const rock = blurField(cells, (t) => t === Cell.ROCK);
+  return { soil, rock, lift: liftTable(cells, soil, rock, ROCK_ISO) };
+}
+
+export const soilSpec = (field: Field): MeshSpec => ({ field, iso: 0.5, res: 1, noise: null, uv: 'top', uvTile: SOIL_TILE });
+
+export const rockSpec = (field: Field): MeshSpec => ({
+  field,
+  iso: ROCK_ISO,
+  res: ROCK_RES,
+  noise: (x, y, z) =>
+    (valueNoise(x * ROCK_NOISE.bigScale, y * ROCK_NOISE.bigScale, z * ROCK_NOISE.bigScale) - 0.5) * ROCK_NOISE.big +
+    (valueNoise(x * ROCK_NOISE.smallScale + 3, y * ROCK_NOISE.smallScale, z * ROCK_NOISE.smallScale) - 0.5) * ROCK_NOISE.small,
+  uv: 'box',
+  uvTile: 3,
+});
+
+/** 장면 열 (x, z)의 매끄러운 지표 높이 (장면 y). 땅이 없는 열은 0.5 (바닥) */
+export function groundHeight(lift: Lift, x: number, z: number): number {
+  const c = z * X + x;
+  return lift.top[c] + 0.5 + lift.lift[c];
+}

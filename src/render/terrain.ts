@@ -15,13 +15,13 @@
 import * as THREE from 'three';
 import { Cell, N, X, XZ, Z, isGround } from '../sim/world';
 import type { Snapshot } from '../worker/protocol';
-import { CHUNK, CUT_AT, type CutSide, type Field, type Lift, type MeshData, type MeshSpec, blurField, buildChunk, liftTable, valueNoise } from './terrain-mesh';
+import type { TerrainBuild, TerrainBuilt } from '../worker/terrain-protocol';
+import { CHUNK, CHUNK_COUNT, CUT_AT, type CutSide, type Lift, type MeshData, SOIL_TILE, chunkOrigin, groundHeight, valueNoise } from './terrain-mesh';
 
 /** 모델을 매끄러운 지표에 붙이는 높이 차 (격자 칸 → 칸). 실사풍이 아니면 0 */
 export type LiftFn = (x: number, y: number, z: number) => number;
 
-/** 흙 텍스처 한 장이 덮는 칸 수와 크기(화소) */
-const SOIL_TILE = 4;
+/** 흙 텍스처 크기(화소). 한 장이 SOIL_TILE칸을 덮는다 */
 const SOIL_PX = 256;
 /** 단면 층 텍스처: 가로 16칸 × 세로 4칸 (바닥 y = 0.5부터) */
 const SECTION = { w: 16, h: 4, px: 32 };
@@ -30,11 +30,11 @@ const LAYERS = { gravel: 1.9, charcoal: 2.35, moss: 2.9 };
 /** 흙·돌 범프 세기 */
 const SOIL_BUMP = 0.045;
 const ROCK_BUMP = 0.06;
-/** 등치면과 해상도: 돌은 조금 부풀려(흙과 맞닿는 틈을 막는다) 칸 반 간격으로 더 둥글게 뽑는다 */
-const ROCK_ISO = 0.4;
-const ROCK_RES = 2;
-/** 돌 표면 울퉁불퉁함 (장 값 단위). 장 기울기가 칸당 약 0.4라 0.1이면 약 0.25칸 */
-const ROCK_NOISE = { big: 0.22, small: 0.08, bigScale: 0.9, smallScale: 2.1 };
+/**
+ * 밤에 유리벽 쪽 옆면·단면이 새까매지지 않게 더하는 빛 (달빛 색조, 흙 색에 곱한다). 옆면은 대개 달을 등지고 있어
+ * 반구광만 받는데, 그것만으로는 단면 층이 보이지 않는다. 한밤(nightness 1)에 이 세기
+ */
+const NIGHT_FILL = { color: '#9db5e8', strength: 0.5 };
 /** 지표 색 (sRGB). 이끼·클로버는 그 아래 지표, 점토는 웅덩이 둘레 */
 const COLORS = { moss: '#43652a', clover: '#4f7a33', clay: '#6f747c' };
 /** 수분 대비: 흙 수분은 대부분 0.4~0.6이라 0.5를 중심으로 키워 색을 정한다 (voxels.ts와 같은 값) */
@@ -233,7 +233,7 @@ function createTextures(): TerrainTex {
 const linear = (hex: string) => new THREE.Color(hex);
 
 /** 흙·점토 재질: MeshStandardMaterial에 지표 색·젖음·옆면 단면을 끼워 넣는다 */
-function soilMaterial(tex: TerrainTex, cut: THREE.Vector4): THREE.MeshStandardMaterial {
+function soilMaterial(tex: TerrainTex, cut: THREE.Vector4, sideFill: THREE.Color): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     roughness: 0.95,
@@ -250,6 +250,7 @@ function soilMaterial(tex: TerrainTex, cut: THREE.Vector4): THREE.MeshStandardMa
     uClover: { value: linear(COLORS.clover) },
     uClay: { value: linear(COLORS.clay) },
     uCut: { value: cut },
+    uSideFill: { value: sideFill },
   };
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -278,6 +279,7 @@ uniform vec3 uMoss;
 uniform vec3 uClover;
 uniform vec3 uClay;
 uniform vec4 uCut;
+uniform vec3 uSideFill;
 varying vec4 vSurf;
 varying vec3 vWorldP;`,
       )
@@ -316,7 +318,12 @@ float bumpK = (1.0 - tSide) * (1.0 - 0.5 * tWet);`,
         `#include <roughnessmap_fragment>
 roughnessFactor = mix(roughnessFactor, ${WET.rough.toFixed(2)}, tWet);`,
       )
-      .replace('#include <normal_fragment_maps>', THREE.ShaderChunk.normal_fragment_maps.replace('dHdxy_fwd()', '(dHdxy_fwd() * bumpK)'));
+      .replace('#include <normal_fragment_maps>', THREE.ShaderChunk.normal_fragment_maps.replace('dHdxy_fwd()', '(dHdxy_fwd() * bumpK)'))
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+totalEmissiveRadiance += tAlb * uSideFill * tSide;`,
+      );
   };
   return mat;
 }
@@ -330,29 +337,42 @@ interface Chunk {
   /** 흙 꼭짓점마다 둘레 칸 8개 중 가장 작은 칸 번호 */
   cells: Int32Array | null;
   surf: THREE.BufferAttribute | null;
-  /** 숨긴 동안 땅이나 단면이 바뀌어 보일 때 다시 만들어야 한다 */
+  /** 땅이나 단면이 바뀌어 다시 만들어야 한다 (숨긴 동안에는 미뤄 둔다) */
   stale: boolean;
+  /** 마지막으로 보낸 요청 번호. 그보다 오래된 답은 버린다 */
+  want: number;
 }
 
 export interface TerrainStats {
   /** 보이는 청크의 꼭짓점 수 (흙, 돌) */
   soilVertices: number;
   rockVertices: number;
-  /** 마지막으로 다시 만든 청크 수와 걸린 시간 (ms, 장 계산 포함) */
+  /** 마지막으로 다시 만든 청크 수와 Worker 안에서 걸린 시간 (ms, 장 계산 포함) */
   lastChunks: number;
   lastMs: number;
-  /** 처음 만들 때 걸린 시간 (ms) */
+  /** 처음 만들 때: Worker 안에서 걸린 시간, 요청부터 화면에 붙기까지 (ms) */
   firstMs: number;
+  firstWallMs: number;
+  /** 처음 메시를 붙이는 데 메인 스레드가 쓴 시간 (ms) */
+  firstApplyMs: number;
   /** 지금까지 청크를 다시 만든 횟수 (처음 만든 것 제외) */
   rebuilds: number;
 }
 
 export interface Terrain {
-  /** 실사풍일 때만 켠다. 끄면 숨기고 아무 계산도 하지 않는다 */
+  /** 실사풍일 때만 켠다. 끄면 숨기고 아무 계산도 하지 않는다 (만들어 둔 메시는 그대로 둔다) */
   setEnabled(on: boolean): void;
-  /** 스냅샷과 단면으로 맞춘다: 땅이 바뀐 청크·단면에 붙은 청크를 다시 만들고, 수분·이끼 꼭짓점 값을 고친다 */
+  /** 처음 메시가 준비됐는지. 그 전에는 화면이 복셀 지형을 그린다 */
+  ready(): boolean;
+  /** 처음 메시가 준비되면 한 번 부른다 */
+  onReady(fn: () => void): void;
+  /** 스냅샷과 단면으로 맞춘다: 땅이 바뀐 청크·단면에 붙은 청크를 Worker에 다시 만들게 하고, 수분·이끼 꼭짓점 값을 고친다 */
   sync(snap: Snapshot, cut: CutSide | null): void;
+  /** 밤인 정도 (0~1): 옆면·단면에 달빛 색 빛을 더한다 */
+  setNight(night: number): void;
   lift: LiftFn;
+  /** 열 (x, z)의 매끄러운 지표 높이 (장면 y). 준비 전이면 NaN */
+  ground(x: number, z: number): number;
   stats(): TerrainStats;
 }
 
@@ -367,36 +387,45 @@ export function createTerrain(scene: THREE.Scene): Terrain {
   let rockMat: THREE.MeshStandardMaterial | null = null;
   /** x: 단면이 켜졌는지, y: 1이면 x축(장면 x = 0) 단면 */
   const cutUniform = new THREE.Vector4();
+  const sideFill = new THREE.Color(0, 0, 0);
+  const fillColor = new THREE.Color(NIGHT_FILL.color);
+  fillColor.multiplyScalar(NIGHT_FILL.strength / Math.max(fillColor.r, fillColor.g, fillColor.b));
 
   let enabled = false;
   /** 마지막으로 맞춘 땅 칸 (땅이 아니면 0) */
   let ground: Uint8Array | null = null;
-  let soilField: Field | null = null;
-  let rockField: Field | null = null;
   let lift: Lift | null = null;
   let builtCut: CutSide | null = null;
   /** 마지막으로 맞춘 스냅샷 (같은 스냅샷·같은 단면이면 다시 할 일이 없다) */
   let synced: Snapshot | null = null;
+  const readyFns: Array<() => void> = [];
   const chunks: Chunk[] = [];
-  for (let z0 = 0; z0 < Z; z0 += CHUNK) for (let x0 = 0; x0 < X; x0 += CHUNK) chunks.push({ x0, z0, soil: null, rock: null, cells: null, surf: null, stale: true });
-  const stats: TerrainStats = { soilVertices: 0, rockVertices: 0, lastChunks: 0, lastMs: 0, firstMs: 0, rebuilds: 0 };
+  for (let k = 0; k < CHUNK_COUNT; k++) {
+    const [x0, z0] = chunkOrigin(k);
+    chunks.push({ x0, z0, soil: null, rock: null, cells: null, surf: null, stale: true, want: 0 });
+  }
+  const stats: TerrainStats = { soilVertices: 0, rockVertices: 0, lastChunks: 0, lastMs: 0, firstMs: 0, firstWallMs: 0, firstApplyMs: 0, rebuilds: 0 };
 
-  const soilSpec = (): MeshSpec => ({ field: soilField!, iso: 0.5, res: 1, noise: null, uv: 'top', uvTile: SOIL_TILE });
-  const rockSpec = (): MeshSpec => ({
-    field: rockField!,
-    iso: ROCK_ISO,
-    res: ROCK_RES,
-    noise: (x, y, z) =>
-      (valueNoise(x * ROCK_NOISE.bigScale, y * ROCK_NOISE.bigScale, z * ROCK_NOISE.bigScale) - 0.5) * ROCK_NOISE.big +
-      (valueNoise(x * ROCK_NOISE.smallScale + 3, y * ROCK_NOISE.smallScale, z * ROCK_NOISE.smallScale) - 0.5) * ROCK_NOISE.small,
-    uv: 'box',
-    uvTile: 3,
-  });
+  // ---------- Worker ----------
+  let worker: Worker | null = null;
+  let nextId = 1;
+  let firstSent = 0;
+  const pending = new Map<number, number>();
+  function post(cells: Uint8Array | null, cut: CutSide | null, list: number[]): void {
+    worker ??= new Worker(new URL('../worker/terrain.worker.ts', import.meta.url), { type: 'module' });
+    worker.onmessage = (e: MessageEvent<TerrainBuilt>) => receive(e.data);
+    const id = nextId++;
+    for (const k of list) chunks[k].want = id;
+    pending.set(id, performance.now());
+    if (!firstSent) firstSent = performance.now();
+    const msg: TerrainBuild = { type: 'build', id, cells, cut: cut ? { nx: cut.nx, nz: cut.nz } : null, chunks: list };
+    worker.postMessage(msg, cells ? [cells.buffer as ArrayBuffer] : []);
+  }
 
   function ensureMaterials(): void {
     if (tex) return;
     tex = createTextures();
-    soilMat = soilMaterial(tex, cutUniform);
+    soilMat = soilMaterial(tex, cutUniform, sideFill);
     rockMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
       roughness: 0.82,
@@ -464,30 +493,61 @@ export function createTerrain(scene: THREE.Scene): Terrain {
     return out;
   };
 
-  function build(c: Chunk, cut: CutSide | null): void {
+  /** Worker가 만든 청크를 붙인다 */
+  function attach(c: Chunk, soil: MeshData | null, rock: MeshData | null): void {
     drop(c.soil);
     drop(c.rock);
     c.soil = c.rock = null;
     c.cells = null;
     c.surf = null;
-    c.stale = false;
-    const s = buildChunk(soilSpec(), c.x0, c.z0, cut);
-    if (s) {
-      c.soil = toMesh(s, soilMat!, null);
-      c.cells = s.cells;
-      c.surf = new THREE.BufferAttribute(new Uint8Array(s.cells.length * 4), 4, true);
+    if (soil) {
+      c.soil = toMesh(soil, soilMat!, null);
+      c.cells = soil.cells;
+      c.surf = new THREE.BufferAttribute(new Uint8Array(soil.cells.length * 4), 4, true);
       c.surf.setUsage(THREE.DynamicDrawUsage);
       c.soil.geometry.setAttribute('surf', c.surf);
       group.add(c.soil);
     }
-    const r = buildChunk(rockSpec(), c.x0, c.z0, cut);
-    if (r) {
-      c.rock = toMesh(r, rockMat!, rockColors(r));
+    if (rock) {
+      c.rock = toMesh(rock, rockMat!, rockColors(rock));
       group.add(c.rock);
     }
+    const hidden = hiddenBy(c, builtCut);
+    if (c.soil) c.soil.visible = !hidden;
+    if (c.rock) c.rock.visible = !hidden;
+    if (synced && !hidden) paint(c, synced.cells, synced.values);
   }
 
-  /** 땅 칸을 견줘 바뀐 칸 둘레의 청크를 고른다. 처음이면 모두 */
+  function receive(m: TerrainBuilt): void {
+    const sent = pending.get(m.id) ?? performance.now();
+    pending.delete(m.id);
+    const first = lift === null;
+    const t0 = performance.now();
+    if (m.lift) lift = m.lift;
+    ensureMaterials();
+    let built = 0;
+    for (const b of m.chunks) {
+      const c = chunks[b.chunk];
+      // 그 사이에 같은 청크를 다시 요청했으면 이 답은 낡았다
+      if (c.want !== m.id) continue;
+      attach(c, b.soil, b.rock);
+      built++;
+    }
+    const now = performance.now();
+    if (first) {
+      stats.firstMs = m.fieldMs + m.chunkMs;
+      stats.firstWallMs = now - firstSent;
+      stats.firstApplyMs = now - t0;
+    } else if (built) stats.rebuilds++;
+    if (built) {
+      stats.lastChunks = built;
+      stats.lastMs = first ? m.fieldMs + m.chunkMs : now - sent;
+    }
+    count();
+    if (first) for (const fn of readyFns.splice(0)) fn();
+  }
+
+  /** 땅 칸을 견줘 바뀐 칸 둘레의 청크를 고른다. 처음이면 모두. 바뀐 것이 없으면 null */
   function groundChanges(cells: Uint8Array): Set<Chunk> | null {
     const changed = new Set<Chunk>();
     const first = ground === null;
@@ -567,51 +627,49 @@ export function createTerrain(scene: THREE.Scene): Terrain {
       enabled = on;
       group.visible = on;
       synced = null;
-      if (on) ensureMaterials();
+    },
+    ready: () => lift !== null,
+    onReady(fn) {
+      if (lift) fn();
+      else readyFns.push(fn);
     },
     sync(snap, cut) {
       if (!enabled || (snap === synced && sameCut(cut, builtCut))) return;
       synced = snap;
-      const t0 = performance.now();
       const T = snap.cells;
-      const first = soilField === null;
       const dirty = groundChanges(T) ?? new Set<Chunk>();
-      if (dirty.size) {
-        soilField = blurField(T, (t) => t === Cell.SOIL || t === Cell.CLAY);
-        rockField = blurField(T, (t) => t === Cell.ROCK);
-        lift = liftTable(T, soilField, rockField, ROCK_ISO);
-      }
-      if (!sameCut(cut, builtCut)) {
+      // 땅이 바뀌었으면 칸을 복사해 보낸다 (Worker가 장을 다시 만든다)
+      const cells = dirty.size ? new Uint8Array(T) : null;
+      const cutChanged = !sameCut(cut, builtCut);
+      if (cutChanged) {
         for (const c of chunks) if (touches(c, cut) || touches(c, builtCut)) dirty.add(c);
         builtCut = cut ? { nx: cut.nx, nz: cut.nz } : null;
         cutUniform.set(cut ? 1 : 0, cut && cut.nx ? 1 : 0, 0, 0);
       }
-      let built = 0;
-      for (const c of chunks) {
+      const list: number[] = [];
+      chunks.forEach((c, k) => {
         const hidden = hiddenBy(c, cut);
         if (dirty.has(c)) c.stale = true;
         if (!hidden && c.stale) {
-          build(c, cut);
-          built++;
+          c.stale = false;
+          list.push(k);
         }
         if (c.soil) c.soil.visible = !hidden;
         if (c.rock) c.rock.visible = !hidden;
         if (!hidden) paint(c, T, snap.values);
-      }
-      if (built) {
-        const ms = performance.now() - t0;
-        if (first) stats.firstMs = ms;
-        else stats.rebuilds++;
-        stats.lastChunks = built;
-        stats.lastMs = ms;
-        count();
-      }
+      });
+      if (cells || list.length) post(cells, cut, list);
+      if (cutChanged) count();
+    },
+    setNight(night) {
+      sideFill.copy(fillColor).multiplyScalar(night);
     },
     lift(x, y, z) {
       if (!enabled || !lift) return 0;
       const c = z * X + x;
       return y > lift.top[c] ? lift.lift[c] : 0;
     },
+    ground: (x, z) => (lift ? groundHeight(lift, x, z) : NaN),
     stats: () => stats,
   };
 }
