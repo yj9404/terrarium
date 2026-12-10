@@ -34,9 +34,9 @@ const NIGHT_FROM = 0.35;
  * 실사풍 (품질 보통·높음) 빛. 해는 시뮬레이션 햇빛(daylight)이 0을 넘는 동안 동(−x)에서 서(+x)로 하늘을 가로지르고,
  * 밤에는 같은 빛이 푸른 달빛이 되어 반대편에서 다시 건너간다. 지평선 가까이에서는 세기를 0으로 줄였다가 바꿔 튀지 않게 한다.
  * - tilt: 해 길이 남쪽(+z, 기본 카메라 쪽)으로 기운 정도. minElev: 지평선에서도 이만큼은 위에서 비춘다
- * - exposure: ACES 톤 매핑 노출. hemi: 반구광 배율(지형은 환경광도 받으므로 낮춘다)
+ * - exposure: ACES 톤 매핑 노출. hemi: 반구광 배율(지형은 환경광도 받으므로 낮춘다). tint: 반구광에 하늘 색조를 섞는 정도
  */
-const REAL = { tilt: 0.42, minElev: 0.07, horizonFade: 8, exposure: 1.05, hemi: 0.62, moon: 0.75 };
+const REAL = { tilt: 0.42, minElev: 0.07, horizonFade: 8, exposure: 1.05, hemi: 0.75, moon: 0.75, tint: 0.35 };
 /** 해 색 (sRGB): 지평선 가까이 → 조금 떠오름 → 한낮. 달빛 */
 const SUN_LOW = new THREE.Color('#ffae72');
 const SUN_MID = new THREE.Color('#ffdcb8');
@@ -212,6 +212,12 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     sky.forEach((c, k) => builtSky[k].copy(c));
   }
 
+  /** out = base에 color의 색조(가장 밝은 채널을 1로 맞춘 색)를 REAL.tint만큼 섞은 것 */
+  function tint(out: THREE.Color, base: THREE.Color, color: THREE.Color): void {
+    const m = Math.max(color.r, color.g, color.b, 1e-4);
+    out.copy(base).lerp(color.multiplyScalar(1 / m), REAL.tint);
+  }
+
   /** 하루 위치 p(0~1)의 빛 방향과 낮인지. 낮은 해, 밤은 달이 각자의 길(0~1)을 건넌다 */
   function lightPath(p: number): { day: boolean; t: number } {
     const a = (((p - RISE) % 1) + 1) % 1;
@@ -233,8 +239,9 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     const warm = day ? 1 - THREE.MathUtils.smoothstep(elev, 0.15, 0.6) : 0;
     const lit = THREE.MathUtils.smoothstep(daylightNow, 0, 0.5);
     for (let k = 0; k < 3; k++) sky[k].copy(SKY_DAY[k]).lerp(SKY_WARM[k], warm).lerp(SKY_NIGHT[k], 1 - lit);
-    hemi.color.copy(sky[0]).lerp(sky[1], 0.5);
-    hemi.groundColor.copy(sky[2]);
+    // 반구광은 색조만 하늘을 따른다 (밝기는 세기로 정한다). 하늘색을 그대로 쓰면 밤·새벽에 밝기가 두 번 깎여 새까매진다
+    tint(hemi.color, hemiSky, tmp.copy(sky[0]).lerp(sky[1], 0.5));
+    tint(hemi.groundColor, hemiGround, tmp.copy(sky[2]));
   }
 
   function applyIntensity(): void {
