@@ -29,9 +29,9 @@ describe('화면 품질', () => {
     expect(m.fps).toBeCloseTo(45, 0);
   });
 
-  it('높음만 그림자·밤 발광·반사를 켜고, 도트 배율은 낮음 3 > 보통 2 > 높음 1', () => {
-    expect(PROFILES.high).toMatchObject({ shadows: true, nightGlow: true, water: 2, pixelScale: 1 });
-    expect(PROFILES.medium).toMatchObject({ shadows: false, nightGlow: false, water: 1, pixelScale: 2 });
-    expect(PROFILES.low).toMatchObject({ shadows: false, nightGlow: false, water: 0, pixelScale: 3 });
+  it('낮음은 복셀, 보통·높음은 실사풍. 높음만 그림자·밤 발광·반사를 켜고, 도트 배율은 낮음 3 > 보통 1 > 높음 끔(기기 해상도)', () => {
+    expect(PROFILES.high).toMatchObject({ realistic: true, shadows: true, nightGlow: true, water: 2, pixelScale: 0 });
+    expect(PROFILES.medium).toMatchObject({ realistic: true, shadows: false, nightGlow: false, water: 1, pixelScale: 1 });
+    expect(PROFILES.low).toMatchObject({ realistic: false, shadows: false, nightGlow: false, water: 0, pixelScale: 3 });
   });
 });
