@@ -7,6 +7,7 @@
  * 보통·높음은 실사풍(매끄러운 지형, 움직이는 해, 하늘 환경광, 유리 결로, 실사풍 물)으로 잰다. 지형 메시는 화면과 같이
  * 지형 Worker가 만들고, 다 만들어진 뒤에 재기 시작한다. 결로는 짙게(?fog=0.8 기본) 고정해 가장 무거운 때를 잰다.
  * ?lod: 이끼 LOD 비교 장면을 더한다 (보통 품질). ?view&quality=high&dl=0처럼 구경 모드에서 품질·햇빛을 고를 수 있다.
+ * ?view&cut=pond: 상자 가운데 단면(x = 0 또는 z = 0)에 가장 많이 걸린 웅덩이를 찾아 그 축으로 자르고 웅덩이로 확대한다 (물 단면 확인용).
  */
 import * as THREE from 'three';
 import { createControls } from '../render/controls';
@@ -21,7 +22,7 @@ import { BUG, FLOWER, TIME } from '../sim/params';
 import { newWorld } from '../sim/setup';
 import { step } from '../sim/step';
 import { applyTool } from '../sim/tools';
-import { Cell, type Critter, DecoKind, N, Variant, X, XZ, Z, type World, daylight, idx } from '../sim/world';
+import { Cell, type Critter, DecoKind, N, Variant, X, XZ, Y, Z, type World, daylight, idx } from '../sim/world';
 import { SNAPSHOT_INTERVAL, type Snapshot } from '../worker/protocol';
 import { noteRain, packCells, packCritters, packDeco } from '../worker/snapshot';
 
@@ -124,6 +125,42 @@ function showcase(w: World): { deco: Int32Array; at: [number, number, number] } 
     }
   }
   return { deco: Int32Array.from(list), at: [30, top(30), z] };
+}
+
+/**
+ * 상자 가운데 단면(장면 x = 0이면 칸 x 31|32 사이, z도 같다)에 걸친 고인 물 칸을 세어, 더 많이 걸린 축과
+ * 그 물의 가운데(단면 위, 수면 높이)를 돌려준다. 걸린 물이 없으면 null
+ */
+function pondOnCut(snap: Snapshot): { axis: 'x' | 'z'; at: THREE.Vector3; count: number } | null {
+  const T = snap.cells;
+  const V = snap.values;
+  let best: { axis: 'x' | 'z'; at: THREE.Vector3; count: number } | null = null;
+  const mid = Math.round(CENTER);
+  for (const axis of ['x', 'z'] as const) {
+    // 단면을 따라 칸마다 걸린 물 칸 수와 수면, 이어진 구간 중 가장 큰 것
+    let run = { count: 0, sum: 0, top: 0 };
+    let pick = run;
+    for (let k = 1; k < X - 1; k++) {
+      let n = 0;
+      for (let y = 1; y < Y; y++)
+        for (const a of [mid, mid + 1]) {
+          const i = axis === 'x' ? idx(a, y, k) : idx(k, y, a);
+          if (T[i] !== Cell.WATER || V[i] === 255) continue;
+          n++;
+          run.top = Math.max(run.top, y);
+        }
+      if (n) {
+        run.count += n;
+        run.sum += k * n;
+        if (run.count > pick.count) pick = run;
+      } else run = { count: 0, sum: 0, top: 0 };
+    }
+    const { count, sum, top } = pick;
+    if (!count || (best && best.count >= count)) continue;
+    const along = sum / count - CENTER;
+    best = { axis, count, at: axis === 'x' ? new THREE.Vector3(0, top + 0.5, along) : new THREE.Vector3(along, top + 0.5, 0) };
+  }
+  return best;
 }
 
 /** top-level await를 쓰지 않는다: 모듈 평가가 끝나지 않으면 페이지가 계속 '불러오는 중'으로 남는다 */
@@ -372,8 +409,14 @@ async function main(): Promise<void> {
     cam.zoom = Number(params.get('zoom') ?? 1);
     cam.updateProjectionMatrix();
     view.setCut(params.has('cut'));
-    log(flowers.length ? `구경 모드 · 꽃 ${flowers.length}송이` : '구경 모드');
-    if (shown) {
+    const pond = params.get('cut') === 'pond' ? pondOnCut(frames[0]) : null;
+    log(pond ? `구경 모드 · 웅덩이 단면 (${pond.axis} = 0, 물 칸 ${pond.count})` : flowers.length ? `구경 모드 · 꽃 ${flowers.length}송이` : '구경 모드');
+    if (params.get('cut') === 'pond' && !pond) log('구경 모드 · 가운데 단면에 걸린 웅덩이가 없다 (?seed를 바꿔 본다)');
+    if (pond) {
+      // 그 축이 단면이 되도록 카메라를 그 축 쪽(25° 비껴)으로 돌리고, 웅덩이 단면 가운데로 다가간다
+      view.setAzimuth(pond.axis === 'x' ? Math.PI / 2 - 0.45 : 0.45);
+      view.follow(pond.at, !params.has('zoom'));
+    } else if (shown) {
       const [fx, fy, fz] = shown.at;
       // zoom을 주면 따라가기 확대를 하지 않고 그 배율로 본다
       view.follow(new THREE.Vector3(fx - CENTER, fy, fz - CENTER), !params.has('zoom'));

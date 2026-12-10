@@ -70,6 +70,8 @@ export interface ViewControls {
   follow(p: THREE.Vector3 | null, start?: boolean): void;
   /** 캔버스를 다른 창(PiP)으로 옮겼을 때처럼 크기를 다시 맞춘다 */
   resize(): void;
+  /** 개발용(bench): 지금 중심을 기준으로 카메라를 방위각 a(라디안, +z 쪽이 0, +x 쪽이 π/2)로 바로 돌린다 */
+  setAzimuth(a: number): void;
   /** 확대할 때 다가갈 지점을 찾는 함수: 화면 좌표(client) → 장면 좌표, 못 찾으면 null */
   setAim(aim: (clientX: number, clientY: number) => THREE.Vector3 | null): void;
 }
@@ -323,6 +325,14 @@ export function createControls(
     },
     setAim(fn) {
       aim = fn;
+    },
+    setAzimuth(a) {
+      snapTarget = null;
+      const offset = camera.position.clone().sub(orbit.target);
+      const h = Math.hypot(offset.x, offset.z);
+      offset.set(Math.sin(a) * h, offset.y, Math.cos(a) * h);
+      camera.position.copy(orbit.target).add(offset);
+      orbit.update();
     },
     update() {
       stepSnap();

@@ -32,6 +32,10 @@ const LEVEL_TAU = 0.45;
 const GONE = 0.01;
 /** 꼭짓점을 이웃 열과 평균할 때 받아들이는 높이 차 (칸). 이보다 차이 나면 단이 진 것으로 본다 */
 const SMOOTH_STEP = 0.6;
+/** 실사풍: 얕은 물을 지형만큼 내리면 이웃 열 수면이 1칸 가까이 어긋난다. 이만큼까지는 이어진 수면으로 잇고 안쪽 옆면을 세우지 않는다 */
+const SMOOTH_STEP_REAL = 1.6;
+/** 실사풍: 내려 그린 수면을 이웃 물 열보다 이만큼 넘게 낮지 않게 고른다 (칸, 반복 횟수). 깊은 열 옆 얕은 열이 단을 만들지 않게 */
+const RELAX = { step: 0.5, passes: 4 };
 /** 목표 수면을 둘레 이 반경(열) 안 물 열과 평균한다 */
 const SPREAD = 2;
 /** 평균 낸 수면이 바닥보다 낮아지지 않게 두는 최소 깊이 (칸) */
@@ -65,6 +69,8 @@ const RINGS = { max: 12, speed: 1.6, life: 2.4, freq: 13, amp: 0.035 };
 const SINK = { deep: 2.5, span: 1.5 };
 /** 단면(과 실사풍 유리벽)에 세우는 물 옆면을 안쪽으로 이만큼 들인다 (지형 면과 겹쳐 깜박이지 않게 지형이 앞에 온다) */
 const CUT_INSET = 0.02;
+/** 실사풍 단면·유리벽 쪽 면의 색 깊이 (칸): 물을 옆으로 길게 꿰뚫어 보는 면이라 수심과 상관없이 이만큼 짙게 칠한다 */
+const CUT_LOOK_DEPTH = 1.5;
 /** 옆면 방향 (+x, −x, +z, −z) */
 const SIDE_DX = [1, -1, 0, 0];
 const SIDE_DZ = [0, 0, 1, -1];
@@ -341,6 +347,8 @@ export function createWater(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Wate
 
   /** 열 c 둘레(꼭짓점 (cx, cz) 를 공유하는 네 열) 중 c와 높이가 비슷한 열의 평균 수면과 깊이 */
   const corner = { h: 0, d: 0, g: 0 };
+  const smoothStep = (): number => (realistic ? SMOOTH_STEP_REAL : SMOOTH_STEP);
+
   function cornerAt(c: number, cx: number, cz: number, h0 = lv[c]): void {
     let h = 0;
     let d = 0;
@@ -351,7 +359,7 @@ export function createWater(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Wate
         const z = cz + dz;
         if (!inside(x, z)) continue;
         const k = colOf(x, z);
-        if (!active[k] || Math.abs(lv[k] - h0) >= SMOOTH_STEP) continue;
+        if (!active[k] || Math.abs(lv[k] - h0) >= smoothStep()) continue;
         h += lv[k];
         d += lv[k] - bed[k];
         n++;
@@ -456,7 +464,22 @@ export function createWater(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Wate
       const k = Math.min(1, Math.max(0, (SINK.deep - (cur[c] - bed[c])) / SINK.span));
       lv[c] += Math.min(0, gnd[c] - bed[c]) * k;
     }
-    if (realistic) markShore();
+    if (realistic) {
+      for (let pass = 0; pass < RELAX.passes; pass++)
+        for (let z = 1; z <= W; z++)
+          for (let x = 1; x <= W; x++) {
+            const c = colOf(x, z);
+            if (!active[c] || lv[c] >= cur[c]) continue;
+            for (let s = 0; s < 4; s++) {
+              const nx = x + SIDE_DX[s];
+              const nz = z + SIDE_DZ[s];
+              if (!inside(nx, nz)) continue;
+              const n = colOf(nx, nz);
+              if (active[n]) lv[c] = Math.max(lv[c], Math.min(cur[c], lv[n] - RELAX.step));
+            }
+          }
+      markShore();
+    }
     for (let c = 0; c < cols; c++) if (active[c]) need += 5;
     else if (shore[c]) need++;
     reserve(need);
@@ -503,7 +526,7 @@ export function createWater(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Wate
             if (realistic && !active[n]) continue;
             if (active[n]) {
               // 매끄럽게 이어진 이웃(꼭짓점을 같이 평균하는 높이 차)과 더 높은 이웃 쪽은 세우지 않는다
-              if (lv[c] - lv[n] < SMOOTH_STEP) continue;
+              if (lv[c] - lv[n] < smoothStep()) continue;
               bottom = Math.max(bottom, lv[n]);
             }
           }
@@ -515,7 +538,8 @@ export function createWater(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Wate
           const az = z0 + (a >> 1) - SIDE_DZ[s] * inset;
           const bx = x0 + (b & 1) - SIDE_DX[s] * inset;
           const bz = z0 + (b >> 1) - SIDE_DZ[s] * inset;
-          const depth = lv[c] - bed[c];
+          // 실사풍 얕은 물은 칸 바닥보다 내려 그려 lv − bed가 0 이하일 수 있다. 단면·벽 면은 그래도 물로 보여야 한다
+          const depth = realistic && (onCut || wall) ? CUT_LOOK_DEPTH : lv[c] - bed[c];
           v = quads * 4;
           const sx = SIDE_DX[s];
           const sz = SIDE_DZ[s];
