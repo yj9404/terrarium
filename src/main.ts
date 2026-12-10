@@ -84,6 +84,11 @@ const critters = createCritters(stage.scene, stage.clipPlanes, voxels.waterLevel
 const view = createControls(stage.renderer, canvas, stage.clipPlanes, [...stage.materials, ...voxels.materials]);
 
 let snap: Snapshot | null = null;
+// 확대하면 커서·손가락 아래 칸 윗면 쪽으로 회전 중심이 다가간다
+view.setAim((x, y) => {
+  const hit = snap ? pickCell(snap.cells, view.camera, canvas, x, y, view.cutPlane()) : null;
+  return hit ? new THREE.Vector3(hit.x - CENTER, hit.y + 0.5, hit.z - CENTER) : null;
+});
 let dirty = false;
 let lastBuild = 0;
 /** 해·달 자리에 쓰는 시각 (틱). 스냅샷 사이에도 해가 뚝뚝 끊기지 않게 받은 틱을 부드럽게 따라간다 */
