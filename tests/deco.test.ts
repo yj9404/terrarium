@@ -242,11 +242,11 @@ describe('도감 장식 개체와 변이', () => {
   });
 
   it('이름표와 일지는 변이 등급과 장식 개체, 전설 발견을 드러낸다', () => {
-    expect(tagText({ kind: Kind.BUG, variant: Variant.WHITE, fullness: 50, days: 3 })).toBe('희귀 · 흰 쥐며느리 · 배부름 50% · 3일 삶');
-    expect(tagText({ kind: Kind.BUG, variant: Variant.NONE, fullness: 50, days: 3 })).toBe('쥐며느리 · 배부름 50% · 3일 삶');
-    expect(tagText({ kind: -1, variant: 0, deco: DecoKind.FIREFLY, fullness: 0, days: 0 })).toBe('조건부 · 반딧불이');
-    expect(deathText({ kind: -1, variant: 0, deco: DecoKind.FROG })).toBe('웅덩이 개구리가 떠났습니다');
-    expect(eventText({ day: 3, kind: 'discover', ids: ['fossil'] })).toBe('전설 발견 · 돌 속 화석');
-    expect(eventText({ day: 3, kind: 'discover', ids: ['firefly'] })).toBe('새 종 발견 · 반딧불이');
+    expect(tagText({ kind: Kind.BUG, variant: Variant.WHITE, fullness: 50, days: 3 })).toBe('Rare · White Woodlouse · Fullness 50% · 3 days old');
+    expect(tagText({ kind: Kind.BUG, variant: Variant.NONE, fullness: 50, days: 3 })).toBe('Woodlouse · Fullness 50% · 3 days old');
+    expect(tagText({ kind: -1, variant: 0, deco: DecoKind.FIREFLY, fullness: 0, days: 0 })).toBe('Conditional · Firefly');
+    expect(deathText({ kind: -1, variant: 0, deco: DecoKind.FROG })).toBe('The Pond Frog has left');
+    expect(eventText({ day: 3, kind: 'discover', ids: ['fossil'] })).toBe('Legendary find · Ammonite Fossil');
+    expect(eventText({ day: 3, kind: 'discover', ids: ['firefly'] })).toBe('New species · Firefly');
   });
 });

@@ -7,26 +7,30 @@
 import { JOURNAL, TIME } from '../sim/params';
 import type { Sample } from '../sim/world';
 import type { Status } from '../worker/protocol';
+import { onLang, setText, t } from './i18n';
 import { eventText, isMajor } from './text';
 
 type Key = Exclude<keyof Sample, 'tick' | 'water'>;
 
-/** 그래프에 선으로 그리는 종. 고정 순서이고, 색은 이 순서대로 팔레트 칸을 받는다 (팔레트가 7색이라 7종까지) */
+/**
+ * 그래프에 선으로 그리는 종. 고정 순서이고, 색은 이 순서대로 팔레트 칸을 받는다 (팔레트가 7색이라 7종까지).
+ * 종 이름은 언어 설정과 상관없이 영어(도감 이름)로 고정한다
+ */
 const SERIES: ReadonlyArray<readonly [Key, string]> = [
-  ['bugs', '쥐며느리'],
-  ['snails', '달팽이'],
-  ['plants', '풀 (줄기·잎)'],
-  ['fungi', '버섯'],
-  ['worms', '지렁이'],
-  ['moss', '이끼'],
-  ['spiders', '거미'],
+  ['bugs', 'Woodlouse'],
+  ['snails', 'Snail'],
+  ['plants', 'Grass'],
+  ['fungi', 'Mushroom'],
+  ['worms', 'Earthworm'],
+  ['moss', 'Moss'],
+  ['spiders', 'Spider'],
 ];
 /** 목록에 숫자로만 보이는 종 (선이 7개를 넘으면 서로 구분되지 않아 그래프에는 넣지 않는다) */
 const LISTED: ReadonlyArray<readonly [Key, string]> = [
-  ['ferns', '고사리'],
-  ['succulents', '다육'],
-  ['clover', '클로버'],
-  ['flowers', '꽃'],
+  ['ferns', 'Fern'],
+  ['succulents', 'Succulent'],
+  ['clover', 'Clover'],
+  ['flowers', 'Flower'],
 ];
 const ROWS = [...SERIES, ...LISTED];
 const COLORS = {
@@ -57,18 +61,25 @@ export interface StatusPanel {
 
 export function createStatus(root: HTMLElement): StatusPanel {
   const pop = el('div', 'pop');
+  pop.lang = 'en';
   const fig = el('div', 'fig');
   const canvas = el('canvas');
   canvas.setAttribute('role', 'img');
-  canvas.setAttribute('aria-label', '최근 12일 개체 수 추이. 숫자는 위 목록에 있습니다');
+  canvas.dataset.tAria = 'chartAria';
+  canvas.setAttribute('aria-label', t('chartAria'));
   const tip = el('div', 'tip');
   tip.hidden = true;
   fig.append(canvas, tip);
-  const cap = el('p', 'cap', '최근 12일 추이 · 선마다 자기 최댓값 기준 · 색 표시가 없는 종은 숫자만');
+  const cap = el('p', 'cap');
+  setText(cap, 'chartCap');
   const meta = el('p', 'meta');
-  const logTitle = el('h2', undefined, '관찰 일지');
+  const logTitle = el('h2');
+  setText(logTitle, 'journal');
+  // 일지 사건 문장은 영어로 고정 (날짜 라벨만 언어를 따른다)
   const log = el('ul', 'log');
-  const local = el('p', 'cap', '상자는 이 브라우저에만 저장됩니다. 다른 기기나 브라우저에서 열면 새 상자로 시작합니다.');
+  log.lang = 'en';
+  const local = el('p', 'cap');
+  setText(local, 'localOnly');
   root.append(pop, fig, cap, meta, logTitle, log, local);
 
   // 목록 줄은 한 번 만들고 숫자만 바꾼다
@@ -159,7 +170,7 @@ export function createStatus(root: HTMLElement): StatusPanel {
     hover = j;
     const d = data[j];
     const colors = COLORS[tone()];
-    const head = el('p', 'tip-head', `${dayOf(d.tick)}일차`);
+    const head = el('p', 'tip-head', t('day', { n: dayOf(d.tick) }));
     const list = el('ul');
     SERIES.forEach(([k, name], s) => {
       const li = el('li');
@@ -184,7 +195,7 @@ export function createStatus(root: HTMLElement): StatusPanel {
   fig.addEventListener('pointerleave', hideTip);
   new ResizeObserver(draw).observe(fig);
 
-  return {
+  const panel: StatusPanel = {
     update(s) {
       last = s;
       // 하루 전 기록과 비교
@@ -197,14 +208,16 @@ export function createStatus(root: HTMLElement): StatusPanel {
           rows[i].delta.textContent = d === 0 ? '±0' : d > 0 ? `+${d}` : `−${-d}`;
         } else rows[i].delta.textContent = '';
       });
-      meta.textContent = `물 총량 ${s.now.water.toFixed(0)} · 뚜껑 ${s.lidOpen ? '열림 (습기가 빠져나갑니다)' : '닫힘 (총량이 그대로입니다)'}. 작은 숫자는 하루 전 대비 변화입니다.`;
+      meta.textContent = t('meta', { water: s.now.water.toFixed(0), lid: t(s.lidOpen ? 'lidIsOpen' : 'lidIsClosed') });
       log.replaceChildren(
         ...s.events
           .slice(-JOURNAL_SHOWN)
           .reverse()
           .map((e) => {
             const li = el('li', isMajor(e) ? 'major' : undefined);
-            li.append(el('b', undefined, `${e.day}일차`), document.createTextNode(eventText(e)));
+            const day = el('b', undefined, t('day', { n: e.day }));
+            day.lang = document.documentElement.lang;
+            li.append(day, document.createTextNode(eventText(e)));
             return li;
           }),
       );
@@ -216,4 +229,7 @@ export function createStatus(root: HTMLElement): StatusPanel {
       draw();
     },
   };
+  // 값이 들어간 문장(물 총량, 일지 날짜)은 언어를 바꾸면 다시 쓴다
+  onLang(() => last && panel.update(last));
+  return panel;
 }

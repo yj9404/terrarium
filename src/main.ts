@@ -12,12 +12,14 @@ import { DECO_ENTRY, codexEntry } from './sim/codex';
 import { Cell, Kind, type Tool, Variant, X, XZ, Z, daylight, morningTick } from './sim/world';
 import { createCodexPanel } from './ui/codex';
 import { mergeCodex, readCodex, writeCodex } from './ui/codex-store';
+import { type Lang, applyStatic, lang, onLang, setLang, setText, setTip, t } from './ui/i18n';
 import { ICONS } from './ui/icons';
 import { $, segmented, toggle } from './ui/panel';
 import { createNameTag } from './ui/nametag';
+import { createPip, pipSupported } from './ui/pip';
 import { createStatus } from './ui/status';
 import { readSave, writeSave } from './ui/storage';
-import { type Followed, TOOL_NAMES, deathText, infoText, tagText } from './ui/text';
+import { type Followed, deathText, infoText, speciesNames, tagText, toolName } from './ui/text';
 import { CRITTER_STRIDE, DECO_STRIDE, type FromWorker, type Snapshot, type ToWorker } from './worker/protocol';
 
 /** 복셀 재구성은 이 간격(ms) 이상 벌어지게 한다 */
@@ -44,11 +46,21 @@ const canvas = $<HTMLCanvasElement>('view');
 const msg = $('msg');
 const root = document.documentElement;
 
+// 메뉴 문구를 고른 언어로 채운다. 보기 설정 끝의 작은 "EN · 한"으로 바꾸고 선택은 저장된다
+applyStatic();
+const langButtons = document.querySelectorAll<HTMLButtonElement>('[data-lang]');
+function showLang(): void {
+  for (const b of langButtons) b.setAttribute('aria-pressed', String(b.dataset.lang === lang()));
+}
+showLang();
+for (const b of langButtons) b.addEventListener('click', () => setLang(b.dataset.lang as Lang));
+onLang(showLang);
+
 let worker: Worker;
 try {
   worker = new Worker(new URL('./worker/sim.worker.ts', import.meta.url), { type: 'module' });
 } catch {
-  msg.textContent = '이 브라우저에서는 백그라운드 계산(Web Worker)을 쓸 수 없습니다.';
+  setText(msg, 'noWorker');
   throw new Error('Worker unavailable');
 }
 const send = (m: ToWorker) => worker.postMessage(m);
@@ -68,6 +80,8 @@ const prefersDark = matchMedia('(prefers-color-scheme: dark)');
 const dayEl = $('day');
 const phaseEl = $('phase');
 let shownDl = -1;
+/** 상자를 PiP 창에 띄우면 그 창의 문서도 같은 하늘·톤으로 칠한다 */
+let pipRoot: HTMLElement | null = null;
 
 function phaseName(tick: number, dl: number): string {
   if (dl <= 0) return 'Night';
@@ -83,7 +97,9 @@ function applySky(tick: number): void {
   if (Math.abs(dl - shownDl) < 0.01) return;
   shownDl = dl;
   root.style.setProperty('--dl', dl.toFixed(2));
+  pipRoot?.style.setProperty('--dl', dl.toFixed(2));
   const tone = prefersDark.matches || dl < NIGHT_TONE_BELOW ? 'dark' : 'light';
+  if (pipRoot) pipRoot.dataset.tone = tone;
   if (root.dataset.tone !== tone) {
     root.dataset.tone = tone;
     status.redraw();
@@ -109,7 +125,7 @@ logToggle.addEventListener('click', () => setPanel(panel.hidden === true));
 const lid = $<HTMLButtonElement>('lid');
 function showLid(open: boolean): void {
   lid.setAttribute('aria-pressed', String(open));
-  lid.textContent = open ? '뚜껑 닫기' : '뚜껑 열기';
+  setText(lid, open ? 'lidClose' : 'lidOpen');
 }
 
 // ---------- 칸 정보 ----------
@@ -126,7 +142,7 @@ const legendPic = $<HTMLImageElement>('legend-pic');
 const legendName = $('legend-name');
 let legendTimer = 0;
 function showLegend(ids: string[]): void {
-  legendName.textContent = ids.map((id) => codexEntry(id)?.name.ko ?? id).join(', ');
+  legendName.textContent = speciesNames(ids);
   const pic = preview(ids[0]);
   if (pic) legendPic.src = pic;
   else legendPic.removeAttribute('src');
@@ -141,11 +157,11 @@ function showLegend(ids: string[]): void {
 worker.onmessage = (e: MessageEvent<FromWorker>) => {
   const m = e.data;
   if (m.type === 'info') {
-    if (m.id === infoId && m.info) showInfo(`(${m.x}, ${m.z}) 높이 ${m.y} · ${infoText(m.info)}`);
+    if (m.id === infoId && m.info) showInfo(`(${m.x}, ${m.z}) · height ${m.y} · ${infoText(m.info)}`);
     return;
   }
   if (m.type === 'tool-failed') {
-    showInfo(`${TOOL_NAMES[m.tool]} · 여기에는 놓을 수 없어요`);
+    showInfo(t('toolFailed', { tool: toolName(m.tool) }));
     return;
   }
   if (m.type === 'saved') {
@@ -153,7 +169,7 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
     return;
   }
   if (m.type === 'started') {
-    if (m.from === 'old-version') showInfo('저장 형식이 바뀌어 새 상자로 시작합니다');
+    if (m.from === 'old-version') showInfo(t('oldSave'));
     if (m.catchUp > 0) showCatchUp(0, m.catchUp, false);
     return;
   }
@@ -166,7 +182,7 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
     writeCodex(codex);
     const legends = added.filter((id) => codexEntry(id)?.grade === 'legendary');
     const others = added.filter((id) => !legends.includes(id));
-    if (others.length) showInfo(`새 종 발견 · ${others.map((id) => codexEntry(id)?.name.ko ?? id).join(', ')}`);
+    if (others.length) showInfo(`${t('newSpecies')} · ${speciesNames(others)}`);
     if (legends.length) showLegend(legends);
     if (codexPanel.hidden !== true) renderCodex();
     return;
@@ -175,7 +191,7 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
   dirty = true;
   critters.setSnapshot(m, performance.now());
   refreshFollow();
-  msg.hidden = true;
+  if (!pip.window) msg.hidden = true;
   dayEl.textContent = `Day ${Math.floor(m.tick / TIME.dayTicks) + 1}`;
   phaseEl.textContent = phaseName(m.tick, daylight(m.tick));
   if (m.status) {
@@ -188,16 +204,17 @@ const catchUpBox = $('catchup');
 const catchUpText = $('catchup-text');
 const catchUpSkip = $<HTMLButtonElement>('catchup-skip');
 catchUpSkip.addEventListener('click', () => send({ type: 'skip-catch-up' }));
+let lastCatchUp: [number, number, boolean] = [0, 0, false];
+onLang(() => showCatchUp(...lastCatchUp));
 function showCatchUp(done: number, total: number, skipping: boolean): void {
+  lastCatchUp = [done, total, skipping];
   if (done >= total) {
     catchUpBox.hidden = true;
     return;
   }
   const days = Math.max(1, Math.round(total / TIME.dayTicks));
   const pct = Math.floor((done / total) * 100);
-  catchUpText.textContent = skipping
-    ? `남은 시간을 건너뛰는 중… ${pct}%`
-    : `자리를 비운 사이 ${days}일을 빨리 감는 중… ${pct}%`;
+  catchUpText.textContent = skipping ? t('skipping', { pct }) : t('catchUp', { days, pct });
   catchUpSkip.disabled = skipping;
   catchUpSkip.hidden = skipping;
   catchUpBox.hidden = false;
@@ -226,8 +243,7 @@ const play = $<HTMLButtonElement>('play');
 let running = true;
 function showPlay(): void {
   play.innerHTML = running ? ICONS.pause : ICONS.play;
-  play.setAttribute('aria-label', running ? '일시정지' : '재생');
-  play.title = running ? '일시정지' : '재생';
+  setTip(play, running ? 'pause' : 'play');
 }
 showPlay();
 play.addEventListener('click', () => {
@@ -235,7 +251,8 @@ play.addEventListener('click', () => {
   send({ type: 'running', running });
   showPlay();
 });
-segmented($('speed'), [[1, '1×'], [3, '3×'], [6, '6×']], 1, (speed) => send({ type: 'speed', speed }));
+// 1×는 초당 TIME.ticksPerSecond틱 (하루 약 2분). 하루당 틱 수는 그대로라 빠르기만 바뀐다
+segmented($('speed'), [[1, '1×'], [3, '3×'], [10, '10×']], 1, (speed) => send({ type: 'speed', speed }));
 
 $('rl').innerHTML = ICONS.rotateLeft;
 $('rr').innerHTML = ICONS.rotateRight;
@@ -271,11 +288,17 @@ hand.addEventListener('click', () => openSub(tools.hidden ? 'tools' : null));
 
 let tool: Tool | 'look' = 'look';
 const TOOL_ORDER = ['look', 'water', 'seed', 'moss', 'bug', 'snail', 'worm', 'spider'] as const;
-segmented($('tool-list'), TOOL_ORDER.map((t) => [t, TOOL_NAMES[t]] as const), tool, (t) => {
-  tool = t;
-  hand.classList.toggle('armed', t !== 'look');
-  showInfo(t === 'look' ? '상자를 누르면 그 칸의 상태가 보입니다' : `${TOOL_NAMES[t]} · 상자를 눌러서 넣기`);
-});
+// 관찰·물방울·씨앗은 언어를 따르고, 생물·이끼는 종 이름이라 영어로 고정한다
+segmented(
+  $('tool-list'),
+  TOOL_ORDER.map((k) => [k, k === 'look' || k === 'water' || k === 'seed' ? { t: `tool.${k}` } : toolName(k)] as const),
+  tool,
+  (k) => {
+    tool = k;
+    hand.classList.toggle('armed', k !== 'look');
+    showInfo(k === 'look' ? t('lookHint') : t('toolHint', { tool: toolName(k) }));
+  },
+);
 lid.addEventListener('click', () => send({ type: 'lid', open: lid.getAttribute('aria-pressed') !== 'true' }));
 
 const reset = $<HTMLButtonElement>('reset');
@@ -283,14 +306,14 @@ let armedAt = 0;
 reset.addEventListener('click', () => {
   if (performance.now() - armedAt < RESET_CONFIRM) {
     send({ type: 'reset', seed: (Math.random() * 2 ** 32) >>> 0 });
-    reset.textContent = '처음부터';
+    setText(reset, 'reset');
     armedAt = 0;
     return;
   }
   armedAt = performance.now();
-  reset.textContent = '한 번 더 누르면 처음부터';
+  setText(reset, 'resetConfirm');
   setTimeout(() => {
-    if (performance.now() - armedAt >= RESET_CONFIRM) reset.textContent = '처음부터';
+    if (performance.now() - armedAt >= RESET_CONFIRM) setText(reset, 'reset');
   }, RESET_CONFIRM);
 });
 
@@ -361,6 +384,9 @@ function setCodex(open: boolean): void {
   renderCodex();
 }
 codexButton.addEventListener('click', () => setCodex(codexPanel.hidden === true));
+onLang(() => {
+  if (codexPanel.hidden !== true) renderCodex();
+});
 
 // ---------- 따라가기 (SPEC-v2 3절): 개체 id로 쫓는다 ----------
 const tag = createNameTag(document.body);
@@ -412,6 +438,8 @@ function followFrame(): void {
   if (focusAt) view.follow(focusAt);
   if (followId === null || !critters.locate(followId, followAt)) return;
   view.follow(followAt);
+  // 이름표는 원래 창에 있어 PiP 창의 상자 위에는 붙일 수 없다
+  if (pip.window) return tag.hide();
   tagAt.copy(followAt).setY(followAt.y + TAG_LIFT).project(view.camera);
   if (tagAt.z < -1 || tagAt.z > 1) return tag.hide();
   const r = canvas.getBoundingClientRect();
@@ -454,18 +482,66 @@ canvas.addEventListener('pointermove', (e) => {
   const hit = cellAt(e.clientX, e.clientY);
   if (hit) ask(hit.x, hit.y, hit.z);
 });
-segmented<Projection>($('cam'), [['iso', '등각'], ['persp', '원근']], 'iso', (p) => {
+segmented<Projection>($('cam'), [['iso', { t: 'iso' }], ['persp', { t: 'persp' }]], 'iso', (p) => {
   view.setProjection(p);
   dirty = true;
 });
-segmented<PixelScale>($('px'), [[0, '끔'], [2, '2'], [3, '3'], [4, '4']], 2, (s) => view.setPixelScale(s));
+segmented<PixelScale>($('px'), [[0, { t: 'off' }], [2, '2'], [3, '3'], [4, '4']], 2, (s) => view.setPixelScale(s));
+
+// ---------- 상자만 따로 띄우기 (Document Picture-in-Picture). 지원하지 않는 브라우저에서는 버튼을 숨긴다 ----------
+const pipButton = $<HTMLButtonElement>('pip');
+pipButton.innerHTML = ICONS.pip;
+/** 그리기 루프가 도는 창. 원래 창이 가려지면 그 창의 requestAnimationFrame이 멈추므로 PiP 창의 것으로 돌린다 */
+let loopWin: Window = window;
+const pip = createPip(canvas, {
+  enter(win) {
+    pipRoot = win.document.documentElement;
+    pipRoot.lang = lang();
+    shownDl = -1;
+    win.addEventListener('resize', () => view.resize());
+    view.resize();
+    loopWin = win;
+    schedule();
+    pipButton.setAttribute('aria-pressed', 'true');
+    setTip(pipButton, 'pipClose');
+    setText(msg, 'pipAway');
+    msg.hidden = false;
+  },
+  leave() {
+    pipRoot = null;
+    shownDl = -1;
+    view.resize();
+    loopWin = window;
+    schedule();
+    pipButton.setAttribute('aria-pressed', 'false');
+    setTip(pipButton, 'pipOpen');
+    // 아직 첫 스냅샷 전이면 시작 안내로 되돌린다
+    setText(msg, 'loading');
+    msg.hidden = snap !== null;
+  },
+});
+pipButton.hidden = !pipSupported();
+pipButton.addEventListener('click', () => {
+  if (pip.window) pip.close();
+  else pip.open().catch(() => (pipButton.hidden = true));
+});
 
 // ---------- 그리기 ----------
 const perf = $('perf');
 let frames = 0;
 let fpsSince = performance.now();
 
-function frame(now: number): void {
+function schedule(): void {
+  const w = loopWin;
+  // 창을 바꾸기 전에 걸어 둔 호출은 버린다 (두 루프가 함께 돌지 않게)
+  w.requestAnimationFrame(() => {
+    if (w === loopWin) frame();
+  });
+}
+
+function frame(): void {
+  // 창마다 시간 기준이 달라 requestAnimationFrame이 주는 시각 대신 이 창의 시계를 쓴다
+  const now = performance.now();
   voxels.update(now);
   critters.update(now);
   followFrame();
@@ -482,10 +558,10 @@ function frame(now: number): void {
   frames++;
   if (now - fpsSince > 1000) {
     const fps = (frames * 1000) / (now - fpsSince);
-    perf.textContent = `${fps.toFixed(0)} fps · ${(snap?.tps ?? 0).toFixed(1)} 틱/초`;
+    perf.textContent = `${fps.toFixed(0)} fps · ${(snap?.tps ?? 0).toFixed(1)} tps`;
     frames = 0;
     fpsSince = now;
   }
-  requestAnimationFrame(frame);
+  schedule();
 }
-requestAnimationFrame(frame);
+schedule();

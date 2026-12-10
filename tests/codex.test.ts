@@ -9,7 +9,7 @@ describe('도감', () => {
   it('항목 id는 겹치지 않고, 기본 등급은 모두 판정할 수 있다', () => {
     expect(new Set(CODEX.map((e) => e.id)).size).toBe(CODEX.length);
     for (const e of CODEX.filter((x) => x.grade === 'basic')) expect(e.count).toBeTypeOf('function');
-    for (const e of CODEX) expect(e.name.ko && e.name.en && e.hint).toBeTruthy();
+    for (const e of CODEX) expect(e.name.ko && e.name.en && e.hint.ko && e.hint.en).toBeTruthy();
   });
 
   it('상자 안에 있는 것을 처음 보면 발견으로 일지에 남기고, 이미 아는 것은 다시 남기지 않는다', () => {
@@ -23,7 +23,7 @@ describe('도감', () => {
     // 함께 발견한 것은 한 사건으로 묶는다
     const ev = w.journal.events.filter((e) => e.kind === 'discover');
     expect(ev.length).toBe(1);
-    expect(eventText(ev[0])).toMatch(/^새 종 발견 · .*쥐며느리/);
+    expect(eventText(ev[0])).toMatch(/^New species · .*Woodlouse/);
     expect(watch.max.bug).toBe(w.critters.bugs.length);
     // 같은 기록을 다시 보면 새로 발견한 것도 늘어난 최대 수도 없다
     expect(observe(w, sample(w), watch)).toEqual({ found: [], raised: false });

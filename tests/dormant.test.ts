@@ -46,7 +46,7 @@ describe('휴면 알', () => {
     for (const v of w.critters.worms) expect(w.type[idx(v.x, v.y, v.z)]).toBe(Cell.SOIL);
     expect(w.counters.hatched.bugs).toBe(1);
     const e = w.journal.events.find((x) => x.kind === 'hatch' && x.what === 'bugs')!;
-    expect(eventText(e)).toBe('흙 속 알에서 쥐며느리가 깨어났습니다');
+    expect(eventText(e)).toBe('A woodlouse hatched from an egg in the soil');
     expect(w.critters.dormant.bugs).toBe(-1);
   });
 

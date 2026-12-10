@@ -277,6 +277,30 @@ button.corner {
   pointer-events: none;
 }
 
+/* 사이트 링크와 연락처: 성능 표시 맞은편 아래 구석, 독보다 아래에 작게 */
+.site {
+  position: fixed;
+  bottom: max(1px, env(safe-area-inset-bottom));
+  right: max(10px, env(safe-area-inset-right));
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--mute);
+  opacity: 0.7;
+  transition: color var(--ease);
+}
+.site a {
+  color: inherit;
+  text-decoration: none;
+}
+.site a:hover,
+.site a:focus-visible {
+  text-decoration: underline;
+}
+.site a:focus-visible {
+  outline: 2px solid var(--moss);
+  outline-offset: 1px;
+}
+
 /* 시작·따라잡기 안내: 상자 위에 겹쳐도 읽히게 유리 배경을 깐다 */
 .msg {
   position: fixed;
@@ -435,6 +459,22 @@ button.corner {
   color: var(--mute);
   padding: 0 4px 0 6px;
 }
+/* 언어 전환 "EN · 한": 보기 설정 끝에 작은 글씨로. 고른 쪽만 진하게 하고 칠하지 않는다 */
+.lang {
+  font-size: 12px;
+  color: var(--mute);
+}
+.lang button {
+  min-width: 28px;
+  padding: 0 4px;
+  font-size: 12px;
+  color: var(--mute);
+}
+.lang button[aria-pressed='true'] {
+  background: transparent;
+  color: var(--ink);
+  font-weight: 700;
+}
 
 button {
   font: inherit;
@@ -456,6 +496,10 @@ button {
 }
 button.icon {
   padding: 0;
+}
+/* display를 정해 두었으니 hidden 속성이 먹도록 따로 적는다 (PiP 버튼은 지원하는 브라우저에서만 보인다) */
+button[hidden] {
+  display: none;
 }
 button:hover {
   background: var(--hover);

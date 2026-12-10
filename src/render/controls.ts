@@ -56,6 +56,8 @@ export interface ViewControls {
    * null이면 그만 따라간다 (카메라는 그 자리에 둔다). start는 새 개체를 따라가기 시작할 때 true
    */
   follow(p: THREE.Vector3 | null, start?: boolean): void;
+  /** 캔버스를 다른 창(PiP)으로 옮겼을 때처럼 크기를 다시 맞춘다 */
+  resize(): void;
 }
 
 export function createControls(
@@ -107,7 +109,8 @@ export function createControls(
     const h = container.clientHeight;
     if (!w || !h) return;
     if (pixelScale === 0) {
-      renderer.setPixelRatio(Math.min(MAX_DEVICE_RATIO, window.devicePixelRatio || 1));
+      // PiP 창으로 옮겨 가 있으면 그 창의 배율을 쓴다
+      renderer.setPixelRatio(Math.min(MAX_DEVICE_RATIO, (canvas.ownerDocument.defaultView ?? window).devicePixelRatio || 1));
       renderer.setSize(w, h, false);
     } else {
       renderer.setPixelRatio(1);
@@ -206,6 +209,7 @@ export function createControls(
       pixelScale = s;
       resize();
     },
+    resize,
     snap(dir) {
       // 연속으로 누르면 진행 중인 목표에서 이어서 돈다
       const from = snapTarget ?? SNAP_BASE + Math.round((orbit.getAzimuthalAngle() - SNAP_BASE) / QUARTER) * QUARTER;

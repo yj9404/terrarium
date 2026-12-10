@@ -15,7 +15,7 @@ npm install
 npm run dev          # http://localhost:5173
 ```
 
-같은 Wi-Fi의 휴대폰에서 보려면 `npm run dev -- --host`로 띄우고 터미널에 나온 `Network:` 주소로 접속합니다. 화면 왼쪽 아래에 fps와 실제 초당 틱 수가 나옵니다(1× 기준 목표 15틱/초, 50fps 이상).
+같은 Wi-Fi의 휴대폰에서 보려면 `npm run dev -- --host`로 띄우고 터미널에 나온 `Network:` 주소로 접속합니다. 화면 왼쪽 아래에 fps와 실제 초당 틱 수가 나옵니다(1× 기준 5틱/초, 50fps 이상).
 
 저장은 그 브라우저의 localStorage(가득 차면 IndexedDB)에만 남습니다. 처음부터 다시 하려면 화면의 "보기 설정 → 처음부터"를 누릅니다.
 

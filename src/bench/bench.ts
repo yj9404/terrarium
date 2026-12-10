@@ -23,7 +23,7 @@ const SEED = Number(params.get('seed') ?? 1);
 const FLOWERS = Number(params.get('flowers') ?? 0);
 /** ?deco: 상자 가운데에 장식 개체와 변이를 한 줄로 늘어놓는다 (모델 눈 확인용) */
 const DECO = params.has('deco');
-/** 반복 재생할 스냅샷 수와 스냅샷 사이 틱 수 (1× 속도 15틱/초 × 140ms ≈ 2틱) */
+/** 반복 재생할 스냅샷 수와 스냅샷 사이 틱 수 (3× 속도: 5틱/초 × 3 × 140ms ≈ 2틱) */
 const FRAMES = 30;
 const TICKS_PER_FRAME = 2;
 /** 탭이 가려져도 rAF에 기대지 않도록 시간을 직접 진행한다: 프레임마다 1/60초 */

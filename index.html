@@ -1,62 +1,74 @@
 <!doctype html>
-<html lang="ko" data-tone="light">
+<html lang="en" data-tone="light">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
     <meta name="theme-color" content="#dfe8e0" />
     <title>Glass Terrarium</title>
+    <link rel="icon" href="/favicon.ico" sizes="32x32" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
   </head>
   <body>
-    <canvas id="view" aria-label="유리 상자 속 생태계. 끌어서 돌리고 확대할 수 있습니다"></canvas>
+    <!-- 글자는 src/ui/i18n.ts가 data-t* 키로 채운다. 여기 적힌 영어는 스크립트가 돌기 전의 자리 표시 -->
+    <canvas id="view" data-t-aria="canvas" aria-label="An ecosystem in a glass box"></canvas>
 
     <header class="clock" lang="en" aria-live="polite">
       <span class="name">Glass Terrarium</span>
       <span class="day"><b id="day">Day 1</b><span class="dot" aria-hidden="true">·</span><span id="phase">Morning</span></span>
     </header>
 
-    <button type="button" class="icon corner" id="log-toggle" aria-expanded="false" aria-controls="panel" aria-label="현황과 관찰 일지" title="현황과 관찰 일지"></button>
-    <aside class="panel" id="panel" aria-label="현황과 관찰 일지" hidden></aside>
-    <aside class="panel codex" id="codex-panel" aria-label="도감" hidden></aside>
+    <button type="button" class="icon corner" id="log-toggle" aria-expanded="false" aria-controls="panel" data-t-tip="panels"></button>
+    <aside class="panel" id="panel" data-t-aria="panels" hidden></aside>
+    <aside class="panel codex" id="codex-panel" data-t-aria="codex" hidden></aside>
 
     <p class="perf" id="perf" aria-hidden="true"></p>
-    <p class="msg" id="msg">흙을 고르는 중…</p>
+    <footer class="site" lang="en">
+      <a href="https://0jin.app" target="_blank" rel="noopener">0jin.app</a><span aria-hidden="true"> · </span><a href="mailto:contact@0jin.app">contact@0jin.app</a>
+    </footer>
+    <p class="msg" id="msg" data-t="loading">Preparing the soil…</p>
 
     <div class="dock-wrap">
       <div class="dock catchup" id="catchup" hidden>
         <span class="catchup-text" id="catchup-text"></span>
-        <button type="button" id="catchup-skip">건너뛰기</button>
+        <button type="button" id="catchup-skip" data-t="skip">Skip</button>
       </div>
       <p class="hint" id="hint">
-        <span class="mouse">끌어서 돌리기 · 휠로 확대 · 오른쪽 버튼으로 옮기기</span>
-        <span class="touch">끌어서 돌리기 · 두 손가락으로 확대·옮기기</span>
+        <span class="mouse" data-t="hintMouse"></span>
+        <span class="touch" data-t="hintTouch"></span>
       </p>
-      <p class="info" id="info" aria-live="polite" hidden></p>
+      <p class="info" id="info" lang="en" aria-live="polite" hidden></p>
       <div class="legend" id="legend" role="status" aria-live="assertive" hidden>
         <img class="legend-pic" id="legend-pic" alt="" />
-        <span class="legend-kicker">전설 발견</span>
-        <strong class="legend-name" id="legend-name"></strong>
+        <span class="legend-kicker" data-t="legendFound"></span>
+        <strong class="legend-name" id="legend-name" lang="en"></strong>
       </div>
       <div class="dock sub" id="settings" hidden>
-        <div class="grp"><span class="lab">시점</span><div class="seg" id="cam"></div></div>
-        <div class="grp"><span class="lab">도트</span><div class="seg" id="px"></div></div>
-        <div class="grp"><button type="button" id="reset">처음부터</button></div>
+        <div class="grp"><span class="lab" data-t="view"></span><div class="seg" id="cam"></div></div>
+        <div class="grp"><span class="lab" data-t="pixels"></span><div class="seg" id="px"></div></div>
+        <div class="grp"><button type="button" id="reset" data-t="reset"></button></div>
+        <div class="grp lang" role="group" data-t-aria="language">
+          <button type="button" data-lang="en" lang="en">EN</button><span aria-hidden="true">·</span><button type="button" data-lang="ko" lang="ko">한</button>
+        </div>
       </div>
       <div class="dock sub" id="tools" hidden>
-        <div class="seg wrap" id="tool-list" aria-label="상자를 눌러서 넣기"></div>
+        <div class="seg wrap" id="tool-list" data-t-aria="toolList"></div>
         <span class="sep" aria-hidden="true"></span>
-        <button type="button" id="lid" aria-pressed="false">뚜껑 열기</button>
+        <button type="button" id="lid" aria-pressed="false" data-t="lidOpen"></button>
       </div>
-      <nav class="dock" aria-label="조작">
-        <button type="button" class="icon" id="play" aria-label="일시정지"></button>
-        <div class="seg" id="speed" aria-label="속도"></div>
+      <nav class="dock" data-t-aria="controls">
+        <button type="button" class="icon" id="play"></button>
+        <div class="seg" id="speed" data-t-aria="speed"></div>
         <span class="sep" aria-hidden="true"></span>
-        <button type="button" class="icon" id="rl" aria-label="왼쪽으로 90도 돌리기" title="왼쪽으로 90°"></button>
-        <button type="button" class="icon" id="rr" aria-label="오른쪽으로 90도 돌리기" title="오른쪽으로 90°"></button>
-        <button type="button" class="icon" id="cut" aria-pressed="false" aria-label="단면 보기" title="단면 보기"></button>
+        <button type="button" class="icon" id="rl" data-t-tip="rotateLeft"></button>
+        <button type="button" class="icon" id="rr" data-t-tip="rotateRight"></button>
+        <button type="button" class="icon" id="cut" aria-pressed="false" data-t-tip="cut"></button>
+        <button type="button" class="icon" id="pip" aria-pressed="false" data-t-tip="pipOpen" hidden></button>
         <span class="sep" aria-hidden="true"></span>
- <button type="button" class="icon" id="codex" aria-expanded="false" aria-controls="codex-panel" aria-label="도감" title="도감"></button>
-        <button type="button" class="icon" id="hand" aria-expanded="false" aria-controls="tools" aria-label="개입 도구" title="개입 도구"></button>
-        <button type="button" class="icon" id="more" aria-expanded="false" aria-controls="settings" aria-label="보기 설정" title="보기 설정"></button>
+        <button type="button" class="icon" id="codex" aria-expanded="false" aria-controls="codex-panel" data-t-tip="codex"></button>
+        <button type="button" class="icon" id="hand" aria-expanded="false" aria-controls="tools" data-t-tip="tools"></button>
+        <button type="button" class="icon" id="more" aria-expanded="false" aria-controls="settings" data-t-tip="settings"></button>
       </nav>
     </div>
     <script type="module" src="/src/main.ts"></script>

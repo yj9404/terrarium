@@ -7,8 +7,8 @@
 export const TIME = {
   /** 하루 틱 수 */
   dayTicks: 600,
-  /** 1× 속도의 초당 틱 수 */
-  ticksPerSecond: 15,
+  /** 1× 속도의 초당 틱 수 (하루 600틱 ÷ 5 = 2분). 화면 쪽 빠르기만 정하고 규칙·밸런스에는 쓰이지 않는다 */
+  ticksPerSecond: 5,
   /** daylight = clamp((sin(2π·t/DAY) + offset) × gain, 0, 1) */
   daylightOffset: 0.3,
   daylightGain: 1.2,

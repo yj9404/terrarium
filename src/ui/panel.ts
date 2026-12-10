@@ -1,4 +1,5 @@
 /** 버튼 몇 개 수준의 UI라 프레임워크 없이 DOM을 직접 다룬다 */
+import { type Key, setText } from './i18n';
 
 export const $ = <T extends HTMLElement = HTMLElement>(id: string): T => {
   const el = document.getElementById(id);
@@ -6,10 +7,10 @@ export const $ = <T extends HTMLElement = HTMLElement>(id: string): T => {
   return el as T;
 };
 
-/** 하나만 눌린 상태가 되는 버튼 묶음 */
+/** 하나만 눌린 상태가 되는 버튼 묶음. 글자 대신 문구 키를 주면 언어를 바꿀 때 따라 바뀐다 */
 export function segmented<V extends string | number>(
   el: HTMLElement,
-  items: ReadonlyArray<readonly [V, string]>,
+  items: ReadonlyArray<readonly [V, string | { t: Key }]>,
   current: V,
   onChange: (v: V) => void,
 ): void {
@@ -17,7 +18,8 @@ export function segmented<V extends string | number>(
     ...items.map(([v, label]) => {
       const b = document.createElement('button');
       b.type = 'button';
-      b.textContent = label;
+      if (typeof label === 'string') b.textContent = label;
+      else setText(b, label.t);
       b.setAttribute('aria-pressed', String(v === current));
       b.addEventListener('click', () => {
         for (const c of el.children) c.setAttribute('aria-pressed', String(c === b));
