@@ -16,6 +16,9 @@ export class Instances {
   private c: Float32Array | null = null;
   private a: Float32Array | null = null;
   private aoAttr: THREE.InstancedBufferAttribute | null = null;
+  /** 그림자 맵(품질 높음)에서 드리우는지·받는지. 버퍼를 늘려 메시를 새로 만들어도 이어진다 */
+  private cast = false;
+  private receive = false;
 
   constructor(
     private readonly scene: THREE.Object3D,
@@ -47,8 +50,17 @@ export class Instances {
       this.geometry.setAttribute('aoPack', this.aoAttr);
     }
     this.m = mesh.instanceMatrix.array as Float32Array;
+    mesh.castShadow = this.cast;
+    mesh.receiveShadow = this.receive;
     this.scene.add(mesh);
     return mesh;
+  }
+
+  /** 그림자를 드리우는지·받는지 정한다 (켜는 것은 렌더러의 그림자 맵이 켜졌을 때만 효과가 있다) */
+  shadow(cast: boolean, receive: boolean): this {
+    this.cast = this.mesh.castShadow = cast;
+    this.receive = this.mesh.receiveShadow = receive;
+    return this;
   }
 
   private grow(): void {

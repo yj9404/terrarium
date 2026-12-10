@@ -5,14 +5,15 @@ import { createControls, type PixelScale, type Projection } from './render/contr
 import { createCritters } from './render/critters';
 import { pickCell } from './render/pick';
 import { preview } from './render/preview';
-import { CENTER, createStage } from './render/scene';
+import { AUTO_MEASURE_MS, AUTO_WATCH_MS, FpsMeter, PROFILES, type Quality, type QualityChoice, fpsOk, pickByFps, stepDown } from './render/quality';
+import { CENTER, createStage, nightness } from './render/scene';
 import { createVoxels } from './render/voxels';
 import { TIME } from './sim/params';
 import { DECO_ENTRY, codexEntry } from './sim/codex';
 import { Cell, Kind, type Tool, Variant, X, XZ, Z, daylight, morningTick } from './sim/world';
 import { createCodexPanel } from './ui/codex';
 import { mergeCodex, readCodex, writeCodex } from './ui/codex-store';
-import { type Lang, applyStatic, lang, onLang, setLang, setText, setTip, t } from './ui/i18n';
+import { type Key, type Lang, applyStatic, lang, onLang, setLang, setText, setTip, t } from './ui/i18n';
 import { ICONS } from './ui/icons';
 import { $, segmented, toggle } from './ui/panel';
 import { createNameTag } from './ui/nametag';
@@ -41,6 +42,8 @@ const RESET_CONFIRM = 3000;
 const TAG_LIFT = 1.2;
 /** 이 폭 이상이면 현황 패널을 처음부터 펼쳐 둔다 */
 const PANEL_OPEN_MIN_WIDTH = 1000;
+/** 품질 선택을 저장하는 키 (상자 저장과 따로) */
+const QUALITY_KEY = 'terrarium.quality';
 
 const canvas = $<HTMLCanvasElement>('view');
 const msg = $('msg');
@@ -94,6 +97,8 @@ function phaseName(tick: number, dl: number): string {
 function applySky(tick: number): void {
   const dl = daylight(tick);
   stage.setDaylight(dl);
+  voxels.setDaylight(dl, nightness(dl));
+  critters.setNight(nightness(dl));
   if (Math.abs(dl - shownDl) < 0.01) return;
   shownDl = dl;
   root.style.setProperty('--dl', dl.toFixed(2));
@@ -170,7 +175,11 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
   }
   if (m.type === 'started') {
     if (m.from === 'old-version') showInfo(t('oldSave'));
-    if (m.catchUp > 0) showCatchUp(0, m.catchUp, false);
+    if (m.catchUp > 0) {
+      // 바로 뒤에 오는 스냅샷이 따라잡기 전 상태다
+      wantBefore = true;
+      showCatchUp(0, m.catchUp, false);
+    }
     return;
   }
   if (m.type === 'catch-up') {
@@ -187,6 +196,15 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
     if (codexPanel.hidden !== true) renderCodex();
     return;
   }
+  if (wantBefore) {
+    beforeCatchUp = m;
+    wantBefore = false;
+  }
+  // 빨리 끝내는 동안에는 따라잡기 전 상태를 그대로 둔다 (끝나면 새 상태가 온다)
+  if (finishing) return;
+  showSnapshot(m);
+};
+function showSnapshot(m: Snapshot): void {
   snap = m;
   dirty = true;
   critters.setSnapshot(m, performance.now());
@@ -198,20 +216,39 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
     status.update(m.status);
     showLid(m.status.lidOpen);
   }
-};
-// ---------- 따라잡기: 빨리 감기로 보여 주고, 건너뛰면 화면 갱신 없이 끝낸다 ----------
+}
+// ---------- 따라잡기: 빨리 감기로 보여 준다. "빨리 끝내기"를 누르면 남은 시간을 화면 갱신 없이 최대 속도로 돌리고,
+// 그동안 화면은 따라잡기 전 상태로 돌려 둬 돌려 보고 확대해 볼 수 있게 한다. 진행률은 작은 표시로 줄인다 ----------
 const catchUpBox = $('catchup');
 const catchUpText = $('catchup-text');
 const catchUpSkip = $<HTMLButtonElement>('catchup-skip');
-catchUpSkip.addEventListener('click', () => send({ type: 'skip-catch-up' }));
+/** 따라잡기 전 상태: started 바로 뒤에 오는 스냅샷 */
+let beforeCatchUp: Snapshot | null = null;
+let wantBefore = false;
+/** 빨리 끝내는 중이면 Worker가 보내는 스냅샷을 그리지 않는다 */
+let finishing = false;
+catchUpSkip.addEventListener('click', () => {
+  send({ type: 'skip-catch-up' });
+  finishing = true;
+  if (beforeCatchUp) {
+    // 따라가던 개체는 따라잡기 전 상태에 없을 수 있어 놓는다
+    stopFollow();
+    showSnapshot(beforeCatchUp);
+  }
+  showCatchUp(lastCatchUp[0], lastCatchUp[1], true);
+});
 let lastCatchUp: [number, number, boolean] = [0, 0, false];
 onLang(() => showCatchUp(...lastCatchUp));
 function showCatchUp(done: number, total: number, skipping: boolean): void {
   lastCatchUp = [done, total, skipping];
   if (done >= total) {
     catchUpBox.hidden = true;
+    catchUpBox.classList.remove('mini');
+    finishing = false;
+    beforeCatchUp = null;
     return;
   }
+  catchUpBox.classList.toggle('mini', skipping);
   const days = Math.max(1, Math.round(total / TIME.dayTicks));
   const pct = Math.floor((done / total) * 100);
   catchUpText.textContent = skipping ? t('skipping', { pct }) : t('catchUp', { days, pct });
@@ -486,7 +523,92 @@ segmented<Projection>($('cam'), [['iso', { t: 'iso' }], ['persp', { t: 'persp' }
   view.setProjection(p);
   dirty = true;
 });
-segmented<PixelScale>($('px'), [[0, { t: 'off' }], [2, '2'], [3, '3'], [4, '4']], 2, (s) => view.setPixelScale(s));
+
+// ---------- 품질 (낮음·보통·높음·자동). 자동은 보통으로 처음 10초 fps를 재서 고르고, 그 뒤로는 5초 평균이 45 아래면
+// 한 단계 내린다 (다시 올리지 않는다). 직접 고르면 자동 조정은 멈춘다 ----------
+const QUALITY_NAME: Record<Quality, Key> = { low: 'qLow', medium: 'qMedium', high: 'qHigh' };
+function readQuality(): QualityChoice {
+  try {
+    const v = localStorage.getItem(QUALITY_KEY);
+    if (v === 'low' || v === 'medium' || v === 'high' || v === 'auto') return v;
+  } catch {
+    // 저장소를 못 쓰면 자동으로
+  }
+  return 'auto';
+}
+let qualityChoice = readQuality();
+let quality: Quality = qualityChoice === 'auto' ? 'medium' : qualityChoice;
+/** 자동: 처음 재는 중(measure), 고른 뒤 지켜보는 중(watch). 자동이 아니면 null */
+let autoPhase: 'measure' | 'watch' | null = qualityChoice === 'auto' ? 'measure' : null;
+let autoMeter = new FpsMeter();
+/** 개발용 표시: 자동이 마지막으로 바꾼 일 */
+let autoNote = '';
+
+/** 도트 배율 버튼. 품질을 바꾸면 그 품질의 기본값으로 다시 그린다 (그 뒤 사용자가 따로 고를 수 있다) */
+function showPixels(s: PixelScale): void {
+  segmented<PixelScale>($('px'), [[0, { t: 'off' }], [1, '1'], [2, '2'], [3, '3'], [4, '4']], s, (v) => view.setPixelScale(v));
+  view.setPixelScale(s);
+}
+function applyQuality(q: Quality): void {
+  quality = q;
+  const p = PROFILES[q];
+  stage.setQuality(p);
+  voxels.setQuality(p);
+  critters.setQuality(p);
+  showPixels(p.pixelScale);
+}
+function showQuality(): void {
+  const auto = autoPhase === 'measure' ? { t: 'qAuto' as const } : t('qAutoPicked', { q: t(QUALITY_NAME[quality]) });
+  segmented<QualityChoice>(
+    $('quality'),
+    [['low', { t: 'qLow' }], ['medium', { t: 'qMedium' }], ['high', { t: 'qHigh' }], ['auto', qualityChoice === 'auto' ? auto : { t: 'qAuto' }]],
+    qualityChoice,
+    (v) => {
+      qualityChoice = v;
+      try {
+        localStorage.setItem(QUALITY_KEY, v);
+      } catch {
+        // 저장하지 못해도 이번에는 바꾼다
+      }
+      autoPhase = v === 'auto' ? 'measure' : null;
+      autoMeter = new FpsMeter();
+      autoNote = '';
+      applyQuality(v === 'auto' ? 'medium' : v);
+      showQuality();
+    },
+  );
+}
+/** 자동: 상자를 그리기 시작한 뒤의 프레임만 잰다. 품질을 바꾸면 측정을 새로 시작한다 (셰이더 컴파일로 생긴 긴 프레임은 FpsMeter가 뺀다) */
+function stepAuto(now: number): void {
+  if (!autoPhase || !snap) return;
+  autoMeter.frame(now);
+  if (autoPhase === 'measure') {
+    if (autoMeter.elapsed < AUTO_MEASURE_MS) return;
+    const q = pickByFps(autoMeter.fps);
+    autoNote = `picked ${q} at ${autoMeter.fps.toFixed(0)}fps`;
+    applyQuality(q);
+    autoPhase = 'watch';
+    autoMeter = new FpsMeter();
+    showQuality();
+    return;
+  }
+  if (autoMeter.elapsed < AUTO_WATCH_MS) return;
+  const fps = autoMeter.fps;
+  autoMeter = new FpsMeter();
+  if (fpsOk(fps) || quality === 'low') return;
+  autoNote = `${quality}→${stepDown(quality)} at ${fps.toFixed(0)}fps`;
+  applyQuality(stepDown(quality));
+  showQuality();
+}
+/** 개발용 표시의 품질 부분: 단계, 자동이면 재는 중·지켜보는 중과 마지막으로 바꾼 일 */
+function qualityLine(): string {
+  if (!autoPhase) return `${quality} · manual`;
+  const state = autoPhase === 'measure' ? `auto measuring ${Math.floor(autoMeter.elapsed / 1000)}/${AUTO_MEASURE_MS / 1000}s` : 'auto watching';
+  return `${quality} · ${state}${autoNote ? ` · ${autoNote}` : ''}`;
+}
+applyQuality(quality);
+showQuality();
+onLang(showQuality);
 
 // ---------- 상자만 따로 띄우기 (Document Picture-in-Picture). 지원하지 않는 브라우저에서는 버튼을 숨긴다 ----------
 const pipButton = $<HTMLButtonElement>('pip');
@@ -553,12 +675,13 @@ function frame(): void {
     lastBuild = now;
   }
   if (snap) applySky(snap.tick);
-  stage.renderer.render(stage.scene, view.camera);
+  stage.render(view.camera);
+  stepAuto(now);
 
   frames++;
   if (now - fpsSince > 1000) {
     const fps = (frames * 1000) / (now - fpsSince);
-    perf.textContent = `${fps.toFixed(0)} fps · ${(snap?.tps ?? 0).toFixed(1)} tps`;
+    perf.textContent = `${fps.toFixed(0)} fps · ${(snap?.tps ?? 0).toFixed(1)} tps · ${qualityLine()}`;
     frames = 0;
     fpsSince = now;
   }

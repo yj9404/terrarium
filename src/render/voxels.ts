@@ -15,6 +15,7 @@ import { Cell, N, TOP, X, XZ, Y, Z, idx } from '../sim/world';
 import type { Snapshot } from '../worker/protocol';
 import { FACE_DIR, addAoFace, fillOcclusion, packAo, withAo } from './ao';
 import { Instances } from './instances';
+import type { QualityProfile } from './quality';
 import {
   BROWN_MUSHROOM,
   BLUE_FLOWER,
@@ -93,6 +94,8 @@ const soilShade = (m: number) => Math.min(1, Math.max(0, 0.5 + (m - 0.5) * SOIL_
  */
 const SOIL_DRY = 1.75;
 const SOIL_WET = 0.7;
+/** 빛나는 버섯의 스스로 내는 빛: 늘 이만큼, 품질 높음에서는 한밤에 night만큼 더 (1을 넘겨 블룸 문턱을 넘게) */
+const GLOW = { base: 0.55, night: 1.8 };
 /** 칸마다 밝기 차이 (선형 배율 ±). 작게 둬서 지형 굴곡은 색 차이가 아니라 모서리 음영(AO)으로 읽히게 한다 */
 const CELL_NOISE = 0.05;
 /** 수분 표시값(0~255) → 선형 밝기 배율. pow를 칸마다 부르지 않게 표로 둔다 */
@@ -164,6 +167,10 @@ export interface VoxelLayer {
   setDetail(cellPixels: number): void;
   /** 측정용: 이끼 LOD를 강제한다 (true 덩어리, false 판, null 자동) */
   forceMossDetail(on: boolean | null): void;
+  /** 품질: 수면 모양과 밤 발광 */
+  setQuality(q: QualityProfile): void;
+  /** 햇빛: 수면 반사색, 빛나는 버섯의 밤 밝기 */
+  setDaylight(dl: number, night: number): void;
 }
 
 export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[]): VoxelLayer {
@@ -202,8 +209,8 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Vox
   const leaf = new Instances(scene, voxGeometry(leafPlate()), modelMat, true);
   const redShroom = new Instances(scene, voxGeometry(redMushroom()), modelMat, false);
   const brownShroom = new Instances(scene, voxGeometry(BROWN_MUSHROOM), modelMat, false);
-  // 밤에 빛나는 버섯: 스스로 빛을 내 어두울 때 도드라진다
-  const glowMat = new THREE.MeshLambertMaterial({ vertexColors: true, clippingPlanes: clipPlanes, emissive: '#3fcf9a', emissiveIntensity: 0.55 });
+  // 밤에 빛나는 버섯: 스스로 빛을 내 어두울 때 도드라진다. 품질 높음에서는 밤에 더 밝혀 블룸으로 번지게 한다
+  const glowMat = new THREE.MeshLambertMaterial({ vertexColors: true, clippingPlanes: clipPlanes, emissive: '#3fcf9a', emissiveIntensity: GLOW.base });
   const glowShroom = new Instances(scene, voxGeometry(glowMushroom(redMushroom())), glowMat, false);
   const dead = LEAF_LITTER.map((_, p) => new Instances(scene, voxGeometry(deadLeaf(p)), modelMat, false));
   const seed = new Instances(scene, voxGeometry(SEED), modelMat, false);
@@ -239,6 +246,12 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Vox
 
   const pushDrop = (x: number, y: number, z: number) => drop.push(x - CENTER, y, z - CENTER);
 
+  // 그림자 맵 (품질 높음): 지형은 받고 드리우며(언덕 그늘), 식물은 지형에 드리운다. 판(이끼·클로버)과 낙엽은 받기만 한다
+  for (const l of [soil, rock, mossSoil, clay, litter]) l.shadow(false, true);
+  for (const l of [mossPlate, cloverPlate, mossClump, cloverClump, ...dead, seed]) l.shadow(false, true);
+  for (const l of [stem, leaf, redShroom, brownShroom, glowShroom, fern, succ, ...flower]) l.shadow(true, true);
+  water.mesh.receiveShadow = true;
+  let nightGlow = false;
   let forced: boolean | null = null;
   let detail = false;
   const showDetail = (on: boolean) => {
@@ -447,6 +460,15 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Vox
     forceMossDetail(on) {
       forced = on;
       if (on !== null) showDetail(on);
+    },
+    setQuality(q) {
+      water.setLook(q.water);
+      nightGlow = q.nightGlow;
+      if (!nightGlow) glowMat.emissiveIntensity = GLOW.base;
+    },
+    setDaylight(dl, night) {
+      water.setDaylight(dl);
+      if (nightGlow) glowMat.emissiveIntensity = GLOW.base + GLOW.night * night;
     },
   };
 }

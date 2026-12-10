@@ -13,6 +13,7 @@ import { walkable } from '../sim/critters/common';
 import { Cell, Kind, TOP, Variant, X, XZ, idx } from '../sim/world';
 import { CRITTER_STRIDE, type Snapshot } from '../worker/protocol';
 import { Instances } from './instances';
+import type { QualityProfile } from './quality';
 import {
   BUG_LEGS_A,
   BUG_LEGS_B,
@@ -177,6 +178,10 @@ export interface CritterLayer {
   info(id: number): CritterInfo | null;
   /** 화면 좌표(client px)에서 가장 가까운, 지난 프레임에 보인 개체 id. 없으면 null */
   pick(camera: THREE.Camera, canvas: HTMLCanvasElement, clientX: number, clientY: number): number | null;
+  /** 품질: 그림자 맵이 켜지면 발밑의 동그란 그림자를 끄고, 밤 발광을 켠다 */
+  setQuality(q: QualityProfile): void;
+  /** 밤인 정도 (0 낮, 1 한밤): 반딧불이 발광 */
+  setNight(night: number): void;
 }
 
 /** 격자 열 (x, z)의 지금 그리는 수면 높이 (장면 y). 물이 없으면 NaN */
@@ -282,6 +287,8 @@ export function createCritters(scene: THREE.Scene, clipPlanes: readonly THREE.Pl
     wormHead,
     wormBody,
   ];
+  // 그림자 맵 (품질 높음): 몸은 드리우고 받는다. 그때는 동그란 그림자를 끈다 (setQuality)
+  for (const l of all) if (l !== shadow) l.shadow(true, true);
   // 거미줄: 매달린 거미마다 선 하나. 1px 선이라 굵기는 없고 반투명하게 둔다
   const silkMat = new THREE.LineBasicMaterial({ color: 0xf4f1e6, transparent: true, opacity: 0.6, depthWrite: false });
   const silkGeo = new THREE.BufferGeometry();
@@ -531,6 +538,13 @@ export function createCritters(scene: THREE.Scene, clipPlanes: readonly THREE.Pl
   }
 
   return {
+    setQuality(q) {
+      shadow.visible = !q.shadows;
+      deco.setQuality(q);
+    },
+    setNight(night) {
+      deco.setNight(night);
+    },
     setSnapshot(snap) {
       const next = new Map<number, Track>();
       order = [];

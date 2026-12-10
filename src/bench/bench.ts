@@ -3,11 +3,15 @@
  * 미리 만든 스냅샷을 140ms마다 바꿔 끼우며 실제 화면과 같은 순서로 갱신·그리기를 잰다.
  * 시뮬레이션 계산은 측정 전에 끝내 두므로 숫자에는 렌더 쪽 비용만 들어간다.
  * ?flowers=N: 줄기 끝 N개를 꽃으로 바꿔 둔다. ?view와 같이 쓰면 첫 꽃을 화면 가운데에 두고 본다 (꽃 모델 확인용).
+ * ?quality=low,medium,high (기본 셋 다): 품질마다 전체(낮)·전체(밤)·확대(낮)를 잰다. 도트 배율은 그 품질의 기본값.
+ * ?lod: 이끼 LOD 비교 장면을 더한다 (보통 품질). ?view&quality=high&dl=0처럼 구경 모드에서 품질·햇빛을 고를 수 있다.
  */
 import * as THREE from 'three';
 import { createControls } from '../render/controls';
 import { createCritters } from '../render/critters';
-import { CENTER, createStage } from '../render/scene';
+import type { PixelScale } from '../render/controls';
+import { PROFILES, type Quality, type QualityProfile, type WaterLook } from '../render/quality';
+import { CENTER, createStage, nightness } from '../render/scene';
 import { createVoxels } from '../render/voxels';
 import { BUG, FLOWER, TIME } from '../sim/params';
 import { newWorld } from '../sim/setup';
@@ -23,6 +27,14 @@ const SEED = Number(params.get('seed') ?? 1);
 const FLOWERS = Number(params.get('flowers') ?? 0);
 /** ?deco: 상자 가운데에 장식 개체와 변이를 한 줄로 늘어놓는다 (모델 눈 확인용) */
 const DECO = params.has('deco');
+const QUALITIES = (params.get('quality') ?? 'low,medium,high').split(',').filter((q): q is Quality => q in PROFILES);
+/** 원인을 가르는 실험용: 품질 프로필의 항목을 덮어쓴다 (?px=2, ?shadows=0, ?glow=0, ?water=1) */
+const OVERRIDE: Partial<QualityProfile> = {
+  ...(params.has('px') && { pixelScale: Number(params.get('px')) as PixelScale }),
+  ...(params.has('shadows') && { shadows: params.get('shadows') === '1' }),
+  ...(params.has('glow') && { nightGlow: params.get('glow') === '1' }),
+  ...(params.has('water') && { water: Number(params.get('water')) as WaterLook }),
+};
 /** 반복 재생할 스냅샷 수와 스냅샷 사이 틱 수 (3× 속도: 5틱/초 × 3 × 140ms ≈ 2틱) */
 const FRAMES = 30;
 const TICKS_PER_FRAME = 2;
@@ -147,7 +159,20 @@ async function main(): Promise<void> {
   const voxels = createVoxels(stage.scene, stage.clipPlanes);
   const critters = createCritters(stage.scene, stage.clipPlanes, voxels.waterLevel);
   const view = createControls(stage.renderer, canvas, stage.clipPlanes, [...stage.materials, ...voxels.materials]);
-  stage.setDaylight(1);
+  /** 품질과 햇빛을 화면과 같은 방법으로 맞춘다 */
+  function setLook(q: Quality, dl: number): void {
+    const p = { ...PROFILES[q], ...OVERRIDE };
+    stage.setQuality(p);
+    voxels.setQuality(p);
+    critters.setQuality(p);
+    view.setPixelScale(p.pixelScale);
+    stage.setDaylight(dl);
+    voxels.setDaylight(dl, nightness(dl));
+    critters.setNight(nightness(dl));
+  }
+  setLook(QUALITIES[0] ?? 'medium', 1);
+  // 개발자 도구에서 품질·햇빛을 바꿔 보며 비교할 수 있게 열어 둔다 (예: bench.setLook('high', 0))
+  Object.assign(window, { bench: { stage, voxels, critters, view, setLook, PROFILES } });
   const gl = stage.renderer.getContext() as WebGL2RenderingContext;
   /** GPU 실행 시간은 타이머 쿼리로 잰다 (readPixels로 기다리면 화면 갱신 주기에 묶여 16.7ms로 나온다) */
   const timer = gl.getExtension('EXT_disjoint_timer_query_webgl2') as { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number } | null;
@@ -166,19 +191,26 @@ async function main(): Promise<void> {
 
   interface Scenario {
     name: string;
+    quality: Quality;
+    /** 햇빛 (1 한낮, 0 한밤: 품질 높음이면 블룸이 켜진다) */
+    dl: number;
     zoom: number;
     cut?: boolean;
     moss?: boolean | null;
   }
-  const scenarios: Scenario[] = [
-    { name: '전체(줌 1)', zoom: 1 },
-    { name: '전체(줌 1) 단면', zoom: 1, cut: true },
-    { name: '확대(줌 4)', zoom: 4 },
-  ];
-  scenarios.push(
-      { name: '확대(줌 4) 이끼 LOD 끔(판)', zoom: 4, moss: false },
-      { name: '확대(줌 4) 이끼 LOD 켬(덩어리)', zoom: 4, moss: true },
-      { name: '전체(줌 1) 이끼 덩어리 강제', zoom: 1, moss: true },
+  const scenarios: Scenario[] = [];
+  for (const q of QUALITIES)
+    scenarios.push(
+      { name: `${q} 전체(줌 1) 낮`, quality: q, dl: 1, zoom: 1 },
+      { name: `${q} 전체(줌 1) 밤`, quality: q, dl: 0, zoom: 1 },
+      { name: `${q} 확대(줌 4) 낮`, quality: q, dl: 1, zoom: 4 },
+    );
+  if (params.has('lod'))
+    scenarios.push(
+      { name: '확대(줌 4) 이끼 LOD 끔(판)', quality: 'medium', dl: 1, zoom: 4, moss: false },
+      { name: '확대(줌 4) 이끼 LOD 켬(덩어리)', quality: 'medium', dl: 1, zoom: 4, moss: true },
+      { name: '전체(줌 1) 이끼 덩어리 강제', quality: 'medium', dl: 1, zoom: 1, moss: true },
+      { name: '전체(줌 1) 단면', quality: 'medium', dl: 1, zoom: 1, cut: true },
     );
 
   const stats = (xs: number[]) => {
@@ -188,6 +220,7 @@ async function main(): Promise<void> {
   };
 
   async function run(sc: Scenario) {
+    setLook(sc.quality, sc.dl);
     const cam = view.camera as THREE.OrthographicCamera;
     cam.zoom = sc.zoom;
     cam.updateProjectionMatrix();
@@ -243,7 +276,7 @@ async function main(): Promise<void> {
       const t2 = performance.now();
       const q = measuring && timer ? gl.createQuery() : null;
       if (q && timer) gl.beginQuery(timer.TIME_ELAPSED_EXT, q);
-      stage.renderer.render(stage.scene, view.camera);
+      stage.render(view.camera);
       if (q && timer) {
         gl.endQuery(timer.TIME_ELAPSED_EXT);
         pending.push(q);
@@ -265,6 +298,7 @@ async function main(): Promise<void> {
     voxels.forceMossDetail(null);
     return {
       scenario: sc.name,
+      canvas: `${canvas.width}×${canvas.height}`,
       drawCalls: calls,
       triangles,
       ...inst,
@@ -279,6 +313,8 @@ async function main(): Promise<void> {
 
   /** ?view: 측정하지 않고 같은 세계를 돌려 보며 눈으로 확인한다 (zoom, cut 파라미터) */
   if (params.has('view')) {
+    // ?quality의 첫 품질, ?dl=0이면 한밤
+    setLook(QUALITIES[0] ?? 'medium', Number(params.get('dl') ?? 1));
     const cam = view.camera as THREE.OrthographicCamera;
     cam.zoom = Number(params.get('zoom') ?? 1);
     cam.updateProjectionMatrix();
@@ -305,7 +341,7 @@ async function main(): Promise<void> {
       }
       voxels.update(now);
       critters.update(now);
-      stage.renderer.render(stage.scene, view.camera);
+      stage.render(view.camera);
       requestAnimationFrame(loop);
     };
     requestAnimationFrame(loop);
@@ -322,7 +358,8 @@ async function main(): Promise<void> {
     seed: SEED,
     days: DAYS,
     population,
-    canvas: `${canvas.width}×${canvas.height} (CSS 1280×800, 도트 배율 2)`,
+    css: `${canvas.clientWidth}×${canvas.clientHeight} × devicePixelRatio ${devicePixelRatio}`,
+    override: OVERRIDE,
     gpu: dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : 'unknown',
     results,
   };

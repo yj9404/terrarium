@@ -151,6 +151,8 @@ function start(msg: Extract<ToWorker, { type: 'init' }>): void {
   changed = true;
   const from = loaded ? 'save' : msg.save ? 'old-version' : 'new';
   ctx.postMessage({ type: 'started', from, catchUp: catchUpTotal } satisfies FromWorker);
+  // 따라잡기 전 상태를 먼저 한 번 보낸다. 건너뛰면(빨리 끝내기) 끝날 때까지 화면이 이 상태를 보여 준다
+  if (catchUpTotal > 0) post(buildSnapshot(world));
 }
 
 function loop(): void {

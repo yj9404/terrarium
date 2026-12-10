@@ -6,8 +6,8 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 export type Projection = 'iso' | 'persp';
-/** 0 = 도트 효과 끄기 (기기 해상도로 그림) */
-export type PixelScale = 0 | 2 | 3 | 4;
+/** 0 = 도트 효과 끄기 (기기 해상도로 그림). 1은 CSS 픽셀 하나가 도트 하나 (고해상도 화면에서는 기기 픽셀 2~3개) */
+export type PixelScale = 0 | 1 | 2 | 3 | 4;
 
 /** 직교 카메라가 줌 1일 때 화면 세로로 담는 칸 수의 절반 */
 const ORTHO_HALF = 46;

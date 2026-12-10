@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { DecoKind, TOP } from '../sim/world';
 import { DECO_STRIDE } from '../worker/protocol';
 import { Instances } from './instances';
+import type { QualityProfile } from './quality';
 import { BUTTERFLY_BODY, FIREFLY_BODY, FIREFLY_GLOW, butterflyWing, fossilPlate, frogBody, giantMushroom, rainbowArc, voxGeometry } from './models';
 import { CENTER } from './scene';
 import { hash } from './textures';
@@ -19,6 +20,9 @@ const FOSSIL_SCALE = 0.55;
 const RAINBOW_SCALE = 3.6;
 /** 반딧불이가 자리 둘레를 맴도는 폭 (칸) */
 const FIREFLY_WANDER = 1.4;
+/** 반딧불이 빛 (품질 높음): 한밤에 빛 색을 이만큼 더 밝히고(1을 넘겨 블룸 문턱을 넘게) 둘레 빛무리를 더 짙게 */
+const FIREFLY_NIGHT = { glow: 1.2, halo: 0.25 };
+const HALO_OPACITY = 0.32;
 /** 나비가 꽃 둘레를 도는 반지름과 높이 */
 const BUTTERFLY_ORBIT = 1.3;
 
@@ -38,6 +42,9 @@ export interface DecoDrawer {
   locate(id: number, time: number, out: THREE.Vector3): boolean;
   /** id의 장식 종류. 없으면 null */
   kind(id: number): number | null;
+  setQuality(q: QualityProfile): void;
+  /** 밤인 정도 (0 낮, 1 한밤) */
+  setNight(night: number): void;
 }
 
 export function createDeco(scene: THREE.Scene, clipPlanes: readonly THREE.Plane[]): DecoDrawer {
@@ -45,7 +52,7 @@ export function createDeco(scene: THREE.Scene, clipPlanes: readonly THREE.Plane[
   const glowMat = new THREE.MeshBasicMaterial({ vertexColors: true });
   const haloMat = new THREE.MeshBasicMaterial({
     transparent: true,
-    opacity: 0.32,
+    opacity: HALO_OPACITY,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
@@ -118,7 +125,22 @@ export function createDeco(scene: THREE.Scene, clipPlanes: readonly THREE.Plane[
     }
   }
 
+  let nightGlow = false;
+  const glowNight = (night: number) => {
+    glowMat.color.setScalar(1 + FIREFLY_NIGHT.glow * night);
+    haloMat.opacity = HALO_OPACITY + FIREFLY_NIGHT.halo * night;
+  };
+  // 그림자 맵 (품질 높음): 몸이 있는 것만 드리운다 (빛·빛무리·무지개·화석 판은 빼고)
+  for (const l of [fireflyBody, bflyBody, bflyWing, giant, frog]) l.shadow(true, true);
+
   return {
+    setQuality(q) {
+      nightGlow = q.nightGlow;
+      if (!nightGlow) glowNight(0);
+    },
+    setNight(night) {
+      if (nightGlow) glowNight(night);
+    },
     set(deco) {
       const next = new Map<number, Item>();
       for (let o = 0; o < deco.length; o += DECO_STRIDE) {

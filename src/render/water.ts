@@ -9,10 +9,13 @@
  * - 옆면은 드러난 쪽에만 세운다: 유리벽 쪽, 옆 칸이 땅이 아니고 물이 없거나 SMOOTH_STEP 넘게 낮은 쪽.
  * - 색은 깊이에 따라 얕으면 밝고 투명하게, 깊으면 짙고 덜 투명하게(정점 색·알파).
  *   잔물결은 프래그먼트 셰이더에서 윗면 법선과 밝기를 시간에 따라 흔들어 그린다 (정점은 움직이지 않는다).
+ * - 품질(quality.ts)에 따라 수면 모양을 uniform으로 바꾼다 (다시 컴파일하지 않는다): 낮음은 평평, 보통은 잔물결,
+ *   높음은 잔물결에 반사(보는 각이 눕을수록 하늘색이 비침)와 굴절 느낌(물결이 모은 빛무늬가 얕은 곳에 어른거림)을 더한다.
  * 수면을 고친 열이 있을 때만 지오메트리를 다시 채운다. 다 따라간 뒤에는 시간 uniform만 바뀐다.
  */
 import * as THREE from 'three';
 import { Cell, TOP, X, idx, isGround } from '../sim/world';
+import type { WaterLook } from './quality';
 import { CENTER } from './scene';
 
 /** 안쪽 열 수 (한 변) */
@@ -34,22 +37,49 @@ const DEEP = { color: new THREE.Color('#215c98'), alpha: 0.82 };
 /** 잔물결 기울기 세기와 밝기 흔들림 */
 const RIPPLE_SLOPE = 0.14;
 const RIPPLE_SHADE = 0.07;
+/** 반사 (품질 높음): 늘 비치는 하늘 몫, 보는 각에 따라 더 비치는 몫, 반사가 강한 곳에서 더 불투명해지는 몫 */
+const REFLECT = { base: 0.1, fresnel: 1.4, alpha: 0.5 };
+/** 굴절 느낌 (품질 높음): 얕은 곳의 빛무늬 밝기 (햇빛에 비례) */
+const CAUSTIC = 0.22;
+/** 반사되는 하늘색: 한낮과 한밤 (CSS 하늘과 비슷하게) */
+const SKY_DAY = new THREE.Color('#c4dfee');
+const SKY_NIGHT = new THREE.Color('#1c2944');
+/** 반짝임: 보통과 높음 (높음은 햇빛이 더 좁고 밝게 비친다) */
+const SPECULAR = {
+  1: { shininess: 70, color: new THREE.Color('#6f8ea6') },
+  2: { shininess: 140, color: new THREE.Color('#c9dcea') },
+} as const;
 /** 옆면 방향 (+x, −x, +z, −z) */
 const SIDE_DX = [1, -1, 0, 0];
 const SIDE_DZ = [0, 0, 1, -1];
 
 export interface WaterLayer {
   material: THREE.Material;
+  mesh: THREE.Mesh;
   /** 스냅샷 칸으로 열마다 목표 수면을 다시 정한다. 열의 덩어리에 들지 못한 고인 물 칸은 onLoose로 알린다 */
   setCells(T: Uint8Array, V: Uint8Array, onLoose: (x: number, y: number, z: number) => void): void;
   /** 매 프레임: 수면 높이를 목표 쪽으로 옮기고 잔물결 시간을 넘긴다 */
   update(now: number): void;
   /** 격자 열 (x, z)의 지금 그리는 수면 높이 (장면 y). 물이 없으면 NaN */
   level(x: number, z: number): number;
+  /** 수면 모양 (품질) */
+  setLook(look: WaterLook): void;
+  /** 햇빛: 반사되는 하늘색과 빛무늬 밝기 */
+  setDaylight(dl: number): void;
 }
 
 const RIPPLE_GLSL = /* glsl */ `
 uniform float uWaterTime;
+uniform float uWaterLook;
+uniform vec3 uWaterSky;
+uniform float uWaterSun;
+// 물결이 빛을 모은 무늬: 두 겹 일렁임의 곱이 0에 가까운 곳이 밝은 실선이 된다
+float waterCaustic(vec2 p, float t) {
+  vec2 q = p * 1.7;
+  float a = sin(q.x + sin(q.y * 1.3 + t * 0.9) * 1.2 + t * 0.7);
+  float b = sin(q.y * 1.1 + sin(q.x * 0.9 - t * 0.8) * 1.3 - t * 0.6);
+  return pow(1.0 - abs(a * b), 8.0);
+}
 varying vec2 vWaterXZ;
 varying float vWaterUp;
 // 세 방향 물결: x는 높이(−1~1 남짓), yz는 xz 기울기
@@ -67,7 +97,14 @@ vec3 waterWave(vec2 p, float t) {
 }
 `;
 
-function rippleMaterial(clipPlanes: THREE.Plane[], time: { value: number }): THREE.MeshPhongMaterial {
+interface WaterUniforms {
+  time: { value: number };
+  look: { value: number };
+  sky: { value: THREE.Color };
+  sun: { value: number };
+}
+
+function rippleMaterial(clipPlanes: THREE.Plane[], u: WaterUniforms): THREE.MeshPhongMaterial {
   const m = new THREE.MeshPhongMaterial({
     vertexColors: true,
     transparent: true,
@@ -77,7 +114,10 @@ function rippleMaterial(clipPlanes: THREE.Plane[], time: { value: number }): THR
     clippingPlanes: clipPlanes,
   });
   m.onBeforeCompile = (s) => {
-    s.uniforms.uWaterTime = time;
+    s.uniforms.uWaterTime = u.time;
+    s.uniforms.uWaterLook = u.look;
+    s.uniforms.uWaterSky = u.sky;
+    s.uniforms.uWaterSun = u.sun;
     s.vertexShader = s.vertexShader
       .replace(
         '#include <common>',
@@ -97,15 +137,28 @@ vWaterUp = objectNormal.y;`,
         '#include <color_fragment>',
         `#include <color_fragment>
 vec3 wave = waterWave(vWaterXZ, uWaterTime);
-if (vWaterUp > 0.5) diffuseColor.rgb *= 1.0 + ${RIPPLE_SHADE.toFixed(3)} * wave.x;`,
+if (vWaterUp > 0.5 && uWaterLook > 0.5) diffuseColor.rgb *= 1.0 + ${RIPPLE_SHADE.toFixed(3)} * wave.x;`,
       )
       .replace(
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>
-if (vWaterUp > 0.5) {
+if (vWaterUp > 0.5 && uWaterLook > 0.5) {
   vec3 wn = normalize(vec3(-wave.y * ${RIPPLE_SLOPE.toFixed(3)}, 1.0, -wave.z * ${RIPPLE_SLOPE.toFixed(3)}));
   normal = normalize((viewMatrix * vec4(wn, 0.0)).xyz);
 }`,
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        `if (vWaterUp > 0.5 && uWaterLook > 1.5) {
+  // 굴절 느낌: 얕아서 바닥이 비치는 곳일수록 빛무늬가 보인다
+  outgoingLight += waterCaustic(vWaterXZ, uWaterTime) * ${CAUSTIC.toFixed(3)} * uWaterSun * (1.0 - diffuseColor.a);
+  // 반사: 수면을 눕혀 볼수록(프레넬) 하늘색이 비치고 덜 투명해진다. geometryViewDir은 lights_fragment_begin이 정한다
+  float fres = pow(1.0 - clamp(dot(normal, geometryViewDir), 0.0, 1.0), 3.0);
+  float refl = clamp(${REFLECT.base.toFixed(3)} + fres * ${REFLECT.fresnel.toFixed(3)}, 0.0, 1.0);
+  outgoingLight = mix(outgoingLight, uWaterSky, refl);
+  diffuseColor.a = mix(diffuseColor.a, 1.0, refl * ${REFLECT.alpha.toFixed(3)});
+}
+#include <opaque_fragment>`,
       );
   };
   m.customProgramCacheKey = () => 'water-ripple';
@@ -113,8 +166,9 @@ if (vWaterUp > 0.5) {
 }
 
 export function createWater(scene: THREE.Scene, clipPlanes: THREE.Plane[]): WaterLayer {
-  const time = { value: 0 };
-  const material = rippleMaterial(clipPlanes, time);
+  const uniforms: WaterUniforms = { time: { value: 0 }, look: { value: 1 }, sky: { value: SKY_DAY.clone() }, sun: { value: 1 } };
+  const time = uniforms.time;
+  const material = rippleMaterial(clipPlanes, uniforms);
   const geometry = new THREE.BufferGeometry();
   const mesh = new THREE.Mesh(geometry, material);
   mesh.renderOrder = 1;
@@ -272,6 +326,17 @@ export function createWater(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Wate
 
   return {
     material,
+    mesh,
+    setLook(look) {
+      uniforms.look.value = look;
+      const sp = SPECULAR[look === 2 ? 2 : 1];
+      material.shininess = sp.shininess;
+      material.specular.copy(sp.color);
+    },
+    setDaylight(dl) {
+      uniforms.sun.value = dl;
+      uniforms.sky.value.copy(SKY_NIGHT).lerp(SKY_DAY, dl);
+    },
     setCells(T, V, onLoose) {
       for (let z = 1; z <= W; z++)
         for (let x = 1; x <= W; x++) {
