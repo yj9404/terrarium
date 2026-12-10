@@ -466,7 +466,7 @@ async function main(): Promise<void> {
     let current = frames[0];
     // 확대 지점 찾기 (main과 같다): 확대할 때 커서 아래 지점이 제자리에 있는지 눈으로 본다
     view.setAim((x, y) => aimPoint(current.cells, view.camera, canvas, x, y, view.cutPlane(), realNow ? terrain.ground : null));
-    // 개발자 도구에서 확대 지점이 화면 어디에 있는지 재 볼 때 쓴다: __bench.aim(x, y)로 지점을, __bench.toScreen(p)로 지금 화면 자리를
+    // 개발자 도구·자동 확인용: aim(x, y) 확대 지점, toScreen(p) 지금 화면 자리, cellPixels() 칸 크기, webs() 거미줄 가운데, snap() 지금 스냅샷
     Object.assign(window, {
       __bench: {
         aim: (x: number, y: number) => aimPoint(current.cells, view.camera, canvas, x, y, view.cutPlane(), realNow ? terrain.ground : null),
@@ -476,6 +476,8 @@ async function main(): Promise<void> {
           return { x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height };
         },
         cellPixels: () => view.cellPixels(),
+        webs: () => webs.centers(),
+        snap: () => current,
       },
     });
     if (params.has('eye')) view.setEyeLevel(true);
@@ -488,7 +490,8 @@ async function main(): Promise<void> {
         current = snap;
         terrain.sync(snap, view.cutPlane());
         glass.setSnapshot(snap);
-        webs.setSnapshot(snap);
+        // 스냅샷은 되풀이되지만 거미줄은 여러 날 남으므로, 바퀴마다 틱을 이어 붙여 넘긴다 (틱이 거꾸로 가면 거미줄을 다 걷는다)
+        webs.setSnapshot({ ...snap, tick: snap.tick + Math.floor((f - 1) / FRAMES) * FRAMES * TICKS_PER_FRAME });
         critters.setSnapshot(snap, now);
         voxels.rebuild(snap, view.cutPlane());
         lastSnap = now;

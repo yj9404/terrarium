@@ -27,8 +27,8 @@ const SPACING = 4;
 const WEB = { radius: 0.85, spokes: 11, rings: 6, lift: 0.75 };
 /** 줄 색 (sRGB)과 불투명도 */
 const SILK = { color: '#eef2f4', alpha: 0.55 };
-/** 이슬: 결로 정도 from~to에서 0→1로 맺힌다. 거미줄마다 방울 수, 방울 크기(칸), 반짝임 빠르기 */
-const DEW = { from: 0.35, to: 0.75, drops: 36, size: 0.07, twinkle: 2.2 };
+/** 이슬: 결로 정도 from~to에서 0→1로 맺힌다. 거미줄마다 방울 수, 방울 크기(칸), 밝기 배율(더해 그린다), 반짝임 빠르기 */
+const DEW = { from: 0.35, to: 0.75, drops: 36, size: 0.2, bright: 1.6, twinkle: 2.2 };
 
 interface Web {
   /** 장면 좌표 가운데 */
@@ -48,6 +48,8 @@ export interface Webs {
   setSnapshot(snap: Snapshot): void;
   /** 매 프레임: dew는 결로 정도 (0~1, glass.fog), cellPx는 화면에서 칸 한 변의 픽셀 수 (이슬방울 크기) */
   update(now: number, dew: number, cellPx: number): void;
+  /** 지금 남은 거미줄 가운데 (장면 좌표). bench에서 화면으로 찾아볼 때 쓴다 */
+  centers(): THREE.Vector3[];
 }
 
 export function createWebs(scene: THREE.Scene, clipPlanes: THREE.Plane[], lift: LiftFn): Webs {
@@ -251,7 +253,7 @@ export function createWebs(scene: THREE.Scene, clipPlanes: THREE.Plane[], lift: 
         for (let d = 0; d < DEW.drops; d++) {
           const i = k * DEW.drops + d;
           const glint = 0.45 + 0.55 * Math.max(0, Math.sin(time * DEW.twinkle + dropPhase[i]));
-          const b = a * wet * glint;
+          const b = Math.min(1, a * wet * glint * DEW.bright);
           dropColor.setXYZW(i, b, b, b, b);
         }
       });
@@ -259,6 +261,7 @@ export function createWebs(scene: THREE.Scene, clipPlanes: THREE.Plane[], lift: 
       dropColor.needsUpdate = true;
       drops.visible = wet > 0.01;
     },
+    centers: () => webs.map((w) => w.c.clone()),
   };
 }
 
@@ -269,7 +272,7 @@ function dropTexture(): THREE.Texture {
   for (let y = 0; y < n; y++)
     for (let x = 0; x < n; x++) {
       const d = Math.hypot(x + 0.5 - n / 2, y + 0.5 - n / 2) / (n / 2);
-      const v = Math.round(255 * Math.max(0, 1 - d) ** 1.6);
+      const v = Math.round(255 * Math.max(0, 1 - d) ** 1.1);
       data.set([255, 255, 255, v], (y * n + x) * 4);
     }
   const tex = new THREE.DataTexture(data, n, n);

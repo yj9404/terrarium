@@ -138,17 +138,26 @@ export function createControls(
     (e) => findAnchor(e.clientX, e.clientY),
     { passive: true, capture: true },
   );
+  /**
+   * 두 손가락 확대 중: 두 번째 손가락이 닿을 때 가운데 아래 지점을 한 번만 찾아 손을 뗄 때까지 쓴다.
+   * pointermove는 손가락마다 따로 와서, 한 손가락만 옮겨진 순간의 가운데로 매번 다시 찾으면 그 어긋남이 쌓여 지점이 밀린다
+   */
+  let pinching = false;
   canvas.addEventListener('pointerdown', (e) => {
-    if (e.pointerType === 'touch') touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
-  });
-  canvas.addEventListener('pointermove', (e) => {
-    if (!touches.has(e.pointerId)) return;
+    if (e.pointerType !== 'touch') return;
     touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (touches.size !== 2) return;
     const [a, b] = [...touches.values()];
     findAnchor((a.x + b.x) / 2, (a.y + b.y) / 2);
+    pinching = true;
   });
-  const lift = (e: PointerEvent) => touches.delete(e.pointerId);
+  const lift = (e: PointerEvent) => {
+    touches.delete(e.pointerId);
+    if (pinching && touches.size < 2) {
+      pinching = false;
+      anchor = null;
+    }
+  };
   canvas.addEventListener('pointerup', lift);
   canvas.addEventListener('pointercancel', lift);
 
@@ -184,7 +193,7 @@ export function createControls(
       // 카메라를 바꿔(lastZoom 0) 비교할 배율이 없으면 기억만 한다
       if (lastZoom > 0) zoomPivot(lastZoom, z, anchor);
       lastZoom = z;
-      anchor = null;
+      if (!pinching) anchor = null;
     });
     return c;
   }
