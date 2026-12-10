@@ -93,7 +93,7 @@ void main() {
   bool ceil = vFace > 3.5;
   float h = ceil ? 1.0 : clamp(vUV.y / ${HEIGHT.toFixed(2)}, 0.0, 1.0);
   // 위쪽이 더 뿌옇다
-  float prof = ceil ? ${CEILING.fog.toFixed(2)} : mix(0.18, 1.0, smoothstep(0.0, 1.0, h));
+  float prof = ceil ? ${CEILING.fog.toFixed(2)} : mix(0.06, 1.0, smoothstep(0.15, 1.0, h));
   float blot = gNoise(vUV * 0.16 + vFace * 13.0) * 0.7 + gNoise(vUV * 0.6 - vFace * 7.0) * 0.3;
   float fog = clamp(uFog * prof * (0.55 + 0.9 * blot), 0.0, 1.0);
   if (!ceil) {
@@ -128,7 +128,7 @@ void main() {
   float rim = smoothstep(0.5, 0.95, length(b.yz)) * inDrop;
   float hl = (1.0 - smoothstep(0.0, 0.32, length(b.yz - vec2(-0.3, 0.38)))) * inDrop;
   vec3 col = uLight;
-  float a = fog * 0.52;
+  float a = fog * 0.42;
   // 방울 안은 김이 걷혀 맑고, 가장자리는 어둡게 굴절되며, 위쪽에 하이라이트가 맺힌다
   a = mix(a, 0.05, inDrop);
   col = mix(col, uLight * vec3(0.32, 0.4, 0.44), rim * 0.85);
