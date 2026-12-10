@@ -26,8 +26,13 @@ const TRAIL = { w: 256, h: 128 };
 const REFOG = { tau: 9, interval: 100 };
 /** 흘러내리는 물방울: 동시에 최대 수, 김이 이보다 짙을 때 생긴다, 초당 생기는 수(김 1에서), 반지름·빠르기 범위 */
 const RUN = { max: 8, from: 0.45, rate: 0.9, rMin: 0.16, rMax: 0.3, vMin: 0.7, vMax: 2.2 };
-/** 천장 물방울: 다 맺히는 데 걸리는 틱, 가장 큰 반지름 (칸) */
-const BEAD = { growTicks: 300, radius: 0.34 };
+/** 천장 물방울: 다 맺히는 데 걸리는 틱, 가장 큰 반지름 (칸), 물방울이 보이는 칸 비율 (나머지 칸은 떨어진 뒤에만 잠깐 보인다) */
+const BEAD = { growTicks: 300, radius: 0.34, share: 0.3 };
+/**
+ * 천장은 위에서 내려다보면 장면 전체를 덮으므로 김을 벽 위쪽의 이 비율만큼만 낀다.
+ * 맺힌 물방울도 벽의 이 비율만큼만 (천장은 결로 비 물방울이 따로 있다)
+ */
+const CEILING = { fog: 0.22, beads: 0.35 };
 /** 김 색 (sRGB)과 밤 색조 */
 const FOG_COLOR = new THREE.Color('#ebf5f7');
 const NIGHT_TINT = new THREE.Color('#5d7099');
@@ -88,7 +93,7 @@ void main() {
   bool ceil = vFace > 3.5;
   float h = ceil ? 1.0 : clamp(vUV.y / ${HEIGHT.toFixed(2)}, 0.0, 1.0);
   // 위쪽이 더 뿌옇다
-  float prof = ceil ? 1.0 : mix(0.18, 1.0, smoothstep(0.0, 1.0, h));
+  float prof = ceil ? ${CEILING.fog.toFixed(2)} : mix(0.18, 1.0, smoothstep(0.0, 1.0, h));
   float blot = gNoise(vUV * 0.16 + vFace * 13.0) * 0.7 + gNoise(vUV * 0.6 - vFace * 7.0) * 0.3;
   float fog = clamp(uFog * prof * (0.55 + 0.9 * blot), 0.0, 1.0);
   if (!ceil) {
@@ -96,7 +101,7 @@ void main() {
     fog *= 1.0 - texture2D(uTrail, vec2(vUV.x / ${SPAN.toFixed(1)}, v)).r;
   }
   // 맺힌 물방울: 김이 짙을수록 많고 크다 (닦인 자국에는 없다)
-  float dens = smoothstep(0.06, 0.65, fog);
+  float dens = smoothstep(0.06, 0.65, fog / prof * (ceil ? 1.0 : prof)) * (ceil ? ${CEILING.beads.toFixed(2)} : 1.0);
   vec3 b = gBeads(vUV, 0.45, dens * 0.6, 0.7 + 0.8 * fog, vFace * 31.0);
   vec3 b2 = gBeads(vUV + 17.0, 1.2, dens * 0.4, 0.6 + 0.9 * fog, vFace * 17.0 + 5.0);
   if (b2.x > b.x) b = b2;
@@ -256,7 +261,7 @@ export function createCondensation(scene: THREE.Scene, clipPlanes: THREE.Plane[]
   /** 천장 칸마다 마지막으로 물방울이 떨어진 틱 (처음에는 제각각 맺히는 중) */
   const release = new Float64Array(X * Z);
   const beadMax = new Float32Array(X * Z);
-  for (let c = 0; c < X * Z; c++) beadMax[c] = 0.45 + 0.55 * hash(c, 3);
+  for (let c = 0; c < X * Z; c++) beadMax[c] = hash(c, 5) < BEAD.share ? 0.45 + 0.55 * hash(c, 3) : 0;
   let beadTick = NaN;
   /** 벽 가로 칸마다 흘러내리는 방울이 멈출 높이 (벽 v 좌표): 그 칸 열의 땅·물 윗면 */
   const stopAt = new Float32Array(4 * X);
@@ -364,8 +369,11 @@ export function createCondensation(scene: THREE.Scene, clipPlanes: THREE.Plane[]
     beadTick = tick;
     for (const c of rain) release[c] = tick;
     for (let c = 0; c < X * Z; c++) {
-      const g = Math.min(1, Math.max(0, (tick - release[c]) / BEAD.growTicks));
-      beadData[c] = (g * g * beadMax[c] * 255) | 0;
+      const age = tick - release[c];
+      const g = Math.min(1, Math.max(0, age / BEAD.growTicks));
+      // 물방울이 없는 칸도 결로 비가 떨어지면 잠깐(다시 맺히기 시작하는 동안) 작은 물방울이 보인다
+      const m = beadMax[c] || (age < BEAD.growTicks * 0.2 ? 0.5 * (1 - age / (BEAD.growTicks * 0.2)) : 0);
+      beadData[c] = (Math.max(g * g, beadMax[c] ? 0 : 1) * m * 255) | 0;
     }
     beads.needsUpdate = true;
   }
