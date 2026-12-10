@@ -1,6 +1,6 @@
 /**
- * 메뉴 문구의 한국어/영어 전환. 독·도감·현황·안내·일지의 라벨만 바꾸고,
- * 종 이름·칸 정보·일지 사건 같은 내용 문장은 영어로 고정한다 (text.ts).
+ * 메뉴 문구의 한국어/영어 전환. 독·도감·현황·안내·일지의 라벨과 도감·개입 도구의 종 이름을 바꾸고,
+ * 칸 정보·일지 사건 같은 내용 문장은 영어로 고정한다 (text.ts).
  *
  * 기본값: 저장된 선택 → 없으면 navigator.languages에 ko가 있으면 한국어, 아니면 영어.
  * 정적인 요소는 data-t(글자), data-t-aria(aria-label), data-t-tip(aria-label + title)에 키를 적어 두면
@@ -63,6 +63,11 @@ const ko = {
   'tool.look': '관찰',
   'tool.water': '물방울',
   'tool.seed': '씨앗',
+  'tool.moss': '이끼',
+  'tool.bug': '쥐며느리',
+  'tool.snail': '달팽이',
+  'tool.worm': '지렁이',
+  'tool.spider': '거미',
   lidOpen: '뚜껑 열기',
   lidClose: '뚜껑 닫기',
   // 현황과 관찰 일지
@@ -136,6 +141,11 @@ const en: Record<Key, string> = {
   'tool.look': 'Look',
   'tool.water': 'Water',
   'tool.seed': 'Seed',
+  'tool.moss': 'Moss',
+  'tool.bug': 'Woodlouse',
+  'tool.snail': 'Snail',
+  'tool.worm': 'Earthworm',
+  'tool.spider': 'Spider',
   lidOpen: 'Open lid',
   lidClose: 'Close lid',
   chartAria: 'Population over the last 12 days. The numbers are in the list above',

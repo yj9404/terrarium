@@ -158,7 +158,7 @@ const legendPic = $<HTMLImageElement>('legend-pic');
 const legendName = $('legend-name');
 let legendTimer = 0;
 function showLegend(ids: string[]): void {
-  legendName.textContent = speciesNames(ids);
+  legendName.textContent = speciesNames(ids, lang());
   const pic = preview(ids[0]);
   if (pic) legendPic.src = pic;
   else legendPic.removeAttribute('src');
@@ -203,7 +203,7 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
     const legends = added.filter((id) => codexEntry(id)?.grade === 'legendary');
     const others = added.filter((id) => !legends.includes(id));
     // 여러 종이면 이름 대신 개수만 짧게 보이고, 누르면 도감을 연다
-    if (others.length === 1) showInfo(`${t('newSpecies')} · ${speciesNames(others)}`);
+    if (others.length === 1) showInfo(`${t('newSpecies')} · ${speciesNames(others, lang())}`);
     else if (others.length > 1) showInfo(t('newSpeciesCount', { n: others.length }), () => setCodex(true));
     if (legends.length) showLegend(legends);
     if (codexPanel.hidden !== true) renderCodex();
@@ -338,10 +338,9 @@ hand.addEventListener('click', () => openSub(tools.hidden ? 'tools' : null));
 
 let tool: Tool | 'look' = 'look';
 const TOOL_ORDER = ['look', 'water', 'seed', 'moss', 'bug', 'snail', 'worm', 'spider'] as const;
-// 관찰·물방울·씨앗은 언어를 따르고, 생물·이끼는 종 이름이라 영어로 고정한다
 segmented(
   $('tool-list'),
-  TOOL_ORDER.map((k) => [k, k === 'look' || k === 'water' || k === 'seed' ? { t: `tool.${k}` } : toolName(k)] as const),
+  TOOL_ORDER.map((k) => [k, { t: `tool.${k}` }] as const),
   tool,
   (k) => {
     tool = k;

@@ -35,9 +35,7 @@ function card(e: CodexEntry, save: CodexSave, canFind: (id: string) => boolean, 
   li.append(pic);
   const body = el('div', 'body');
   const named = rec || e.grade === 'basic';
-  // 종 이름은 영어로 고정, 나머지 라벨과 힌트는 언어를 따른다
-  const name = el('b', 'name', named ? e.name.en : e.grade === 'legendary' ? '???' : t('undiscovered'));
-  if (named) name.lang = 'en';
+  const name = el('b', 'name', named ? e.name[lang()] : e.grade === 'legendary' ? '???' : t('undiscovered'));
   body.append(name);
   if (rec) {
     body.append(el('span', 'meta', t('firstSeen', { day: rec.firstDay, max: rec.maxCount.toLocaleString(lang() === 'ko' ? 'ko-KR' : 'en-US') })));

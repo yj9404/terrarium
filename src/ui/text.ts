@@ -1,12 +1,12 @@
 /**
  * 화면에 쓰는 문장. 시뮬레이션은 사실(숫자·종류)만 넘기고 문장은 여기서 만든다.
- * 종 이름·칸 정보·일지 사건 같은 내용 문장은 언어 설정과 상관없이 영어로 고정한다.
- * 메뉴처럼 언어를 따르는 문구는 i18n.ts에 있다.
+ * 칸 정보·일지 사건 같은 내용 문장은 언어 설정과 상관없이 영어로 고정한다.
+ * 메뉴·개입 도구처럼 언어를 따르는 문구는 i18n.ts에 있다.
  */
 import type { CellInfo } from '../sim/tools';
 import { DECO_ENTRY, type Grade, codexEntry, critterEntry } from '../sim/codex';
 import { Cell, type Flora, Kind, type LogEvent, type Species, type Tool } from '../sim/world';
-import { t } from './i18n';
+import { type Lang, t } from './i18n';
 
 export const CELL_NAMES: Record<number, string> = {
   [Cell.AIR]: 'Empty',
@@ -63,18 +63,8 @@ export const KIND_NAMES: Record<number, string> = {
   [Kind.WORM]: 'Earthworm',
 };
 
-/** 개입 도구 이름: 관찰·물방울·씨앗은 메뉴 문구라 언어를 따르고, 생물·이끼는 종 이름이라 영어로 고정한다 */
-const TOOL_SPECIES: Record<Exclude<Tool, 'water' | 'seed'>, string> = {
-  moss: 'Moss',
-  bug: 'Woodlouse',
-  snail: 'Snail',
-  worm: 'Earthworm',
-  spider: 'Spider',
-};
-
-export function toolName(tool: Tool | 'look'): string {
-  return tool === 'look' || tool === 'water' || tool === 'seed' ? t(`tool.${tool}` as const) : TOOL_SPECIES[tool];
-}
+/** 개입 도구 이름 (언어를 따른다) */
+export const toolName = (tool: Tool | 'look'): string => t(`tool.${tool}` as const);
 
 const TOOL_DONE: Record<Tool, string> = {
   water: 'Poured a little water',
@@ -121,8 +111,8 @@ export function eventText(e: LogEvent): string {
   }
 }
 
-/** 도감 id 목록 → 영어 이름 */
-export const speciesNames = (ids: readonly string[]): string => ids.map((id) => codexEntry(id)?.name.en ?? id).join(', ');
+/** 도감 id 목록 → 이름. 일지는 영어로 고정, 발견 안내는 화면 언어로 부른다 */
+export const speciesNames = (ids: readonly string[], l: Lang = 'en'): string => ids.map((id) => codexEntry(id)?.name[l] ?? id).join(', ');
 
 /** 따라가는 개체: 생물 종류·변이, 또는 장식 개체 종류 */
 export interface Followed {
