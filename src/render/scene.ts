@@ -43,9 +43,15 @@ const SUN_LOW = new THREE.Color('#ffae72');
 const SUN_MID = new THREE.Color('#ffdcb8');
 const SUN_HIGH = new THREE.Color('#fff8ef');
 const MOON = new THREE.Color('#9db5e8');
-/** 하늘 환경광 그라디언트 (sRGB): 위, 지평선, 아래(땅) */
+/**
+ * 한낮: 해가 이 높이(0~1) 사이를 지나며 0→1로 한낮이 된다. 한낮에는 노출을 drop만큼 낮추고 하늘 환경광을 noon 색으로 바꾼다.
+ * 해가 낮은 아침·저녁과 밤에는 영향이 없다
+ */
+const NOON = { from: 0.5, to: 0.9, drop: 0.22 };
+/** 하늘 환경광 그라디언트 (sRGB): 위, 지평선, 아래(땅). noon은 한낮: 지평선이 덜 하얘 흙·이끼에 흰빛이 덜 낀다 */
 const SKY = {
   day: ['#a9c8e6', '#e9eef0', '#5a4a3a'],
+  noon: ['#8db2db', '#c9d6dc', '#4c3e31'],
   warm: ['#6f7fa0', '#eaa97c', '#3a3028'],
   night: ['#0e1728', '#1e2b45', '#0a0908'],
 } as const;
@@ -200,6 +206,9 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   const builtSky = SKY.day.map(() => new THREE.Color(-1, -1, -1));
   const palette = (k: keyof typeof SKY) => SKY[k].map((h) => new THREE.Color(h));
   const SKY_DAY = palette('day');
+  const SKY_NOON = palette('noon');
+  /** 한낮인 정도 (0~1, NOON) */
+  let noon = 0;
   const SKY_WARM = palette('warm');
   const SKY_NIGHT = palette('night');
   const tmp = new THREE.Color();
@@ -248,7 +257,8 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     // 하늘: 해가 낮을수록 따뜻한 색, 햇빛이 없으면 밤하늘
     const warm = day ? 1 - THREE.MathUtils.smoothstep(elev, 0.15, 0.6) : 0;
     const lit = THREE.MathUtils.smoothstep(daylightNow, 0, 0.5);
-    for (let k = 0; k < 3; k++) sky[k].copy(SKY_DAY[k]).lerp(SKY_WARM[k], warm).lerp(SKY_NIGHT[k], 1 - lit);
+    noon = day ? THREE.MathUtils.smoothstep(elev, NOON.from, NOON.to) : 0;
+    for (let k = 0; k < 3; k++) sky[k].copy(SKY_DAY[k]).lerp(SKY_NOON[k], noon).lerp(SKY_WARM[k], warm).lerp(SKY_NIGHT[k], 1 - lit);
     // 반구광은 색조만 하늘을 따른다 (밝기는 세기로 정한다). 하늘색을 그대로 쓰면 밤·새벽에 밝기가 두 번 깎여 새까매진다
     tint(hemi.color, hemiSky, tmp.copy(sky[0]).lerp(sky[1], 0.5));
     tint(hemi.groundColor, hemiGround, tmp.copy(sky[2]));
@@ -263,6 +273,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     }
     hemi.intensity = (HEMI.base + HEMI.day * dl) * REAL.hemi;
     sun.intensity = (dl > 0 ? SUN.base + SUN.day * dl : SUN.base * REAL.moon) * lightFade;
+    renderer.toneMappingExposure = REAL.exposure * (1 - NOON.drop * noon);
   }
 
   return {

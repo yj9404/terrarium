@@ -13,12 +13,14 @@
 import * as THREE from 'three';
 import { createControls } from '../render/controls';
 import { createCritters } from '../render/critters';
+import { aimPoint } from '../render/pick';
 import { createCondensation } from '../render/glass';
 import { createTerrain } from '../render/terrain';
 import type { PixelScale } from '../render/controls';
 import { PROFILES, type Quality, type QualityProfile, type WaterLook } from '../render/quality';
 import { CENTER, createStage, nightness } from '../render/scene';
 import { createVoxels } from '../render/voxels';
+import { createWebs } from '../render/webs';
 import { BUG, FLOWER, TIME } from '../sim/params';
 import { newWorld } from '../sim/setup';
 import { step } from '../sim/step';
@@ -217,6 +219,7 @@ async function main(): Promise<void> {
   const terrain = createTerrain(stage.scene);
   const voxels = createVoxels(stage.scene, stage.clipPlanes, terrain.lift, terrain.ground);
   const critters = createCritters(stage.scene, stage.clipPlanes, voxels.waterLevel, terrain.lift);
+  const webs = createWebs(stage.scene, stage.clipPlanes, terrain.lift);
   const glass = createCondensation(stage.scene, stage.clipPlanes);
   glass.forceFog(FOG);
   const view = createControls(stage.renderer, canvas, stage.clipPlanes, [...stage.materials, ...voxels.materials]);
@@ -377,6 +380,7 @@ async function main(): Promise<void> {
         const snap = frames[f++ % FRAMES];
         terrain.sync(snap, view.cutPlane());
         glass.setSnapshot(snap);
+        webs.setSnapshot(snap);
         critters.setSnapshot(snap, now);
         lastSnap = now;
         dirty = true;
@@ -394,6 +398,7 @@ async function main(): Promise<void> {
       voxels.update(now);
       critters.update(now);
       glass.update(now);
+      webs.update(now, glass.fog(), view.cellPixels());
       const t2 = performance.now();
       const q = measuring && timer ? gl.createQuery() : null;
       if (q && timer) gl.beginQuery(timer.TIME_ELAPSED_EXT, q);
@@ -458,6 +463,21 @@ async function main(): Promise<void> {
     }
     let f = 0;
     let lastSnap = -Infinity;
+    let current = frames[0];
+    // 확대 지점 찾기 (main과 같다): 확대할 때 커서 아래 지점이 제자리에 있는지 눈으로 본다
+    view.setAim((x, y) => aimPoint(current.cells, view.camera, canvas, x, y, view.cutPlane(), realNow ? terrain.ground : null));
+    // 개발자 도구에서 확대 지점이 화면 어디에 있는지 재 볼 때 쓴다: __bench.aim(x, y)로 지점을, __bench.toScreen(p)로 지금 화면 자리를
+    Object.assign(window, {
+      __bench: {
+        aim: (x: number, y: number) => aimPoint(current.cells, view.camera, canvas, x, y, view.cutPlane(), realNow ? terrain.ground : null),
+        toScreen: (p: { x: number; y: number; z: number }) => {
+          const r = canvas.getBoundingClientRect();
+          const v = new THREE.Vector3(p.x, p.y, p.z).project(view.camera);
+          return { x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height };
+        },
+        cellPixels: () => view.cellPixels(),
+      },
+    });
     if (params.has('eye')) view.setEyeLevel(true);
     const loop = (now: number) => {
       view.update();
@@ -465,8 +485,10 @@ async function main(): Promise<void> {
       voxels.setDetail(view.cellPixels());
       if (now - lastSnap >= SNAPSHOT_INTERVAL) {
         const snap = frames[f++ % FRAMES];
+        current = snap;
         terrain.sync(snap, view.cutPlane());
         glass.setSnapshot(snap);
+        webs.setSnapshot(snap);
         critters.setSnapshot(snap, now);
         voxels.rebuild(snap, view.cutPlane());
         lastSnap = now;
@@ -474,6 +496,7 @@ async function main(): Promise<void> {
       voxels.update(now);
       critters.update(now);
       glass.update(now);
+      webs.update(now, glass.fog(), view.cellPixels());
       stage.render(view.camera);
       requestAnimationFrame(loop);
     };

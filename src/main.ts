@@ -3,13 +3,14 @@ import * as THREE from 'three';
 import './style.css';
 import { createControls, type PixelScale, type Projection } from './render/controls';
 import { createCritters } from './render/critters';
-import { pickCell } from './render/pick';
+import { aimPoint, pickCell } from './render/pick';
 import { preview } from './render/preview';
 import { AUTO_MEASURE_MS, AUTO_WATCH_MS, FpsMeter, PROFILES, type Quality, type QualityChoice, fpsOk, pickByFps, stepDown } from './render/quality';
 import { CENTER, createStage, nightness } from './render/scene';
 import { createCondensation } from './render/glass';
 import { createTerrain } from './render/terrain';
 import { createVoxels } from './render/voxels';
+import { createWebs } from './render/webs';
 import { TIME } from './sim/params';
 import { DECO_ENTRY, codexEntry } from './sim/codex';
 import { Cell, Kind, type Tool, Variant, X, XZ, Y, Z, daylight, idx, isCover, isGround, morningTick } from './sim/world';
@@ -83,14 +84,16 @@ const voxels = createVoxels(stage.scene, stage.clipPlanes, terrain.lift, terrain
 const glass = createCondensation(stage.scene, stage.clipPlanes);
 // 물 위의 생물은 화면의 수면 높이에 세운다
 const critters = createCritters(stage.scene, stage.clipPlanes, voxels.waterLevel, terrain.lift);
+// 거미가 머문 유리벽·줄기 곁의 거미줄 (화면 전용)
+const webs = createWebs(stage.scene, stage.clipPlanes, terrain.lift);
 const view = createControls(stage.renderer, canvas, stage.clipPlanes, [...stage.materials, ...voxels.materials]);
 
 let snap: Snapshot | null = null;
 // 확대하면 커서·손가락 아래 칸 윗면 쪽으로 회전 중심이 다가간다
-view.setAim((x, y) => {
-  const hit = snap ? pickCell(snap.cells, view.camera, canvas, x, y, view.cutPlane()) : null;
-  return hit ? new THREE.Vector3(hit.x - CENTER, hit.y + 0.5, hit.z - CENTER) : null;
-});
+// 확대 지점: 커서 아래 보이는 지표 (실사풍이면 매끄러운 지표)
+view.setAim((x, y) =>
+  snap ? aimPoint(snap.cells, view.camera, canvas, x, y, view.cutPlane(), realOn ? terrain.ground : null) : null,
+);
 let dirty = false;
 let lastBuild = 0;
 /** 해·달 자리에 쓰는 시각 (틱). 스냅샷 사이에도 해가 뚝뚝 끊기지 않게 받은 틱을 부드럽게 따라간다 */
@@ -246,6 +249,7 @@ function showSnapshot(m: Snapshot): void {
   // 생물이 서는 높이가 매끄러운 지표를 따르도록 지형을 먼저 맞춘다
   terrain.sync(m, view.cutPlane());
   glass.setSnapshot(m);
+  webs.setSnapshot(m);
   critters.setSnapshot(m, performance.now());
   refreshFollow();
   if (!pip.window) msg.hidden = true;
@@ -282,12 +286,10 @@ function showCatchUp(done: number, total: number, skipping: boolean): void {
   lastCatchUp = [done, total, skipping];
   if (done >= total) {
     catchUpBox.hidden = true;
-    catchUpBox.classList.remove('mini');
     finishing = false;
     beforeCatchUp = null;
     return;
   }
-  catchUpBox.classList.toggle('mini', skipping);
   const days = Math.max(1, Math.round(total / TIME.dayTicks));
   const pct = Math.floor((done / total) * 100);
   catchUpText.textContent = skipping ? t('skipping', { pct }) : t('catchUp', { days, pct });
@@ -757,6 +759,7 @@ function frame(): void {
   voxels.update(now);
   critters.update(now);
   glass.update(now);
+  webs.update(now, glass.fog(), view.cellPixels());
   followFrame();
   if (view.update()) dirty = true;
   voxels.setDetail(view.cellPixels());
