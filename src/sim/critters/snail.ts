@@ -4,7 +4,7 @@
  */
 import { SNAIL } from '../params';
 import { Cell, type Critter, H4, XZ, type World, daylight, isFlower, isFungus } from '../world';
-import { cellOf, escapeWater, maybeTurn, reverse, shouldFall, sniff, surfaceSoil, tryMove, unstick } from './common';
+import { cellOf, escapeWater, maybeTurn, onGroundWall, reverse, shouldFall, sniff, surfaceSoil, tryMove, unstick } from './common';
 
 const { AIR, MOSS, CLOVER, LEAF, DEAD } = Cell;
 const xz = XZ;
@@ -32,8 +32,9 @@ function eat(w: World, n: Critter): void {
 
 export function snailTick(w: World, n: Critter): void {
   unstick(w, n);
-  if (shouldFall(w, n)) n.y--;
-  else if (!escapeWater(w, n)) {
+  // 흙·돌 벽을 타는 중이면 떨어지지 않는다
+  if (shouldFall(w, n) && !onGroundWall(w, n)) n.y--;
+  else if (!escapeWater(w, n, 'ground')) {
     if (n.e < SNAIL.eatBelow && w.rng.chance(SNAIL.eatChance)) eat(w, n);
     const active = daylight(w.tick) < SNAIL.nightBelow || w.humidity > SNAIL.humidMin;
     if (w.rng.chance(active ? SNAIL.moveChanceActive : SNAIL.moveChance)) {
@@ -43,7 +44,7 @@ export function snailTick(w: World, n: Critter): void {
         if (f >= 0) dir = f;
       }
       dir = maybeTurn(w, dir);
-      if (tryMove(w, n, dir, false)) n.dir = dir;
+      if (tryMove(w, n, dir, 'ground')) n.dir = dir;
       else n.dir = w.rng.chance(0.5) ? reverse(dir) : w.rng.int(4);
     }
   }

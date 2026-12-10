@@ -1,8 +1,8 @@
 /**
- * 생물 공통 (SPEC 6절): 걸을 수 있는 칸, 떨어지기, 4방향 이동, 냄새 맡기, 사체, 물에서 나오기.
+ * 생물 공통 (SPEC 6절): 걸을 수 있는 칸, 떨어지기, 4방향 이동, 벽 타기, 냄새 맡기, 사체, 물에서 나오기.
  */
 import { CRITTER } from '../params';
-import { Cell, type Critter, TOP, X, XZ, Z, type World, idx } from '../world';
+import { Cell, type Critter, H4, TOP, X, XZ, Z, type World, idx, isGround } from '../world';
 
 // import한 값을 지역 상수로 복사해 둔다 (Vitest의 getter 변환이 hot path를 느리게 만든다)
 const { AIR, MOSS, DEAD, SEED, LEAF, WATER, CLOVER, FERN } = Cell;
@@ -21,6 +21,18 @@ export const walkable = (t: number): boolean =>
   t === AIR || t === MOSS || t === DEAD || t === SEED || t === LEAF || t === CLOVER || t === FERN;
 
 export const cellOf = (c: Critter): number => idx(c.x, c.y, c.z);
+
+/**
+ * 벽 타기: none 못 탄다, ground 흙·돌·점토 벽만 (쥐며느리·달팽이), any 걸을 수 없는 칸이면 무엇이든 (거미)
+ */
+export type Climb = 'none' | 'ground' | 'any';
+
+/** 옆(4방향)에 흙·돌·점토 벽이 붙어 있다: 벽을 타는 쥐며느리·달팽이는 이 동안 떨어지지 않는다 */
+export function onGroundWall(w: World, c: Critter): boolean {
+  const i = cellOf(c);
+  for (const o of H4) if (isGround(w.type[i + o])) return true;
+  return false;
+}
 
 /** 발밑이 빈 칸이나 씨앗이면 떨어진다 */
 export function shouldFall(w: World, c: Critter): boolean {
@@ -45,10 +57,10 @@ function leadsToWater(type: Uint8Array, i: number): boolean {
 
 /**
  * 진행 방향으로 한 칸. 막히면 한 칸 위로 올라갈 수 있으면 오른다.
- * climb이면(거미) 앞이 막혔을 때 벽을 타고 위로 올라간다.
+ * climb이 none이 아니면 앞이 탈 수 있는 벽으로 막혔을 때 벽을 타고 위로 한 칸 오른다. 위가 막혔으면 실패 (돌아선다).
  * 물 위로는 걸어 들어가지 않는다 (바로 아래가 물이거나, 낭떠러지 아래가 물인 칸): 물가에서 돌아선다.
  */
-export function tryMove(w: World, c: Critter, dir: number, climb: boolean): boolean {
+export function tryMove(w: World, c: Critter, dir: number, climb: Climb): boolean {
   const { type } = w;
   const nx = c.x + DX[dir];
   const nz = c.z + DZ[dir];
@@ -68,7 +80,7 @@ export function tryMove(w: World, c: Critter, dir: number, climb: boolean): bool
     c.y++;
     return true;
   }
-  if (climb && headroom) {
+  if (headroom && (climb === 'any' || (climb === 'ground' && isGround(type[ahead])))) {
     c.y++;
     return true;
   }
@@ -108,8 +120,11 @@ function shoreDirs(w: World, c: Critter): [number, number] | null {
   return Math.abs(bx) >= Math.abs(bz) ? [xDir, zDir] : [zDir, xDir];
 }
 
-/** 물 위에서 한 칸 헤엄친다: 앞 칸이 걸을 수 있으면 아래가 물이어도 들어가고, 막혔으면 한 칸 위로 오른다 */
-function swim(w: World, c: Critter, dir: number): boolean {
+/**
+ * 물 위에서 한 칸 헤엄친다: 앞 칸이 걸을 수 있으면 아래가 물이어도 들어가고, 막혔으면 한 칸 위로 오른다.
+ * 그보다 높은 흙·돌 벽이면 climb이 ground인 생물은 벽에 붙어 오르기 시작한다 (웅덩이에 갇히지 않게)
+ */
+function swim(w: World, c: Critter, dir: number, climb: Climb): boolean {
   if (dir < 0) return false;
   const { type } = w;
   const nx = c.x + DX[dir];
@@ -121,9 +136,14 @@ function swim(w: World, c: Critter, dir: number): boolean {
     c.z = nz;
     return true;
   }
-  if (c.y < TOP && walkable(type[cellOf(c) + xz]) && walkable(type[ahead + xz])) {
+  const headroom = c.y < TOP && walkable(type[cellOf(c) + xz]);
+  if (headroom && walkable(type[ahead + xz])) {
     c.x = nx;
     c.z = nz;
+    c.y++;
+    return true;
+  }
+  if (headroom && climb === 'ground' && isGround(type[ahead])) {
     c.y++;
     return true;
   }
@@ -135,7 +155,7 @@ function swim(w: World, c: Critter, dir: number): boolean {
  * drownTicks 넘게 못 나오면 에너지가 0이 되어 이번 틱 끝에 죽는다 (사체는 낙엽).
  * 물 위였으면 true
  */
-export function escapeWater(w: World, c: Critter): boolean {
+export function escapeWater(w: World, c: Critter, climb: Climb = 'none'): boolean {
   if (!onWater(w, c)) {
     c.wet = 0;
     return false;
@@ -148,9 +168,9 @@ export function escapeWater(w: World, c: Critter): boolean {
   if (!w.rng.chance(CRITTER.swimChance)) return true;
   const dirs = shoreDirs(w, c);
   if (dirs) {
-    if (swim(w, c, dirs[0])) c.dir = dirs[0];
-    else if (swim(w, c, dirs[1])) c.dir = dirs[1];
-  } else if (!swim(w, c, c.dir)) c.dir = w.rng.int(4);
+    if (swim(w, c, dirs[0], climb)) c.dir = dirs[0];
+    else if (swim(w, c, dirs[1], climb)) c.dir = dirs[1];
+  } else if (!swim(w, c, c.dir, climb)) c.dir = w.rng.int(4);
   return true;
 }
 

@@ -4,7 +4,7 @@
  */
 import { BUG } from '../params';
 import { Cell, type Critter, H4, XZ, type World } from '../world';
-import { cellOf, escapeWater, maybeTurn, reverse, shouldFall, sniff, surfaceSoil, tryMove, unstick } from './common';
+import { cellOf, escapeWater, maybeTurn, onGroundWall, reverse, shouldFall, sniff, surfaceSoil, tryMove, unstick } from './common';
 
 const { AIR, MOSS, CLOVER, LEAF, DEAD } = Cell;
 const xz = XZ;
@@ -44,8 +44,9 @@ function eat(w: World, b: Critter): void {
 
 export function bugTick(w: World, b: Critter): void {
   unstick(w, b);
-  if (shouldFall(w, b)) b.y--;
-  else if (!escapeWater(w, b)) {
+  // 흙·돌 벽을 타는 중이면 떨어지지 않는다
+  if (shouldFall(w, b) && !onGroundWall(w, b)) b.y--;
+  else if (!escapeWater(w, b, 'ground')) {
     eat(w, b);
     if (w.rng.chance(BUG.moveChance)) {
       let dir = b.dir;
@@ -54,7 +55,7 @@ export function bugTick(w: World, b: Critter): void {
         if (f >= 0) dir = f;
       }
       dir = maybeTurn(w, dir);
-      if (tryMove(w, b, dir, false)) b.dir = dir;
+      if (tryMove(w, b, dir, 'ground')) b.dir = dir;
       else b.dir = w.rng.chance(0.5) ? reverse(dir) : w.rng.int(4);
     }
   }

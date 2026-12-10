@@ -77,8 +77,8 @@ export function spiderTick(w: World, s: Critter): void {
       }
     }
     dir = maybeTurn(w, dir);
-    if (tryMove(w, s, dir, true)) s.dir = dir;
-    else if (detour >= 0 && tryMove(w, s, detour, true)) s.dir = detour;
+    if (tryMove(w, s, dir, 'any')) s.dir = dir;
+    else if (detour >= 0 && tryMove(w, s, detour, 'any')) s.dir = detour;
     else {
       s.dir = reverse(dir);
       s.rest = SPIDER.blockedRest;

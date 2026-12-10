@@ -34,7 +34,7 @@ describe('물 위의 생물', () => {
     const w = flat();
     pool(w, 26, 3);
     const b = newCritter(w, 22, ON, 26, 1, forever);
-    expect(tryMove(w, b, 0, false)).toBe(false);
+    expect(tryMove(w, b, 0, 'none')).toBe(false);
     expect(b.x).toBe(22);
   });
 
@@ -44,7 +44,7 @@ describe('물 위의 생물', () => {
     // 물가 둔덕을 두 칸 높이고 그 위에 세운다
     for (let y = ON; y <= ON + 1; y++) w.type[idx(22, y, 26)] = Cell.SOIL;
     const b = newCritter(w, 22, ON + 2, 26, 1, forever);
-    expect(tryMove(w, b, 0, false)).toBe(false);
+    expect(tryMove(w, b, 0, 'none')).toBe(false);
   });
 
   it('물 위에 놓이면 가장 가까운 물가로 헤엄쳐 나온다', () => {
@@ -71,12 +71,12 @@ describe('물 위의 생물', () => {
     expect(w.counters.drowned).toBe(0);
   });
 
-  it('둘레가 높은 벽이라 못 나오면 일정 시간 뒤 죽어 낙엽이 된다', () => {
+  it('둘레가 타지 못하는 높은 벽(다육 포기)이라 못 나오면 일정 시간 뒤 죽어 낙엽이 된다', () => {
     const w = flat();
     pool(w, 26, 2);
     for (let z = 23; z <= 29; z++)
       for (let x = 23; x <= 29; x++)
-        if (x === 23 || x === 29 || z === 23 || z === 29) for (let y = ON; y <= ON + 3; y++) w.type[idx(x, y, z)] = Cell.ROCK;
+        if (x === 23 || x === 29 || z === 23 || z === 29) for (let y = ON; y <= ON + 3; y++) w.type[idx(x, y, z)] = Cell.SUCC;
     const b = newCritter(w, 26, ON, 26, 5, forever);
     w.critters.bugs.push(b);
     for (let t = 0; t <= CRITTER.drownTicks; t++) updateCritters(w);
