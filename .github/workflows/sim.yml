@@ -22,7 +22,7 @@ on:
         description: 마지막 시드 (포함)
         default: '10'
       baseline:
-        description: 기준선 결과 파일 (balance만. 비우면 견주지 않음)
+        description: 기준선 결과 파일 (balance만. none이면 견주지 않음. 빈 값은 기본값으로 바뀐다)
         default: balance/baseline.json
 
 permissions:
@@ -98,7 +98,7 @@ jobs:
         run: |
           mkdir -p out
           args=(--merge "$(ls seeds/*.json | paste -sd,)" --save out/result.json --md out/summary.md)
-          if [ "$SCRIPT" = balance ] && [ -n "$BASELINE" ]; then
+          if [ "$SCRIPT" = balance ] && [ -n "$BASELINE" ] && [ "$BASELINE" != none ]; then
             [ -f "$BASELINE" ] || { echo "::error::기준선 파일이 없다: $BASELINE"; exit 1; }
             args+=(--baseline "$BASELINE")
           fi
