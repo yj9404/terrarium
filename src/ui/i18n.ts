@@ -1,6 +1,7 @@
 /**
- * 메뉴 문구의 한국어/영어 전환. 독·도감·현황·안내·일지의 라벨과 도감·개입 도구의 종 이름을 바꾸고,
- * 칸 정보·일지 사건 같은 내용 문장은 영어로 고정한다 (text.ts).
+ * 메뉴 문구의 한국어/영어 전환. 독·도감·현황·안내·일지의 짧은 라벨이 여기 있고,
+ * 칸 정보·일지 사건·이름표 같은 내용 문장은 text.ts가 같은 언어 설정으로 만든다.
+ * 왼쪽 위 시계(이름·날짜·때)만 영어로 고정한다.
  *
  * 기본값: 저장된 선택 → 없으면 navigator.languages에 ko가 있으면 한국어, 아니면 영어.
  * 정적인 요소는 data-t(글자), data-t-aria(aria-label), data-t-tip(aria-label + title)에 키를 적어 두면
@@ -176,7 +177,7 @@ function initial(): Lang {
   } catch {
     // 저장소를 못 쓰면 브라우저 언어로 정한다
   }
-  // 테스트(Node)처럼 navigator가 없거나 비어 있으면 영어
+  // navigator가 없거나 비어 있으면 영어 (Node 21+에는 navigator가 있어 테스트는 setup에서 언어를 정한다)
   const nav = typeof navigator === 'undefined' ? undefined : navigator;
   const prefs = nav?.languages?.length ? nav.languages : [nav?.language ?? ''];
   return prefs.some((l) => /^ko\b/i.test(l)) ? 'ko' : 'en';
@@ -227,6 +228,7 @@ export function setLang(l: Lang): void {
   } catch {
     // 저장소가 막혀 있으면 이번 방문 동안만 바꾼다
   }
-  applyStatic();
+  // 테스트(Node)에는 문서가 없다
+  if (typeof document !== 'undefined') applyStatic();
   for (const fn of listeners) fn();
 }

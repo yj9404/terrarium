@@ -20,7 +20,7 @@ import { createNameTag } from './ui/nametag';
 import { createPip, pipSupported } from './ui/pip';
 import { createStatus } from './ui/status';
 import { readSave, writeSave } from './ui/storage';
-import { type Followed, deathText, infoText, speciesNames, tagText, toolName } from './ui/text';
+import { type Followed, cellText, deathText, speciesNames, tagText, toolName } from './ui/text';
 import { CRITTER_STRIDE, DECO_STRIDE, type FromWorker, type Snapshot, type ToWorker } from './worker/protocol';
 
 /** 복셀 재구성은 이 간격(ms) 이상 벌어지게 한다 */
@@ -158,7 +158,7 @@ const legendPic = $<HTMLImageElement>('legend-pic');
 const legendName = $('legend-name');
 let legendTimer = 0;
 function showLegend(ids: string[]): void {
-  legendName.textContent = speciesNames(ids, lang());
+  legendName.textContent = speciesNames(ids);
   const pic = preview(ids[0]);
   if (pic) legendPic.src = pic;
   else legendPic.removeAttribute('src');
@@ -173,7 +173,7 @@ function showLegend(ids: string[]): void {
 worker.onmessage = (e: MessageEvent<FromWorker>) => {
   const m = e.data;
   if (m.type === 'info') {
-    if (m.id === infoId && m.info) showInfo(`(${m.x}, ${m.z}) · height ${m.y} · ${infoText(m.info)}`);
+    if (m.id === infoId && m.info) showInfo(cellText(m.x, m.y, m.z, m.info));
     return;
   }
   if (m.type === 'tool-failed') {
@@ -203,7 +203,7 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
     const legends = added.filter((id) => codexEntry(id)?.grade === 'legendary');
     const others = added.filter((id) => !legends.includes(id));
     // 여러 종이면 이름 대신 개수만 짧게 보이고, 누르면 도감을 연다
-    if (others.length === 1) showInfo(`${t('newSpecies')} · ${speciesNames(others, lang())}`);
+    if (others.length === 1) showInfo(`${t('newSpecies')} · ${speciesNames(others)}`);
     else if (others.length > 1) showInfo(t('newSpeciesCount', { n: others.length }), () => setCodex(true));
     if (legends.length) showLegend(legends);
     if (codexPanel.hidden !== true) renderCodex();

@@ -6,5 +6,5 @@ export default defineConfig({
   build: { target: 'es2022', chunkSizeWarningLimit: 700 },
   // 시뮬레이션을 하루쯤 돌리는 테스트가 많아 기본 5초는 기기가 바쁠 때 넘친다
   // 테스트 파일마다 세계(수 MB)를 여럿 만들어 돌리므로 병렬 수를 2로 묶어 메모리 부족을 막는다
-  test: { include: ['tests/**/*.test.ts'], environment: 'node', testTimeout: 20_000, maxWorkers: 2 },
+  test: { include: ['tests/**/*.test.ts'], setupFiles: ['tests/setup.ts'], environment: 'node', testTimeout: 20_000, maxWorkers: 2 },
 });
