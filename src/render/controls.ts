@@ -1,6 +1,9 @@
 /**
  * 카메라와 조작 (SPEC 8절): 회전·확대(OrbitControls), 90° 스냅, 아이소메트릭/원근 전환,
  * 도트 배율, 단면 보기, 개체 따라가기(SPEC-v2 3절).
+ *
+ * 회전·확대 중심은 늘 상자 가운데(home)다. 화면 이동(pan)은 없고, 확대도 커서·손가락 위치가 아니라 중심 기준이다.
+ * 따라가는 동안에만 중심이 개체로 옮겨 가고, 놓으면 가운데와 따라가기 전 배율로 부드럽게 돌아온다.
  */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -30,8 +33,11 @@ const FOLLOW_EASE = 0.15;
 /** 따라가기를 시작하면 이 배율(직교 줌)·거리(원근)까지 확대한다. 이미 더 가까우면 그대로 둔다 */
 const FOLLOW_ZOOM = 4;
 const FOLLOW_DISTANCE = 45;
-/** 확대는 시작하고 이 프레임 수 동안만 한다. 그 뒤 사용자가 휠로 바꾼 배율은 건드리지 않는다 */
+/** 확대는 시작하고 이 프레임 수 동안만 한다. 그 뒤 사용자가 휠로 바꾼 배율은 건드리지 않는다.
+ * 놓은 뒤 따라가기 전 배율로 되돌릴 때도 같은 프레임 수만 쓴다 */
 const FOLLOW_ZOOM_FRAMES = 40;
+/** 가운데로 돌아올 때 남은 거리가 이보다 작으면 딱 맞춘다 */
+const HOME_DONE = 0.01;
 
 export interface CutPlane {
   nx: number;
@@ -53,7 +59,7 @@ export interface ViewControls {
   cellPixels(): number;
   /**
    * 따라가기: 개체 위치(장면 좌표)를 매 프레임 주면 회전 중심을 그쪽으로 옮겨 화면 가운데에 두고, 처음에는 확대한다.
-   * null이면 그만 따라간다 (카메라는 그 자리에 둔다). start는 새 개체를 따라가기 시작할 때 true
+   * null이면 그만 따라가고 중심을 상자 가운데로, 배율을 따라가기 전으로 부드럽게 돌린다. start는 새 개체를 따라가기 시작할 때 true
    */
   follow(p: THREE.Vector3 | null, start?: boolean): void;
   /** 캔버스를 다른 창(PiP)으로 옮겼을 때처럼 크기를 다시 맞춘다 */
@@ -65,30 +71,36 @@ export function createControls(
   container: HTMLElement,
   clipPlanes: THREE.Plane[],
   materials: THREE.Material[],
-  // 상자 높이(0~31)의 가운데보다 조금 아래를 본다. 아래 조작부에 가리지 않게 상자가 살짝 위에 놓인다
-  target = new THREE.Vector3(0, 12, 0),
+  // 상자 가운데 축 위, 높이(0~31)의 가운데보다 조금 아래를 본다. 아래 조작부에 가리지 않게 상자가 살짝 위에 놓인다
+  home = new THREE.Vector3(0, 12, 0),
 ): ViewControls {
   const canvas = renderer.domElement;
   const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, -600, 600);
   const persp = new THREE.PerspectiveCamera(FOV, 1, 1, 800);
-  ortho.position.set(100, 82, 100).add(target);
+  ortho.position.set(100, 82, 100).add(home);
   persp.position.copy(ortho.position);
 
   let camera: THREE.OrthographicCamera | THREE.PerspectiveCamera = ortho;
-  let orbit = makeOrbit();
+  let orbit = makeOrbit(home);
   let pixelScale: PixelScale = 2;
   let snapTarget: number | null = null;
   const followAt = new THREE.Vector3();
   let following = false;
   let zoomFrames = 0;
+  /** 따라가기 전 배율(직교 줌 또는 원근 거리). 놓으면 이리로 돌아온다. 따라가지 않았으면 null */
+  let homeZoom: number | null = null;
+  let unzoomFrames = 0;
 
   const clip = new THREE.Plane(new THREE.Vector3(1, 0, 0), 0);
   let cutOn = false;
   const lastNormal = new THREE.Vector2(NaN, NaN);
 
-  function makeOrbit(): OrbitControls {
+  function makeOrbit(at: THREE.Vector3): OrbitControls {
     const c = new OrbitControls(camera, canvas);
-    c.target.copy(target);
+    c.target.copy(at);
+    // 회전 중심은 이 파일만 옮긴다: 끌어서 옮기기를 끄고, 확대는 커서가 아니라 중심을 향한다
+    c.enablePan = false;
+    c.zoomToCursor = false;
     c.enableDamping = true;
     c.dampingFactor = 0.12;
     c.rotateSpeed = ROTATE_SPEED;
@@ -162,23 +174,39 @@ export function createControls(
     if (Math.abs(delta) < SNAP_DONE) snapTarget = null;
   }
 
-  const shift = new THREE.Vector3();
-  function stepFollow(): void {
-    if (!following) return;
-    shift.copy(followAt).sub(orbit.target).multiplyScalar(FOLLOW_EASE);
-    orbit.target.add(shift);
-    camera.position.add(shift);
-    if (zoomFrames <= 0) return;
-    zoomFrames--;
+  /** 지금 배율: 직교면 줌, 원근이면 중심까지 거리 */
+  const zoomLevel = () => (camera === ortho ? ortho.zoom : camera.position.distanceTo(orbit.target));
+  /** 배율을 to 쪽으로 한 걸음. closerOnly면 to가 지금보다 확대일 때만 움직인다 */
+  function easeZoom(to: number, closerOnly: boolean): void {
     if (camera === ortho) {
-      if (ortho.zoom < FOLLOW_ZOOM) {
-        ortho.zoom += (FOLLOW_ZOOM - ortho.zoom) * FOLLOW_EASE;
-        ortho.updateProjectionMatrix();
-      }
+      if (closerOnly && ortho.zoom >= to) return;
+      ortho.zoom += (to - ortho.zoom) * FOLLOW_EASE;
+      ortho.updateProjectionMatrix();
     } else {
       const offset = camera.position.clone().sub(orbit.target);
       const d = offset.length();
-      if (d > FOLLOW_DISTANCE) camera.position.copy(orbit.target).add(offset.setLength(d + (FOLLOW_DISTANCE - d) * FOLLOW_EASE));
+      if (closerOnly && d <= to) return;
+      camera.position.copy(orbit.target).add(offset.setLength(d + (to - d) * FOLLOW_EASE));
+    }
+  }
+
+  const shift = new THREE.Vector3();
+  /** 중심을 따라가는 개체 쪽으로, 따라가지 않으면 상자 가운데로 옮긴다. 카메라도 같이 옮겨 보는 방향은 그대로다 */
+  function stepFollow(): void {
+    const goal = following ? followAt : home;
+    shift.copy(goal).sub(orbit.target);
+    // 가운데에 거의 다 왔으면 남은 만큼 한 번에 옮긴다
+    if (following || shift.lengthSq() >= HOME_DONE * HOME_DONE) shift.multiplyScalar(FOLLOW_EASE);
+    orbit.target.add(shift);
+    camera.position.add(shift);
+    if (following && zoomFrames > 0) {
+      zoomFrames--;
+      easeZoom(camera === ortho ? FOLLOW_ZOOM : FOLLOW_DISTANCE, true);
+    }
+    if (!following && unzoomFrames > 0 && homeZoom !== null) {
+      unzoomFrames--;
+      easeZoom(homeZoom, false);
+      if (unzoomFrames === 0) homeZoom = null;
     }
   }
 
@@ -199,10 +227,12 @@ export function createControls(
         ortho.updateProjectionMatrix();
       }
       next.position.copy(orbit.target).add(offset);
-      target.copy(orbit.target);
+      const at = orbit.target.clone();
       orbit.dispose();
       camera = next;
-      orbit = makeOrbit();
+      orbit = makeOrbit(at);
+      // 돌아갈 배율은 카메라마다 단위가 달라 버린다 (중심은 그대로 가운데로 돌아온다)
+      homeZoom = null;
       lastNormal.set(NaN, NaN);
     },
     setPixelScale(s) {
@@ -232,8 +262,13 @@ export function createControls(
       return h / (2 * camera.position.distanceTo(orbit.target) * TAN_HALF_FOV);
     },
     follow(p, start = false) {
+      if (p && !following && homeZoom === null) homeZoom = zoomLevel();
+      if (!p && following) unzoomFrames = FOLLOW_ZOOM_FRAMES;
       following = p !== null;
-      if (p) followAt.copy(p);
+      if (p) {
+        followAt.copy(p);
+        unzoomFrames = 0;
+      }
       if (start) zoomFrames = FOLLOW_ZOOM_FRAMES;
       if (!p) zoomFrames = 0;
     },

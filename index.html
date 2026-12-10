@@ -23,9 +23,10 @@
     <aside class="panel" id="panel" data-t-aria="panels" hidden></aside>
     <aside class="panel codex" id="codex-panel" data-t-aria="codex" hidden></aside>
 
-    <p class="perf" id="perf" aria-hidden="true"></p>
+    <!-- 개발용 표시: 주소에 ?debug가 있을 때만 main.ts가 보인다 -->
+    <p class="perf" id="perf" aria-hidden="true" hidden></p>
     <footer class="site" lang="en">
-      <a href="https://0jin.app" target="_blank" rel="noopener">0jin.app</a><span aria-hidden="true"> · </span><a href="mailto:contact@0jin.app">contact@0jin.app</a>
+      <a href="https://0jin.app" target="_blank" rel="noopener">0jin.app</a><span class="contact"><span aria-hidden="true"> · </span><a href="mailto:contact@0jin.app">contact@0jin.app</a></span>
     </footer>
     <p class="msg" id="msg" data-t="loading">Preparing the soil…</p>
 
@@ -65,11 +66,11 @@
         <button type="button" class="icon" id="rl" data-t-tip="rotateLeft"></button>
         <button type="button" class="icon" id="rr" data-t-tip="rotateRight"></button>
         <button type="button" class="icon" id="cut" aria-pressed="false" data-t-tip="cut"></button>
+        <button type="button" class="icon" id="more" aria-expanded="false" aria-controls="settings" data-t-tip="settings"></button>
         <button type="button" class="icon" id="pip" aria-pressed="false" data-t-tip="pipOpen" hidden></button>
         <span class="sep" aria-hidden="true"></span>
         <button type="button" class="icon" id="codex" aria-expanded="false" aria-controls="codex-panel" data-t-tip="codex"></button>
         <button type="button" class="icon" id="hand" aria-expanded="false" aria-controls="tools" data-t-tip="tools"></button>
-        <button type="button" class="icon" id="more" aria-expanded="false" aria-controls="settings" data-t-tip="settings"></button>
       </nav>
     </div>
     <script type="module" src="/src/main.ts"></script>

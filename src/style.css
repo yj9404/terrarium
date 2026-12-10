@@ -393,6 +393,20 @@ button.corner {
 .info[hidden] {
   display: none;
 }
+/* 누를 수 있는 안내 (새 종 여러 개 → 도감 열기): 알약 전체가 버튼이다 */
+.info.act {
+  padding: 0;
+  pointer-events: auto;
+}
+.info.act button {
+  min-width: 0;
+  min-height: 32px;
+  padding: 0 14px;
+  font-size: inherit;
+  border-radius: 12px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .hint .touch {
   display: none;
 }
@@ -529,10 +543,10 @@ button[aria-expanded='true'] {
   color: var(--on-moss);
 }
 
-/* 360px 폭에서도 아래 조작 줄(버튼 9개)이 한 줄에 들어가도록 버튼을 조금 좁힌다. 도구 줄은 줄바꿈한다 */
+/* 360px 폭에서도 아래 조작 줄(버튼 10개 + 구분선 2개)이 한 줄에 들어가도록 버튼을 좁힌다. 도구 줄은 줄바꿈한다 */
 @media (max-width: 420px) {
   .dock-wrap {
-    padding: 0 8px;
+    padding: 0 6px;
   }
   .dock {
     gap: 0;
@@ -542,11 +556,11 @@ button[aria-expanded='true'] {
     column-gap: 8px;
   }
   button {
-    min-width: 36px;
-    padding: 0 7px;
+    min-width: 32px;
+    padding: 0 5px;
   }
   button.icon {
-    width: 36px;
+    width: 32px;
   }
   .sep {
     margin: 0;
@@ -555,8 +569,11 @@ button[aria-expanded='true'] {
     padding: 0 2px 0 4px;
   }
 }
-/* 좁은 화면: 패널은 위쪽 전체 폭 시트 */
+/* 좁은 화면: 패널은 위쪽 전체 폭 시트, 아래 링크는 사이트 주소만 */
 @media (max-width: 640px) {
+  .site .contact {
+    display: none;
+  }
   .panel {
     left: max(8px, env(safe-area-inset-left));
     right: max(8px, env(safe-area-inset-right));

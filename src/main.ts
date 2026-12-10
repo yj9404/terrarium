@@ -44,6 +44,8 @@ const TAG_LIFT = 1.2;
 const PANEL_OPEN_MIN_WIDTH = 1000;
 /** 품질 선택을 저장하는 키 (상자 저장과 따로) */
 const QUALITY_KEY = 'terrarium.quality';
+/** 주소에 ?debug가 있을 때만 fps·tps·품질 개발용 표시를 보인다 */
+const DEBUG = new URLSearchParams(location.search).has('debug');
 
 const canvas = $<HTMLCanvasElement>('view');
 const msg = $('msg');
@@ -136,8 +138,17 @@ function showLid(open: boolean): void {
 // ---------- 칸 정보 ----------
 const info = $('info');
 let infoId = 0;
-function showInfo(text: string): void {
-  info.textContent = text;
+/** 칸 정보·안내 한 줄. action을 주면 줄 전체가 그 일을 하는 버튼이 된다 (다음 안내가 오면 없어진다) */
+function showInfo(text: string, action?: () => void): void {
+  info.textContent = '';
+  if (action) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = text;
+    b.addEventListener('click', action);
+    info.append(b);
+  } else info.textContent = text;
+  info.classList.toggle('act', action !== undefined);
   info.hidden = false;
 }
 
@@ -191,7 +202,9 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
     writeCodex(codex);
     const legends = added.filter((id) => codexEntry(id)?.grade === 'legendary');
     const others = added.filter((id) => !legends.includes(id));
-    if (others.length) showInfo(`${t('newSpecies')} · ${speciesNames(others)}`);
+    // 여러 종이면 이름 대신 개수만 짧게 보이고, 누르면 도감을 연다
+    if (others.length === 1) showInfo(`${t('newSpecies')} · ${speciesNames(others)}`);
+    else if (others.length > 1) showInfo(t('newSpeciesCount', { n: others.length }), () => setCodex(true));
     if (legends.length) showLegend(legends);
     if (codexPanel.hidden !== true) renderCodex();
     return;
@@ -512,7 +525,7 @@ canvas.addEventListener('pointerup', (e) => {
 });
 let lastHover = 0;
 canvas.addEventListener('pointermove', (e) => {
-  // 끌어서 돌리거나 옮기면 따라가기를 놓는다
+  // 끌어서 돌리면 따라가기를 놓는다 (중심은 상자 가운데로 돌아간다)
   if (down && e.buttons !== 0 && Math.hypot(e.clientX - down.x, e.clientY - down.y) >= TAP_MOVE) stopFollow();
   if (e.pointerType !== 'mouse' || e.buttons !== 0 || performance.now() - lastHover < HOVER_INTERVAL) return;
   lastHover = performance.now();
@@ -650,6 +663,7 @@ pipButton.addEventListener('click', () => {
 
 // ---------- 그리기 ----------
 const perf = $('perf');
+perf.hidden = !DEBUG;
 let frames = 0;
 let fpsSince = performance.now();
 
@@ -678,13 +692,15 @@ function frame(): void {
   stage.render(view.camera);
   stepAuto(now);
 
-  frames++;
-  if (now - fpsSince > 1000) {
-    const fps = (frames * 1000) / (now - fpsSince);
-    perf.textContent = `${fps.toFixed(0)} fps · ${(snap?.tps ?? 0).toFixed(1)} tps · ${qualityLine()}`;
-    frames = 0;
-    fpsSince = now;
-  }
+  if (DEBUG) showPerf(now);
   schedule();
+}
+function showPerf(now: number): void {
+  frames++;
+  if (now - fpsSince <= 1000) return;
+  const fps = (frames * 1000) / (now - fpsSince);
+  perf.textContent = `${fps.toFixed(0)} fps · ${(snap?.tps ?? 0).toFixed(1)} tps · ${qualityLine()}`;
+  frames = 0;
+  fpsSince = now;
 }
 schedule();
