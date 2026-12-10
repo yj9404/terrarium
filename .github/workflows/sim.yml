@@ -1,0 +1,118 @@
+# 긴 밸런스·도감 확인을 로컬 대신 여기서 돌린다 (CLAUDE.md "작업 방식").
+# 시드마다 작업 하나(matrix)로 나눠 돌리고, 마지막 작업에서 시드별 결과 JSON을 합쳐 판정한다.
+#   gh workflow run sim.yml -f script=balance -f days=60 -f seed_from=1 -f seed_to=10
+name: sim
+run-name: ${{ inputs.script }} ${{ inputs.days }}일 × 시드 ${{ inputs.seed_from }}~${{ inputs.seed_to }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      script:
+        description: 돌릴 스크립트
+        type: choice
+        options: [balance, codex]
+        default: balance
+      days:
+        description: 일수
+        default: '60'
+      seed_from:
+        description: 첫 시드
+        default: '1'
+      seed_to:
+        description: 마지막 시드 (포함)
+        default: '10'
+      baseline:
+        description: 기준선 결과 파일 (balance만. 비우면 견주지 않음)
+        default: balance/baseline.json
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      seeds: ${{ steps.seeds.outputs.seeds }}
+    steps:
+      - id: seeds
+        env:
+          DAYS: ${{ inputs.days }}
+          FROM: ${{ inputs.seed_from }}
+          TO: ${{ inputs.seed_to }}
+        run: |
+          for v in "$DAYS" "$FROM" "$TO"; do
+            [[ "$v" =~ ^[0-9]+$ ]] || { echo "::error::일수·시드는 0 이상의 정수여야 한다: '$v'"; exit 1; }
+          done
+          (( DAYS >= 1 && FROM >= 1 && TO >= FROM && TO - FROM < 50 )) || { echo "::error::일수 1 이상, 시드는 1 이상이고 한 번에 50개까지"; exit 1; }
+          echo "seeds=[$(seq -s, "$FROM" "$TO")]" >> "$GITHUB_OUTPUT"
+
+  run:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: ${{ fromJSON(needs.plan.outputs.seeds) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: 시드 ${{ matrix.seed }}
+        env:
+          SCRIPT: ${{ inputs.script }}
+          DAYS: ${{ inputs.days }}
+          SEED: ${{ matrix.seed }}
+        run: |
+          quiet=()
+          [ "$SCRIPT" = balance ] && quiet=(--quiet)
+          npx tsx "scripts/$SCRIPT.ts" --days "$DAYS" --seed "$SEED" --seeds 1 "${quiet[@]}" --save "seed-$SEED.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: seed-${{ matrix.seed }}
+          path: seed-${{ matrix.seed }}.json
+          retention-days: 7
+
+  merge:
+    needs: run
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: seed-*
+          path: seeds
+          merge-multiple: true
+      - name: 합쳐서 판정
+        env:
+          SCRIPT: ${{ inputs.script }}
+          BASELINE: ${{ inputs.baseline }}
+        run: |
+          mkdir -p out
+          args=(--merge "$(ls seeds/*.json | paste -sd,)" --save out/result.json --md out/summary.md)
+          if [ "$SCRIPT" = balance ] && [ -n "$BASELINE" ]; then
+            [ -f "$BASELINE" ] || { echo "::error::기준선 파일이 없다: $BASELINE"; exit 1; }
+            args+=(--baseline "$BASELINE")
+          fi
+          # 기준선보다 나빠진 목표가 있으면 스크립트가 1로 끝난다. 표는 그래도 남긴다
+          set +e
+          npx tsx "scripts/$SCRIPT.ts" "${args[@]}" > out/report.txt 2>&1
+          code=$?
+          set -e
+          cat out/report.txt
+          [ -f out/summary.md ] && cat out/summary.md >> "$GITHUB_STEP_SUMMARY"
+          exit $code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ inputs.script }}-result
+          path: out/
+          retention-days: 90

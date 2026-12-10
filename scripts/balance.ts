@@ -1,19 +1,23 @@
 /**
  * 화면 없이 N일 돌려 일별 집계를 출력한다. Worker를 거치지 않고 src/sim/을 직접 부른다.
  * 메모리를 아끼려고 시드를 한 프로세스에서 하나씩 차례로 돌린다 (세계는 한 번에 하나만 둔다).
- *   npm run balance -- --days 60 --seeds 10 [--seed 1] [--quiet] [--save out.json] [--baseline a.json,b.json]
+ *   npm run balance -- --days 60 --seeds 10 [--seed 1] [--quiet] [--save out.json] [--baseline balance/baseline.json] [--md out.md]
+ *   npm run balance -- --merge a.json,b.json [--baseline balance/baseline.json] [--save all.json] [--md out.md]
  * --seed는 첫 시드(기본 1), 시드는 그 값부터 1씩 늘린다. --quiet면 시드별 일별 표를 생략한다.
  * 끝에 밸런스 목표마다 시드별로 통과했는지 보고 "통과 n/시드 수"로 센다 (SPEC 7절).
- * --save면 목표별·시드별 통과 여부를 JSON으로 남기고, --baseline에 그런 파일(들)을 주면 같은 시드의
- * 기준선 통과 수를 나란히 보이고 기준선보다 적은 목표를 표시한다. 시드를 나눠 돌린 파일은 쉼표로 이어 준다.
+ * --save면 시드별 결과를 JSON으로 남긴다 (scripts/results.ts). --merge는 돌리지 않고 그런 파일들을 합쳐 같은 보고서를 낸다
+ * (GitHub Actions에서 시드마다 나눠 돌린 결과를 합칠 때).
+ * --baseline에 결과 파일(들)을 주면 같은 시드의 기준선 통과 수를 나란히 보이고, 통과 수가 적은 목표가 있으면 종료 코드 1로 끝난다.
+ * --md면 목표·요약 표를 마크다운으로 남긴다 (Actions 실행 요약용).
  */
-import { readFileSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { type Census, census, waterTotal } from '../src/sim/census';
 import { BUG, SNAIL, TIME, WORM } from '../src/sim/params';
 import { newWorld } from '../src/sim/setup';
 import { Cell, type Species } from '../src/sim/world';
 import { step } from '../src/sim/step';
+import { loadResults, mdTable, saveResults, seedLabel } from './results';
 
 const { values } = parseArgs({
   options: {
@@ -23,13 +27,18 @@ const { values } = parseArgs({
     quiet: { type: 'boolean', default: false },
     save: { type: 'string' },
     baseline: { type: 'string' },
+    merge: { type: 'string' },
+    md: { type: 'string' },
   },
 });
-const days = Number(values.days);
+const files = (list?: string) => (list ? list.split(',').filter(Boolean) : []);
+const merged = values.merge ? loadResults<SeedResult>(files(values.merge), 'balance') : undefined;
+const days = merged?.days ?? Number(values.days);
 const seeds = Number(values.seeds);
 const firstSeed = Number(values.seed);
 if (!(days > 0) || !(seeds > 0) || !Number.isInteger(firstSeed)) {
-  console.error('사용법: npm run balance -- --days 60 --seeds 10 [--seed 1] [--quiet] [--save out.json] [--baseline a.json,b.json]');
+  console.error('사용법: npm run balance -- --days 60 --seeds 10 [--seed 1] [--quiet] [--save out.json] [--baseline a.json] [--md out.md]');
+  console.error('        npm run balance -- --merge a.json,b.json [--baseline a.json] [--save all.json] [--md out.md]');
   process.exit(1);
 }
 /** 요약의 "범위"는 초기 변화가 가라앉은 이 날부터 본다 */
@@ -147,7 +156,8 @@ function trend(xs: number[]): number {
 }
 const range = (xs: number[]): Range => [Math.min(...xs), Math.max(...xs)];
 
-for (let s = firstSeed; s < firstSeed + seeds; s++) {
+if (merged) results.push(...merged.results);
+for (let s = firstSeed; !merged && s < firstSeed + seeds; s++) {
   const w = newWorld(s);
   const start = waterTotal(w);
   let prev = census(w);
@@ -219,10 +229,14 @@ for (let s = firstSeed; s < firstSeed + seeds; s++) {
   });
 }
 
+if (values.save) saveResults(values.save, { script: 'balance', days, results });
+/** 보고서에 쓰는 시드 수와 범위 (합친 결과면 파일들의 시드) */
+const count = results.length;
+const seedRange = seedLabel(results.map((r) => r.seed));
 const fmt = (r: Range) => `${r[0]}~${r[1]}`;
 const pct = (v: number) => (Number.isNaN(v) ? '-' : `${v >= 0 ? '+' : ''}${Math.round(v * 100)}%`);
 const gone = (d: number) => (d ? `${d}일` : '-');
-console.log(`\n# 요약: ${days}일 후 (시드 ${firstSeed}~${firstSeed + seeds - 1}), 범위는 ${SETTLE_DAY}일차부터`);
+console.log(`\n# 요약: ${days}일 후 (시드 ${seedRange}), 범위는 ${SETTLE_DAY}일차부터`);
 console.log(
   header('시드') +
     pad('풀 범위', 11) +
@@ -265,9 +279,9 @@ const alive = (k: Alive) => results.filter((r) => r.final[k] > 0).length;
 const eggSeeds = (k: Species) => results.filter((r) => r.hatched[k] > 0).length;
 console.log(
   `
-# 생존 (${days}일차): 거미 ${alive('spiders')}/${seeds}, 이끼 ${alive('moss')}/${seeds}, ` +
-    `달팽이 ${alive('snails')}/${seeds}, 지렁이 ${alive('worms')}/${seeds}, 쥐며느리 ${alive('bugs')}/${seeds}, ` +
-    `고사리 ${alive('ferns')}/${seeds}, 다육 ${alive('succulents')}/${seeds}, 클로버 ${alive('clover')}/${seeds}, 꽃 ${alive('flowers')}/${seeds}`,
+# 생존 (${days}일차): 거미 ${alive('spiders')}/${count}, 이끼 ${alive('moss')}/${count}, ` +
+    `달팽이 ${alive('snails')}/${count}, 지렁이 ${alive('worms')}/${count}, 쥐며느리 ${alive('bugs')}/${count}, ` +
+    `고사리 ${alive('ferns')}/${count}, 다육 ${alive('succulents')}/${count}, 클로버 ${alive('clover')}/${count}, 꽃 ${alive('flowers')}/${count}`,
 );
 console.log(
   `# 휴면 알로 돌아온 시드 (생존에 포함됨): 쥐며느리 ${eggSeeds('bugs')}, 거미 ${eggSeeds('spiders')}, ` +
@@ -283,7 +297,7 @@ for (const r of results) {
 }
 
 // ---------- 목표 판정: 목표마다 시드별 통과 여부 ----------
-/** 목표 이름 → 시드 → 통과. --save가 이 모양으로 남긴다 */
+/** 목표 이름 → 시드 → 통과 */
 type Passes = Record<string, Record<number, boolean>>;
 const goals: [string, (r: SeedResult) => boolean, (r: SeedResult) => string][] = [];
 goals.push([
@@ -316,32 +330,81 @@ goals.push([
   (r) => (Number.isNaN(r.habitat.fernLight) || Number.isNaN(r.habitat.succLight) ? '없음' : `${f2(r.habitat.fernLight)}<${f2(r.habitat.succLight)}`),
 ]);
 
-const passes: Passes = {};
-for (const [what, ok] of goals) passes[what] = Object.fromEntries(results.map((r) => [r.seed, ok(r)]));
-/** 기준선 파일(들)을 합친 것. 같은 시드가 여러 파일에 있으면 뒤 파일이 이긴다 */
-const baseline: Passes = {};
-for (const file of values.baseline ? values.baseline.split(',') : [])
-  for (const [what, bySeed] of Object.entries(JSON.parse(readFileSync(file, 'utf8')) as Passes))
-    baseline[what] = { ...baseline[what], ...bySeed };
-const seedList = results.map((r) => r.seed);
-const count = (bySeed: Record<number, boolean> | undefined) => seedList.filter((sd) => bySeed?.[sd]).length;
-const covered = (bySeed: Record<number, boolean> | undefined) => !!bySeed && seedList.every((sd) => sd in bySeed);
-console.log(`
-# 목표 (${days}일 × 시드 ${firstSeed}~${firstSeed + seeds - 1}): 시드별 통과 수${values.baseline ? ', 기준선과 같은 시드끼리 비교' : ''}`);
-let worse = 0;
-for (const [what, , got] of goals) {
-  const n = count(passes[what]);
-  let vs = '';
-  if (values.baseline) {
-    const b = baseline[what];
-    if (!covered(b)) vs = pad('기준선 없음', 14);
-    else {
-      const m = count(b);
-      if (n < m) worse++;
-      vs = pad(`기준선 ${m}/${seeds}`, 12) + (n < m ? ' 나빠짐' : '      ');
-    }
-  }
-  console.log(`통과 ${pad(`${n}/${seeds}`, 5)}${vs}  ${what}: ${results.map(got).join(' ')}`);
+const passesOf = (rs: SeedResult[]): Passes =>
+  Object.fromEntries(goals.map(([what, ok]) => [what, Object.fromEntries(rs.map((r) => [r.seed, ok(r)]))]));
+const passes = passesOf(results);
+/** 기준선은 시드별 결과를 지금 판정 코드로 다시 판정한다 (일수가 같아야 한다) */
+const base = values.baseline ? loadResults<SeedResult>(files(values.baseline), 'balance') : undefined;
+if (base && base.days !== days) {
+  console.error(`기준선은 ${base.days}일 결과라 ${days}일 결과와 견줄 수 없다`);
+  process.exit(1);
 }
-if (values.baseline) console.log(worse ? `\n# 기준선보다 통과 수가 적은 목표 ${worse}개` : '\n# 모든 목표에서 기준선보다 통과 수가 적지 않음');
-if (values.save) writeFileSync(values.save, JSON.stringify(passes, null, 1));
+const baseline = base ? passesOf(base.results) : undefined;
+const seedList = results.map((r) => r.seed);
+const missing = seedList.filter((sd) => base && !base.results.some((r) => r.seed === sd));
+const passCount = (bySeed: Record<number, boolean>) => seedList.filter((sd) => bySeed[sd]).length;
+/** 목표마다 [이름, 통과 수, 기준선 통과 수(없으면 NaN), 시드별 값] */
+const rows = goals.map(([what, , got]) => {
+  const n = passCount(passes[what]);
+  const m = baseline && !missing.length ? passCount(baseline[what]) : NaN;
+  return { what, n, m, worse: n < m, got: results.map(got) };
+});
+const worse = rows.filter((r) => r.worse).length;
+const verdict = !base
+  ? ''
+  : missing.length
+    ? `기준선에 시드 ${seedLabel(missing)}가 없어 견주지 않음`
+    : worse
+      ? `기준선보다 통과 수가 적은 목표 ${worse}개`
+      : '모든 목표에서 기준선보다 통과 수가 적지 않음';
+console.log(`
+# 목표 (${days}일 × 시드 ${seedRange}): 시드별 통과 수${base ? ', 기준선과 같은 시드끼리 비교' : ''}`);
+for (const r of rows) {
+  const vs = !base ? '' : Number.isNaN(r.m) ? pad('기준선 없음', 14) : pad(`기준선 ${r.m}/${count}`, 12) + (r.worse ? ' 나빠짐' : '      ');
+  console.log(`통과 ${pad(`${r.n}/${count}`, 5)}${vs}  ${r.what}: ${r.got.join(' ')}`);
+}
+if (verdict) console.log(`\n# ${verdict}`);
+
+if (values.md) {
+  const md: string[] = [`## 밸런스: ${days}일 × 시드 ${seedRange}`];
+  if (verdict) md.push(`**${worse ? '❌' : missing.length ? '⚠️' : '✅'} ${verdict}**`);
+  const head = ['목표', '통과', ...(base ? ['기준선', ''] : []), ...seedList.map((sd) => `시드 ${sd}`)];
+  md.push(
+    mdTable(
+      head,
+      rows.map((r) => [
+        r.what,
+        `${r.n}/${count}`,
+        ...(base ? [Number.isNaN(r.m) ? '-' : `${r.m}/${count}`, r.worse ? '나빠짐' : ''] : []),
+        ...r.got,
+      ]),
+    ),
+  );
+  md.push(`### ${days}일차 개체 수와 요약 (범위는 ${SETTLE_DAY}일차부터)`);
+  md.push(
+    mdTable(
+      ['시드', '풀', '이끼', '쥐며', '거미', '달팽', '지렁', '고사리', '다육', '클로버', '꽃', '버섯날', `풀 뒤 ${TREND_DAYS}일`, '쥐며 범위', '상한80%날(쥐/달/지)', '감소·반등', '물총량차'],
+      results.map((r) => [
+        r.seed,
+        r.final.plants,
+        r.final.moss,
+        r.final.bugs,
+        r.final.spiders,
+        r.final.snails,
+        r.final.worms,
+        r.final.ferns,
+        r.final.succulents,
+        r.final.clover,
+        r.final.flowers,
+        r.fungusDays,
+        pct(r.plantTrend),
+        fmt(r.bugs),
+        `${r.nearCapDays.bugs}/${r.nearCapDays.snails}/${r.nearCapDays.worms}`,
+        r.crash ? `-${Math.round(r.crash * 100)}%` : '없음',
+        r.drift.toExponential(1),
+      ]),
+    ),
+  );
+  writeFileSync(values.md, md.join('\n\n') + '\n');
+}
+if (worse) process.exitCode = 1;

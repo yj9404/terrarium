@@ -37,7 +37,13 @@ src/
   ui/             # 버튼, 현황, 관찰 일지
   main.ts
 scripts/
-  balance.ts      # 화면 없이 N일 돌려 일별 개체 수 출력
+  balance.ts      # 화면 없이 N일 돌려 일별 개체 수 출력, 목표 판정
+  codex.ts        # 화면 없이 N일 돌려 도감 항목별 출현 시드 수
+  results.ts      # 두 스크립트의 시드별 결과 JSON 저장·합치기
+balance/
+  baseline.json   # main 밸런스 기준선 (60일 × 시드 1~10, Actions로 만든 결과)
+.github/workflows/
+  sim.yml         # balance·codex를 시드별 병렬로 돌리고 합쳐 판정
 docs/
 ```
 
@@ -59,7 +65,12 @@ docs/
 
 ## 작업 방식
 
-- 마일스톤 하나씩 진행하고, 끝날 때마다 `npm run balance -- --days 60 --seeds 10 --quiet --baseline <main 결과.json>` 결과를 확인한다. 목표마다 시드 1~10 중 통과한 시드 수를 세고, main 기준선보다 통과 수가 적은 목표가 없어야 한다 (SPEC 7절). 기준선은 main에서 `--save`로 만든다.
+- 마일스톤 하나씩 진행하고, 끝날 때마다 60일 × 시드 1~10 밸런스를 확인한다. 목표마다 통과한 시드 수를 세고, `balance/baseline.json`(main 기준선)보다 통과 수가 적은 목표가 없어야 한다 (SPEC 7절).
+- **긴 밸런스·도감 확인(수십 일 × 여러 시드)은 로컬이 아니라 GitHub Actions로 돌린다.** 로컬에서 몇 시간씩 돌리면 메모리 부족으로 중간에 끊긴다. 로컬에서는 며칠 × 시드 한두 개로 동작만 확인한다.
+  - 실행: 커밋을 push한 뒤 `gh workflow run sim.yml -f script=balance -f days=60 -f seed_from=1 -f seed_to=10` (도감은 `-f script=codex -f days=90`). 기준선은 기본으로 `balance/baseline.json`과 견주고, `-f baseline=`로 비우면 견주지 않는다.
+  - 결과: `gh run watch`로 기다리고, 실행 요약(job summary)의 표를 보거나 `gh run download <run id> -n balance-result`로 `result.json`(시드별 결과), `report.txt`(전체 출력), `summary.md`(표)를 받는다. 기준선보다 나빠진 목표가 있으면 마지막 작업(merge)이 실패로 끝난다.
+  - 기준선 갱신: 밸런스를 일부러 바꿔 main에 넣었으면 그 커밋으로 `-f baseline=`을 줘 다시 돌리고, 받은 `result.json`을 `balance/baseline.json`으로 커밋한다.
+  - 로컬에서 짧게 확인: `npm run balance -- --days 3 --seeds 2 --quiet`처럼 돌릴 수 있다. 다만 기준선(60일)과 일수가 다르면 오류로 끝나니 기준선 없이 돌린다. 시드별 결과는 `--save`로 남기고 `--merge a.json,b.json`으로 합친다.
 - 밸런스를 바꿨으면 바꾸기 전후 결과를 커밋 메시지나 PR 설명에 남긴다.
 - 커밋은 마일스톤 단위로 쪼갠다.
 - 혼자 쓰는 저장소라 브랜치를 따로 만들지 않고 main에 바로 커밋한다.
