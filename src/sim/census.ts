@@ -44,6 +44,8 @@ export interface Census {
   hunts: number;
   /** 달팽이 새끼 누적 */
   snailBirths: number;
+  /** 갇힌 쥐며느리·달팽이가 벽을 타고 빠져나온 누적 수 */
+  trapEscapes: number;
 }
 
 export function waterTotal(w: World): number {
@@ -175,5 +177,6 @@ export function census(w: World): Census {
     fungusSpawns: w.counters.fungi,
     hunts: w.counters.hunts,
     snailBirths: w.counters.births.snails,
+    trapEscapes: w.counters.trapEscapes,
   };
 }

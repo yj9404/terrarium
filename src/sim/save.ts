@@ -25,10 +25,10 @@ const ENERGY_SCALE = 50;
 const U16_MAX = 65535;
 
 /**
- * 생물 한 마리: [id, x, y, z, e, age, maxAge, dir, rest, wet, cool, variant]. id는 개체마다 고유하고 불러와도 그대로라
- * 화면이 따라가던 개체를 이어 따라간다. wet·cool·variant는 나중에 더해서 없으면 0으로 읽는다
+ * 생물 한 마리: [id, x, y, z, e, age, maxAge, dir, rest, wet, cool, variant, hx, hz, still, tries, trapY]. id는 개체마다 고유하고
+ * 불러와도 그대로라 화면이 따라가던 개체를 이어 따라간다. wet부터는 나중에 더해서 없으면 기본값(0, 갇힘은 지금 자리·갇히지 않음)으로 읽는다
  */
-type CritterRow = [number, number, number, number, number, number, number, number, number, number?, number?, number?];
+type CritterRow = [number, number, number, number, number, number, number, number, number, number?, number?, number?, number?, number?, number?, number?, number?];
 
 interface SaveData {
   v: number;
@@ -120,8 +120,8 @@ function unpackEnergy(s: string, dst: Float32Array): void {
 }
 
 // ---------- 생물 ----------
-const toRow = (c: Critter): CritterRow => [c.id, c.x, c.y, c.z, c.e, c.age, c.maxAge, c.dir, c.rest, c.wet, c.cool, c.variant];
-const fromRow = ([id, x, y, z, e, age, maxAge, dir, rest, wet = 0, cool = 0, variant = 0]: CritterRow): Critter => ({
+const toRow = (c: Critter): CritterRow => [c.id, c.x, c.y, c.z, c.e, c.age, c.maxAge, c.dir, c.rest, c.wet, c.cool, c.variant, c.hx, c.hz, c.still, c.tries, c.trapY];
+const fromRow = ([id, x, y, z, e, age, maxAge, dir, rest, wet = 0, cool = 0, variant = 0, hx = x, hz = z, still = 0, tries = 0, trapY = -1]: CritterRow): Critter => ({
   id,
   x,
   y,
@@ -133,6 +133,11 @@ const fromRow = ([id, x, y, z, e, age, maxAge, dir, rest, wet = 0, cool = 0, var
   rest,
   wet,
   cool,
+  hx,
+  hz,
+  still,
+  tries,
+  trapY,
   eaten: false,
   variant,
 });

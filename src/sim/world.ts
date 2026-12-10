@@ -263,6 +263,8 @@ export interface Counters {
   blooms: number;
   /** 물 위에서 물가를 찾지 못해 죽은 생물 수 (deaths에도 들어간다) */
   drowned: number;
+  /** 갇힌 쥐며느리·달팽이가 벽을 타고 빠져나온 수 (TRAP) */
+  trapEscapes: number;
   /** 종별로 휴면 알이 깨어난 횟수 */
   hatched: Record<Species, number>;
   /** 결로로 맺힌 물방울 수 (도감 조건부 항목의 "습한 밤·비 온 날"에 쓴다) */
@@ -292,6 +294,12 @@ export interface Critter {
   wet: number;
   /** 다시 새끼를 칠 수 있을 때까지 남은 틱 (번식 쿨다운) */
   cool: number;
+  /** 갇힘 판정 (TRAP): 기준 자리, 거기 머문 틱, 그동안 움직이려 한 횟수, 갇힌 높이 (−1이면 갇히지 않음) */
+  hx: number;
+  hz: number;
+  still: number;
+  tries: number;
+  trapY: number;
   /** 잡아먹혀 이번 틱에 빠질 개체 */
   eaten: boolean;
   /** 겉모습 변이 (Variant) */
@@ -439,6 +447,7 @@ export function createWorld(seed: number): World {
       hunts: 0,
       blooms: 0,
       drowned: 0,
+      trapEscapes: 0,
       hatched: { bugs: 0, spiders: 0, snails: 0, worms: 0 },
       rain: 0,
       births: { bugs: 0, spiders: 0, snails: 0, worms: 0 },

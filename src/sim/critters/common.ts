@@ -1,7 +1,7 @@
 /**
  * 생물 공통 (SPEC 6절): 걸을 수 있는 칸, 떨어지기, 4방향 이동, 벽 타기, 냄새 맡기, 사체, 물에서 나오기.
  */
-import { CRITTER } from '../params';
+import { CRITTER, TRAP } from '../params';
 import { Cell, type Critter, H4, TOP, X, XZ, Z, type World, idx, isGround } from '../world';
 
 // import한 값을 지역 상수로 복사해 둔다 (Vitest의 getter 변환이 hot path를 느리게 만든다)
@@ -28,6 +28,7 @@ export const cellOf = (c: Critter): number => idx(c.x, c.y, c.z);
 export type Climb = 'none' | 'ground' | 'any';
 
 /** 옆(4방향)에 흙·돌·점토 벽이 붙어 있다: 벽을 타는 쥐며느리·달팽이는 이 동안 떨어지지 않는다 */
+/** 흙·돌·점토 벽에 붙어 있는가 (옆 칸 중 하나가 그렇다). 갇힌 쥐며느리·달팽이는 이 동안 떨어지지 않는다 */
 export function onGroundWall(w: World, c: Critter): boolean {
   const i = cellOf(c);
   for (const o of H4) if (isGround(w.type[i + o])) return true;
@@ -231,7 +232,50 @@ export function newCritter(
     rest: 0,
     wet: 0,
     cool: 0,
+    hx: x,
+    hz: z,
+    still: 0,
+    tries: 0,
+    trapY: -1,
     eaten: false,
     variant: 0,
   };
+}
+
+/** 갇혀서 벽을 타도 되는가 (TRAP) */
+export const trapped = (c: Critter): boolean => c.trapY >= 0;
+
+function resetTrap(c: Critter): void {
+  c.hx = c.x;
+  c.hz = c.z;
+  c.still = 0;
+  c.tries = 0;
+}
+
+/**
+ * 틱 끝에 갇힘 상태를 갱신한다 (쥐며느리·달팽이). tried: 이번 틱에 움직이려 했는가 (걷기·헤엄).
+ * 갇혀 있으면 갇힌 높이보다 TRAP.rise칸 위에 올라섰을 때 풀린다(탈출로 센다). 오르지 않고 옆으로 reach칸 넘게 벗어나도 풀린다
+ * (갇힌 게 아니었다). 아니면 기준 자리 둘레에 머문 시간과 시도로 갇힘을 판정한다
+ */
+export function trackTrap(w: World, c: Critter, tried: boolean): void {
+  const away = Math.abs(c.x - c.hx) + Math.abs(c.z - c.hz) > TRAP.reach;
+  if (trapped(c)) {
+    const standing = !shouldFall(w, c);
+    if (standing && c.y >= c.trapY + TRAP.rise) w.counters.trapEscapes++;
+    else if (!(standing && away)) return;
+    c.trapY = -1;
+    resetTrap(c);
+    return;
+  }
+  if (away) {
+    resetTrap(c);
+    return;
+  }
+  if (Math.abs(c.x - c.hx) + Math.abs(c.z - c.hz) > TRAP.reach) {
+    resetTrap(c);
+    return;
+  }
+  c.still++;
+  if (tried) c.tries++;
+  if (c.still >= (onWater(w, c) ? TRAP.wetTicks : TRAP.ticks) && c.tries >= TRAP.tries) c.trapY = c.y;
 }
