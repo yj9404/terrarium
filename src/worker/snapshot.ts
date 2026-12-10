@@ -3,8 +3,8 @@
  * 현황(status)과 초당 틱 수는 Worker의 상태라 여기서 다루지 않는다.
  */
 import { BUG, SNAIL, SPIDER, TIME, WORM } from '../sim/params';
-import { Cell, type Critter, Kind, N, type World, isFungus, isPlant } from '../sim/world';
-import { CRITTER_STRIDE, DECO_STRIDE } from './protocol';
+import { Cell, type Critter, Kind, N, TOP, X, XZ, Z, type World, isFungus, isPlant } from '../sim/world';
+import { CRITTER_STRIDE, DECO_STRIDE, RAIN_LOG_MAX } from './protocol';
 
 /** 셀 타입 사본과 칸별 표시값 0~255 (흙은 수분, 식물·버섯은 에너지, 물은 이번 틱에 떨어지는 빗방울이면 255) */
 export function packCells(w: World): { cells: Uint8Array; values: Uint8Array } {
@@ -58,4 +58,19 @@ export function packDeco(w: World): Int32Array {
   const out = new Int32Array(items.length * DECO_STRIDE);
   items.forEach((d, k) => out.set([d.id, d.kind, d.x, d.y, d.z], k * DECO_STRIDE));
   return out;
+}
+
+/**
+ * 이번 틱에 맨 윗줄에 맺힌 결로 비 (시뮬레이션이 막 만든 물 칸: 떨어지는 표시가 이번 틱)를 열 번호로 log에 더한다.
+ * 맨 윗줄 위에는 아무것도 없어 거기서 이번 틱에 떨어지기 시작한 물은 새로 맺힌 것뿐이다
+ */
+export function noteRain(w: World, log: number[]): void {
+  if (log.length >= RAIN_LOG_MAX) return;
+  const { type, fell, tick } = w;
+  for (let z = 1; z < Z - 1; z++)
+    for (let i = TOP * XZ + z * X + 1, end = i + X - 2; i < end; i++)
+      if (type[i] === Cell.WATER && fell[i] === tick) {
+        log.push(i - TOP * XZ);
+        if (log.length >= RAIN_LOG_MAX) return;
+      }
 }

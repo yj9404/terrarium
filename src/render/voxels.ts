@@ -9,6 +9,8 @@
  * - 물: 고인 물은 열마다 수면 높이로 만든 매끄러운 수면(water.ts), 빗방울은 작은 반투명 물방울.
  *   빗방울인지는 칸 모양으로 짐작하지 않고 시뮬레이션이 붙여 보낸 표시(표시값 255)만 따른다.
  *   예전에는 "아래나 옆에 물이 있으면 고인 물"로 짐작해, 웅덩이 바로 위나 다른 빗방울 옆을 지나는 빗방울이 큰 상자로 그려졌다.
+ * - 실사풍(품질 보통·높음): 땅(흙·돌·점토)은 terrain.ts가 매끄러운 메시로 그리므로 여기서는 그리지 않는다.
+ *   식물·버섯·낙엽·이끼 판 모델은 그대로 두고, 열마다 매끄러운 지표와 칸 윗면의 높이 차(lift)만큼 올리거나 내린다.
  */
 import * as THREE from 'three';
 import { Cell, N, TOP, X, XZ, Y, Z, idx } from '../sim/world';
@@ -37,6 +39,7 @@ import {
   voxGeometry,
 } from './models';
 import { CENTER } from './scene';
+import type { LiftFn } from './terrain';
 import { createTerrainTextures, hash } from './textures';
 import { createWater } from './water';
 
@@ -47,6 +50,8 @@ export const MOSS_PLATE = 0.25;
 const MOSS_DETAIL_PX = 12;
 /** 잎이 줄기를 찾는 거리 (칸) */
 const LEAF_STEM_RADIUS = 2;
+/** 실사풍: 이끼·클로버 판을 매끄러운 지표보다 이만큼 묻는다. 비탈에서 판 한쪽이 뜨는 것을 줄인다 (칸) */
+const PLATE_SINK = 0.1;
 /** 빗방울: 칸의 약 1/4 크기 (폭, 높이) */
 const DROP_W = 0.2;
 const DROP_H = 0.3;
@@ -171,9 +176,13 @@ export interface VoxelLayer {
   setQuality(q: QualityProfile): void;
   /** 햇빛: 수면 반사색, 빛나는 버섯의 밤 밝기 */
   setDaylight(dl: number, night: number): void;
+  /** 실사풍이면 땅 칸을 그리지 않고 모델을 매끄러운 지표 높이에 붙인다 (다음 rebuild부터) */
+  setRealistic(on: boolean): void;
 }
 
-export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[]): VoxelLayer {
+/** lift: 실사풍에서 모델을 매끄러운 지표에 붙이는 높이 차 (terrain.ts). 복셀 화면에서는 쓰지 않는다 */
+/** ground: 실사풍 물이 깊이를 잴 매끄러운 지표 높이 (terrain.ts) */
+export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[], lift: LiftFn = () => 0, groundAt: (x: number, z: number) => number = () => NaN): VoxelLayer {
   const tx = createTerrainTextures();
   const textured = (map: THREE.Texture) => new THREE.MeshLambertMaterial({ map, clippingPlanes: clipPlanes });
   const terrain = (map: THREE.Texture) => withAo(textured(map));
@@ -252,6 +261,7 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Vox
   for (const l of [stem, leaf, redShroom, brownShroom, glowShroom, fern, succ, ...flower]) l.shadow(true, true);
   water.mesh.receiveShadow = true;
   let nightGlow = false;
+  let realistic = false;
   let forced: boolean | null = null;
   let detail = false;
   const showDetail = (on: boolean) => {
@@ -320,13 +330,14 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Vox
   }
 
   return {
-    materials: [...soilMat, ...rockMat, ...mossSoilMat, clayMat, litterMat, mossPlateMat, cloverPlateMat, modelMat, water.material, dropMat],
+    materials: [...soilMat, ...rockMat, ...mossSoilMat, clayMat, litterMat, mossPlateMat, cloverPlateMat, modelMat, ...water.materials, dropMat],
     rebuild(snap, cut) {
       const T = snap.cells;
       const V = snap.values;
       const cnx = cut ? cut.nx : 0;
       const cnz = cut ? cut.nz : 0;
-      fillOcclusion(T, occ, cut, CENTER);
+      if (!realistic) fillOcclusion(T, occ, cut, CENTER);
+      const L: LiftFn = realistic ? lift : () => 0;
       for (const l of all) l.begin();
       for (let y = 1; y <= TOP; y++)
         for (let z = 1; z < Z - 1; z++)
@@ -337,16 +348,18 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Vox
             const wx = x - CENTER;
             const wz = z - CENTER;
             const n = NOISE[i];
-            /** 칸 바닥 높이 (모델 원점) */
-            const yb = y - 0.5;
+            /** 칸 바닥 높이 (모델 원점). 실사풍이면 매끄러운 지표에 붙인다 */
+            const dy = t === Cell.SOIL || t === Cell.ROCK || t === Cell.CLAY ? 0 : L(x, y, z);
+            const yb = y - 0.5 + dy;
             switch (t) {
               case Cell.WATER:
                 // 고인 물은 아래에서 열마다 수면으로 모은다
-                if (V[i] === 255) drop.push(wx, y, wz);
+                if (V[i] === 255) drop.push(wx, y + dy, wz);
                 continue;
               case Cell.SOIL:
               case Cell.ROCK:
               case Cell.CLAY: {
+                if (realistic) continue;
                 const d = cnx * wx + cnz * wz;
                 const open = openFaces(T, i, d, cnx, cnz);
                 if (!open) continue;
@@ -371,9 +384,10 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Vox
                   const d = cnx * wx + cnz * wz;
                   const open = openFaces(T, i, d, cnx, cnz);
                   const b = 1 + (n - 0.5) * CELL_NOISE;
-                  litter.push(wx, y, wz);
+                  litter.push(wx, y + dy, wz);
                   litter.color(b, b, b);
-                  packAo(occ, i, open, aoOut);
+                  // 실사풍에서는 땅 칸 AO(occ)를 채우지 않으므로 모든 면을 트인 것으로
+                  packAo(occ, i, realistic ? 0 : open, aoOut);
                   litter.ao(aoOut);
                 } else {
                   dead[Math.floor(hash(x, y, z + 5.3) * 3)].push(wx, yb, wz, hash(x + 2.1, y, z) * TAU);
@@ -388,7 +402,7 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Vox
                 const r = lin(172 - 110 * v + n * 4) / MOSS_FULL[0];
                 const g = lin(160 - 30 * v + n * 6) / MOSS_FULL[1];
                 const b = lin(80 - 40 * v) / MOSS_FULL[2];
-                mossPlate.push(wx, yb, wz);
+                mossPlate.push(wx, realistic ? yb - PLATE_SINK : yb, wz);
                 mossPlate.color(r, g, b);
                 mossClump.push(wx, yb, wz, Math.floor(hash(x, y + 1.3, z) * 4) * (Math.PI / 2));
                 mossClump.color(r, g, b);
@@ -407,7 +421,7 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Vox
                 continue;
               case Cell.CLOVER: {
                 const v = V[i] / 255;
-                cloverPlate.push(wx, yb, wz);
+                cloverPlate.push(wx, realistic ? yb - PLATE_SINK : yb, wz);
                 fade(cloverPlate, v, n);
                 cloverClump.push(wx, yb, wz, Math.floor(hash(x, y + 2.3, z) * 4) * (Math.PI / 2));
                 fade(cloverClump, v, n);
@@ -426,7 +440,7 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Vox
                 const dir = awayFromStem(T, x, y, z);
                 const yaw = dir ? Math.atan2(dir[0], dir[1]) : hash(x, y, z + 1.9) * TAU;
                 // 판은 잎 칸 중심에서 줄기 쪽으로 물러난 곳에서 시작해 잎 칸 너머로 처지며 뻗는다
-                leaf.push(wx - Math.sin(yaw) * LEAF_BACK, y + 0.125, wz - Math.cos(yaw) * LEAF_BACK, yaw);
+                leaf.push(wx - Math.sin(yaw) * LEAF_BACK, y + 0.125 + dy, wz - Math.cos(yaw) * LEAF_BACK, yaw);
                 const v = V[i] / 255;
                 leaf.color(lin(188 - 108 * v) / LEAF_FULL[0], lin(170 + n * 12) / LEAF_FULL[1], lin(80 - 22 * v) / LEAF_FULL[2]);
                 continue;
@@ -446,7 +460,7 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Vox
               }
             }
           }
-      water.setCells(T, V, pushDrop);
+      water.setCells(T, V, pushDrop, cut);
       for (const l of all) l.end();
     },
     update(now) {
@@ -469,6 +483,11 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Vox
     setDaylight(dl, night) {
       water.setDaylight(dl);
       if (nightGlow) glowMat.emissiveIntensity = GLOW.base + GLOW.night * night;
+    },
+    setRealistic(on) {
+      realistic = on;
+      water.setRealistic(on, on ? groundAt : null);
+      for (const l of [soil, rock, mossSoil, clay]) l.visible = !on;
     },
   };
 }

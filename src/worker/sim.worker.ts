@@ -12,7 +12,7 @@ import { step } from '../sim/step';
 import { applyTool, inspect, setLid } from '../sim/tools';
 import type { World } from '../sim/world';
 import { type FromWorker, SNAPSHOT_INTERVAL, type Snapshot, type Status, type ToWorker } from './protocol';
-import { packCells, packCritters, packDeco } from './snapshot';
+import { noteRain, packCells, packCritters, packDeco } from './snapshot';
 
 const LOOP_INTERVAL = 8;
 /** 한 번의 루프에서 계산에 쓰는 최대 시간(ms). 느린 기기에서 메시지 처리가 밀리지 않게 한다 */
@@ -60,10 +60,14 @@ let lastSave = performance.now();
 let watch: CodexWatch = createWatch([]);
 let codexFound: string[] = [];
 let codexRaised = false;
+/** 지난 스냅샷 뒤로 맺힌 결로 비 열 */
+let rainLog: number[] = [];
 
 /** 한 틱 돌리고, 개체 수 기록이 남은 틱이면 도감 판정을 한다 (따라잡는 동안에도) */
 function advance(w: World): void {
   step(w);
+  // 화면 갱신 없이 건너뛰는 동안에는 결로 비를 모으지 않는다 (보여 줄 수 없다)
+  if (!skipping) noteRain(w, rainLog);
   if (w.tick % JOURNAL.sampleTicks !== 0) return;
   const s = w.journal.samples[w.journal.samples.length - 1];
   if (!s || s.tick !== w.tick) return;
@@ -81,7 +85,9 @@ function postCodex(w: World): void {
 
 function buildSnapshot(w: World): Snapshot {
   const { cells, values } = packCells(w);
-  return { type: 'snapshot', tick: w.tick, cells, values, critters: packCritters(w), deco: packDeco(w), tps, status: buildStatus(w) };
+  const rain = Uint16Array.from(rainLog);
+  rainLog = [];
+  return { type: 'snapshot', tick: w.tick, cells, values, critters: packCritters(w), deco: packDeco(w), tps, humidity: w.humidity, rain, status: buildStatus(w) };
 }
 
 /** 기록이나 일지가 바뀌었을 때만 현황을 싣는다 */
@@ -96,7 +102,7 @@ function buildStatus(w: World): Status | undefined {
 }
 
 function post(msg: Snapshot): void {
-  ctx.postMessage(msg satisfies FromWorker, [msg.cells.buffer, msg.values.buffer, msg.critters.buffer, msg.deco.buffer]);
+  ctx.postMessage(msg satisfies FromWorker, [msg.cells.buffer, msg.values.buffer, msg.critters.buffer, msg.deco.buffer, msg.rain.buffer]);
 }
 
 function save(w: World): void {

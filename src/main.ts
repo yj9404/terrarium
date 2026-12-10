@@ -7,6 +7,8 @@ import { pickCell } from './render/pick';
 import { preview } from './render/preview';
 import { AUTO_MEASURE_MS, AUTO_WATCH_MS, FpsMeter, PROFILES, type Quality, type QualityChoice, fpsOk, pickByFps, stepDown } from './render/quality';
 import { CENTER, createStage, nightness } from './render/scene';
+import { createCondensation } from './render/glass';
+import { createTerrain } from './render/terrain';
 import { createVoxels } from './render/voxels';
 import { TIME } from './sim/params';
 import { DECO_ENTRY, codexEntry } from './sim/codex';
@@ -71,14 +73,29 @@ try {
 const send = (m: ToWorker) => worker.postMessage(m);
 
 const stage = createStage(canvas);
-const voxels = createVoxels(stage.scene, stage.clipPlanes);
+// 실사풍 지형 (품질 보통·높음). 식물·생물 모델은 그 매끄러운 지표 높이(lift)에 붙이고, 물은 그 높이로 깊이를 잰다.
+// 메시는 지형 Worker가 만든다. 준비되기 전에는 복셀 지형으로 그리고, 준비되면 실사풍으로 바꾼다
+const terrain = createTerrain(stage.scene);
+const voxels = createVoxels(stage.scene, stage.clipPlanes, terrain.lift, terrain.ground);
+// 실사풍 유리 결로
+const glass = createCondensation(stage.scene, stage.clipPlanes);
 // 물 위의 생물은 화면의 수면 높이에 세운다
-const critters = createCritters(stage.scene, stage.clipPlanes, voxels.waterLevel);
+const critters = createCritters(stage.scene, stage.clipPlanes, voxels.waterLevel, terrain.lift);
 const view = createControls(stage.renderer, canvas, stage.clipPlanes, [...stage.materials, ...voxels.materials]);
 
 let snap: Snapshot | null = null;
+// 확대하면 커서·손가락 아래 칸 윗면 쪽으로 회전 중심이 다가간다
+view.setAim((x, y) => {
+  const hit = snap ? pickCell(snap.cells, view.camera, canvas, x, y, view.cutPlane()) : null;
+  return hit ? new THREE.Vector3(hit.x - CENTER, hit.y + 0.5, hit.z - CENTER) : null;
+});
 let dirty = false;
 let lastBuild = 0;
+/** 해·달 자리에 쓰는 시각 (틱). 스냅샷 사이에도 해가 뚝뚝 끊기지 않게 받은 틱을 부드럽게 따라간다 */
+let sunTick = -1;
+/** 틱을 따라가는 빠르기: 프레임마다 남은 차이의 이 비율. 이보다 크게 벌어지면(따라잡기·처음) 바로 옮긴다 */
+const SUN_EASE = 0.12;
+const SUN_JUMP = 60;
 
 // ---------- 하늘과 시계 ----------
 const prefersDark = matchMedia('(prefers-color-scheme: dark)');
@@ -99,6 +116,10 @@ function phaseName(tick: number, dl: number): string {
 function applySky(tick: number): void {
   const dl = daylight(tick);
   stage.setDaylight(dl);
+  sunTick = sunTick < 0 || Math.abs(tick - sunTick) > SUN_JUMP ? tick : sunTick + (tick - sunTick) * SUN_EASE;
+  stage.setTime(sunTick);
+  glass.setDaylight(dl);
+  terrain.setNight(nightness(dl));
   voxels.setDaylight(dl, nightness(dl));
   critters.setNight(nightness(dl));
   if (Math.abs(dl - shownDl) < 0.01) return;
@@ -220,6 +241,9 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
 function showSnapshot(m: Snapshot): void {
   snap = m;
   dirty = true;
+  // 생물이 서는 높이가 매끄러운 지표를 따르도록 지형을 먼저 맞춘다
+  terrain.sync(m, view.cutPlane());
+  glass.setSnapshot(m);
   critters.setSnapshot(m, performance.now());
   refreshFollow();
   if (!pip.window) msg.hidden = true;
@@ -561,9 +585,24 @@ function showPixels(s: PixelScale): void {
   segmented<PixelScale>($('px'), [[0, { t: 'off' }], [1, '1'], [2, '2'], [3, '3'], [4, '4']], s, (v) => view.setPixelScale(v));
   view.setPixelScale(s);
 }
+/** 실사풍 화면: 품질이 실사풍이고 지형 메시가 준비됐을 때만. 그림자 종류가 이에 따라 다르므로 setQuality보다 먼저 부른다 */
+function applyRealistic(): void {
+  const on = PROFILES[quality].realistic && terrain.ready();
+  stage.setRealistic(on);
+  voxels.setRealistic(on);
+  glass.setVisible(on);
+  dirty = true;
+}
+terrain.onReady(() => {
+  realAt = performance.now();
+  applyRealistic();
+  stage.setQuality(PROFILES[quality]);
+});
 function applyQuality(q: Quality): void {
   quality = q;
   const p = PROFILES[q];
+  terrain.setEnabled(p.realistic);
+  applyRealistic();
   stage.setQuality(p);
   voxels.setQuality(p);
   critters.setQuality(p);
@@ -665,6 +704,9 @@ const perf = $('perf');
 perf.hidden = !DEBUG;
 let frames = 0;
 let fpsSince = performance.now();
+/** 첫 화면(첫 스냅샷을 그린 프레임)과 실사풍 지형이 붙은 때 (페이지를 열고부터 ms) */
+let firstAt = 0;
+let realAt = 0;
 
 function schedule(): void {
   const w = loopWin;
@@ -679,26 +721,41 @@ function frame(): void {
   const now = performance.now();
   voxels.update(now);
   critters.update(now);
+  glass.update(now);
   followFrame();
   if (view.update()) dirty = true;
   voxels.setDetail(view.cellPixels());
   if (snap && dirty && now - lastBuild > REBUILD_INTERVAL) {
+    terrain.sync(snap, view.cutPlane());
     voxels.rebuild(snap, view.cutPlane());
     dirty = false;
     lastBuild = now;
   }
   if (snap) applySky(snap.tick);
   stage.render(view.camera);
+  if (snap && !firstAt) firstAt = performance.now();
   stepAuto(now);
 
   if (DEBUG) showPerf(now);
   schedule();
 }
+/** 개발용 표시의 지형 부분 (실사풍): 꼭짓점 수, 처음 만든 시간, 다시 만든 횟수와 마지막 시간 */
+function terrainLine(): string {
+  if (!PROFILES[quality].realistic) return '';
+  const s = terrain.stats();
+  const k = (n: number) => `${(n / 1000).toFixed(1)}k`;
+  const ms = (n: number) => `${n.toFixed(0)}ms`;
+  return (
+    ` · mesh ${k(s.soilVertices)}+${k(s.rockVertices)}v · build ${ms(s.firstMs)} (worker, ${ms(s.firstWallMs)} wall, main ${ms(s.firstApplyMs)})` +
+    ` · rebuilt ${s.rebuilds}× (last ${s.lastChunks} chunks ${ms(s.lastMs)}) · fog ${glass.fog().toFixed(2)}`
+  );
+}
 function showPerf(now: number): void {
   frames++;
   if (now - fpsSince <= 1000) return;
   const fps = (frames * 1000) / (now - fpsSince);
-  perf.textContent = `${fps.toFixed(0)} fps · ${(snap?.tps ?? 0).toFixed(1)} tps · ${qualityLine()}`;
+  const boot = `first ${firstAt.toFixed(0)}ms${realAt ? ` · real ${realAt.toFixed(0)}ms` : ''}`;
+  perf.textContent = `${fps.toFixed(0)} fps · ${(snap?.tps ?? 0).toFixed(1)} tps · ${qualityLine()} · ${boot}${terrainLine()}`;
   frames = 0;
   fpsSince = now;
 }

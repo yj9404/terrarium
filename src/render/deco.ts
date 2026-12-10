@@ -9,6 +9,7 @@ import { Instances } from './instances';
 import type { QualityProfile } from './quality';
 import { BUTTERFLY_BODY, FIREFLY_BODY, FIREFLY_GLOW, butterflyWing, fossilPlate, frogBody, giantMushroom, rainbowArc, voxGeometry } from './models';
 import { CENTER } from './scene';
+import type { LiftFn } from './terrain';
 import { hash } from './textures';
 
 /** 모델 크기 배율 */
@@ -47,7 +48,8 @@ export interface DecoDrawer {
   setNight(night: number): void;
 }
 
-export function createDeco(scene: THREE.Scene, clipPlanes: readonly THREE.Plane[]): DecoDrawer {
+/** lift: 실사풍에서 땅에 놓이는 개체(큰 버섯·개구리·화석)를 매끄러운 지표에 붙이는 높이 차 */
+export function createDeco(scene: THREE.Scene, clipPlanes: readonly THREE.Plane[], lift: LiftFn = () => 0): DecoDrawer {
   const lit = new THREE.MeshLambertMaterial({ vertexColors: true, clippingPlanes: clipPlanes as THREE.Plane[] });
   const glowMat = new THREE.MeshBasicMaterial({ vertexColors: true });
   const haloMat = new THREE.MeshBasicMaterial({
@@ -145,7 +147,10 @@ export function createDeco(scene: THREE.Scene, clipPlanes: readonly THREE.Plane[
       const next = new Map<number, Item>();
       for (let o = 0; o < deco.length; o += DECO_STRIDE) {
         const id = deco[o];
-        next.set(id, { id, kind: deco[o + 1], x: deco[o + 2], y: deco[o + 3], z: deco[o + 4], phase: hash(id, 0.3, 7.1) * Math.PI * 2 });
+        const [kind, x, y, z] = [deco[o + 1], deco[o + 2], deco[o + 3], deco[o + 4]];
+        // 화석은 드러난 돌 칸 자체에 붙으므로 그 위 칸의 높이 차를 쓴다
+        const dy = lift(x, kind === DecoKind.FOSSIL ? y + 1 : y, z);
+        next.set(id, { id, kind, x, y: y + dy, z, phase: hash(id, 0.3, 7.1) * Math.PI * 2 });
       }
       items = next;
     },

@@ -12,6 +12,8 @@ export const SNAPSHOT_INTERVAL = 140;
 export const CRITTER_STRIDE = 9;
 /** 장식 개체 한 마리의 칸 수: [id, 종류(DecoKind), x, y, z] */
 export const DECO_STRIDE = 5;
+/** 스냅샷 하나에 싣는 결로 비 열 수 (10× 속도에서도 넉넉하게) */
+export const RAIN_LOG_MAX = 512;
 
 export type ToWorker =
   /**
@@ -56,6 +58,10 @@ export interface Snapshot {
   deco: Int32Array;
   /** 실제 초당 틱 수 (개발용 표시) */
   tps: number;
+  /** 공기 습도 (물 총량 단위). 화면이 유리 결로를 그린다 */
+  humidity: number;
+  /** 지난 스냅샷 뒤로 맨 윗줄 유리에 맺혀 떨어진 결로 비의 열 (z × X + x). 많으면 앞의 RAIN_LOG_MAX개만 */
+  rain: Uint16Array;
   status?: Status;
 }
 

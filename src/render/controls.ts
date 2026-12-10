@@ -2,11 +2,15 @@
  * 카메라와 조작 (SPEC 8절): 회전·확대(OrbitControls), 90° 스냅, 아이소메트릭/원근 전환,
  * 도트 배율, 단면 보기, 개체 따라가기(SPEC-v2 3절).
  *
- * 회전·확대 중심은 늘 상자 가운데(home)다. 화면 이동(pan)은 없고, 확대도 커서·손가락 위치가 아니라 중심 기준이다.
- * 따라가는 동안에만 중심이 개체로 옮겨 가고, 놓으면 가운데와 따라가기 전 배율로 부드럽게 돌아온다.
+ * 회전 중심(pivot): 화면 이동(pan)은 없고, 중심은 확대·축소로만 옮겨 간다.
+ * - 확대: 커서·손가락(두 손가락 가운데) 아래 지점을 찾아(setAim) 중심을 그쪽으로 확대한 만큼 조금씩 옮긴다.
+ * - 축소: 중심이 상자 가운데(home)로 돌아간다. 축소한 정도에 비례해 끝까지 축소하면 정확히 가운데다.
+ * - 중심은 상자 안을 벗어나지 않는다. 회전은 늘 지금 중심을 기준으로 한다.
+ * 따라가는 동안에는 중심이 개체이고, 놓으면 따라가기 전 중심과 배율로 부드럽게 돌아온다.
  */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { TOP, X, Z } from '../sim/world';
 
 export type Projection = 'iso' | 'persp';
 /** 0 = 도트 효과 끄기 (기기 해상도로 그림). 1은 CSS 픽셀 하나가 도트 하나 (고해상도 화면에서는 기기 픽셀 2~3개) */
@@ -38,6 +42,8 @@ const FOLLOW_DISTANCE = 45;
 const FOLLOW_ZOOM_FRAMES = 40;
 /** 가운데로 돌아올 때 남은 거리가 이보다 작으면 딱 맞춘다 */
 const HOME_DONE = 0.01;
+/** 회전 중심이 머무를 수 있는 곳: 상자 안쪽 칸 (장면 좌표) */
+const BOUNDS = new THREE.Box3(new THREE.Vector3(-(X - 2) / 2, 0.5, -(Z - 2) / 2), new THREE.Vector3((X - 2) / 2, TOP + 0.5, (Z - 2) / 2));
 
 export interface CutPlane {
   nx: number;
@@ -64,6 +70,10 @@ export interface ViewControls {
   follow(p: THREE.Vector3 | null, start?: boolean): void;
   /** 캔버스를 다른 창(PiP)으로 옮겼을 때처럼 크기를 다시 맞춘다 */
   resize(): void;
+  /** 개발용(bench): 지금 중심을 기준으로 카메라를 방위각 a(라디안, +z 쪽이 0, +x 쪽이 π/2)로 바로 돌린다 */
+  setAzimuth(a: number): void;
+  /** 확대할 때 다가갈 지점을 찾는 함수: 화면 좌표(client) → 장면 좌표, 못 찾으면 null */
+  setAim(aim: (clientX: number, clientY: number) => THREE.Vector3 | null): void;
 }
 
 export function createControls(
@@ -90,6 +100,26 @@ export function createControls(
   /** 따라가기 전 배율(직교 줌 또는 원근 거리). 놓으면 이리로 돌아온다. 따라가지 않았으면 null */
   let homeZoom: number | null = null;
   let unzoomFrames = 0;
+  /** 따라가지 않을 때의 회전 중심 */
+  const pivot = home.clone();
+  /** 마지막 확대 지점 (휠 커서 또는 두 손가락 가운데, client 좌표). 없으면 null */
+  let zoomAt: { x: number; y: number } | null = null;
+  let aim: ((clientX: number, clientY: number) => THREE.Vector3 | null) | null = null;
+  const touches = new Map<number, { x: number; y: number }>();
+  canvas.addEventListener('wheel', (e) => (zoomAt = { x: e.clientX, y: e.clientY }), { passive: true });
+  canvas.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'touch') touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!touches.has(e.pointerId)) return;
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (touches.size !== 2) return;
+    const [a, b] = [...touches.values()];
+    zoomAt = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  });
+  const lift = (e: PointerEvent) => touches.delete(e.pointerId);
+  canvas.addEventListener('pointerup', lift);
+  canvas.addEventListener('pointercancel', lift);
 
   const clip = new THREE.Plane(new THREE.Vector3(1, 0, 0), 0);
   let cutOn = false;
@@ -191,9 +221,9 @@ export function createControls(
   }
 
   const shift = new THREE.Vector3();
-  /** 중심을 따라가는 개체 쪽으로, 따라가지 않으면 상자 가운데로 옮긴다. 카메라도 같이 옮겨 보는 방향은 그대로다 */
+  /** 중심을 따라가는 개체 쪽으로, 따라가지 않으면 회전 중심(pivot)으로 옮긴다. 카메라도 같이 옮겨 보는 방향은 그대로다 */
   function stepFollow(): void {
-    const goal = following ? followAt : home;
+    const goal = following ? followAt : pivot;
     shift.copy(goal).sub(orbit.target);
     // 가운데에 거의 다 왔으면 남은 만큼 한 번에 옮긴다
     if (following || shift.lengthSq() >= HOME_DONE * HOME_DONE) shift.multiplyScalar(FOLLOW_EASE);
@@ -208,6 +238,27 @@ export function createControls(
       easeZoom(homeZoom, false);
       if (unzoomFrames === 0) homeZoom = null;
     }
+  }
+
+  /**
+   * 사용자가 바꾼 배율(z0 → z1)에 맞춰 회전 중심을 옮긴다. 확대면 확대 지점 쪽으로 (확대 비율만큼: 1 − 1/비율),
+   * 축소면 가운데 쪽으로 (가장 축소한 배율까지 남은 몫에 비례해 줄인다)
+   */
+  function zoomPivot(z0: number, z1: number): void {
+    if (Math.abs(z1 - z0) < 1e-6 || following || zoomFrames > 0 || unzoomFrames > 0) return;
+    const isOrtho = camera === ortho;
+    // closer: 확대 비율 (> 1이면 확대)
+    const closer = isOrtho ? z1 / z0 : z0 / z1;
+    if (closer > 1) {
+      const p = zoomAt && aim ? aim(zoomAt.x, zoomAt.y) : null;
+      if (p) pivot.addScaledVector(p.sub(pivot), 1 - 1 / closer);
+    } else {
+      const far = isOrtho ? orbit.minZoom : orbit.maxDistance;
+      const left0 = Math.abs(z0 - far);
+      const k = left0 < 1e-6 ? 0 : THREE.MathUtils.clamp(Math.abs(z1 - far) / left0, 0, 1);
+      pivot.sub(home).multiplyScalar(k).add(home);
+    }
+    BOUNDS.clampPoint(pivot, pivot);
   }
 
   return {
@@ -272,10 +323,23 @@ export function createControls(
       if (start) zoomFrames = FOLLOW_ZOOM_FRAMES;
       if (!p) zoomFrames = 0;
     },
+    setAim(fn) {
+      aim = fn;
+    },
+    setAzimuth(a) {
+      snapTarget = null;
+      const offset = camera.position.clone().sub(orbit.target);
+      const h = Math.hypot(offset.x, offset.z);
+      offset.set(Math.sin(a) * h, offset.y, Math.cos(a) * h);
+      camera.position.copy(orbit.target).add(offset);
+      orbit.update();
+    },
     update() {
       stepSnap();
       stepFollow();
+      const z0 = zoomLevel();
       orbit.update();
+      zoomPivot(z0, zoomLevel());
       return cutOn ? updateClip() : false;
     },
   };

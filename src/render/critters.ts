@@ -38,6 +38,7 @@ import {
 import { createDeco } from './deco';
 import { CENTER } from './scene';
 import { hash } from './textures';
+import type { LiftFn } from './terrain';
 import { isBuriedLitter, MOSS_PLATE } from './voxels';
 
 /**
@@ -193,8 +194,9 @@ const dist = (p: Waypoint, q: Waypoint) => Math.hypot(q.x - p.x, q.y - p.y, q.z 
 /**
  * 걷는 생물을 세울 높이. 시뮬레이션에서 생물은 이끼·낙엽·잎·씨앗 칸 안에도 설 수 있으므로
  * 화면에서는 그 칸에 그려진 것 위에 올린다: 낙엽 더미(상자)는 그 위로, 이끼 판·낙엽 한 장은 그 윗면에.
+ * 실사풍에서는 그 열의 매끄러운 지표 높이 차(lift)만큼 옮긴다 (판·낙엽 모델도 같은 만큼 옮겨 그린다).
  */
-function standY(cells: Uint8Array, x: number, y: number, z: number): number {
+function standY(cells: Uint8Array, x: number, y: number, z: number, lift: LiftFn): number {
   let yy = y;
   let i = idx(x, yy, z);
   while (yy < TOP && (cells[i] === Cell.SOIL || cells[i] === Cell.ROCK || cells[i] === Cell.CLAY || isBuriedLitter(cells, i))) {
@@ -202,7 +204,7 @@ function standY(cells: Uint8Array, x: number, y: number, z: number): number {
     i += XZ;
   }
   const t = cells[i];
-  return yy - 0.5 + (t === Cell.MOSS || t === Cell.CLOVER ? MOSS_PLATE : t === Cell.DEAD ? LEAF_TOP : 0);
+  return yy - 0.5 + (t === Cell.MOSS || t === Cell.CLOVER ? MOSS_PLATE : t === Cell.DEAD ? LEAF_TOP : 0) + lift(x, yy, z);
 }
 
 /** 옆 칸 (+x, −x, +z, −z) 인덱스 차 */
@@ -235,8 +237,16 @@ function silkAnchor(cells: Uint8Array, x: number, y: number, z: number): number 
   return top < 0 ? NaN : Math.min(top, ceiling - 0.5);
 }
 
-/** clipPlanes는 controls가 단면을 켜고 끌 때 채우고 비우는 배열 (비었으면 단면 없음) */
-export function createCritters(scene: THREE.Scene, clipPlanes: readonly THREE.Plane[], waterLevel: WaterLevel = () => NaN): CritterLayer {
+/**
+ * clipPlanes는 controls가 단면을 켜고 끌 때 채우고 비우는 배열 (비었으면 단면 없음).
+ * lift는 실사풍에서 모델을 매끄러운 지표에 붙이는 높이 차 (terrain.ts, 복셀 화면에서는 0)
+ */
+export function createCritters(
+  scene: THREE.Scene,
+  clipPlanes: readonly THREE.Plane[],
+  waterLevel: WaterLevel = () => NaN,
+  lift: LiftFn = () => 0,
+): CritterLayer {
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
   const layer = (list: Parameters<typeof voxGeometry>[0], colored = false) =>
     new Instances(scene, voxGeometry(list).scale(K, K, K), mat, colored);
@@ -308,7 +318,7 @@ export function createCritters(scene: THREE.Scene, clipPlanes: readonly THREE.Pl
     silkPos.set([x, y0, z, x, y1, z], silkN * 6);
     silkN++;
   };
-  const deco = createDeco(scene, clipPlanes);
+  const deco = createDeco(scene, clipPlanes, lift);
   const wormColors = Array.from({ length: WORM_SEGMENTS }, (_, k) => new THREE.Color(wormSegmentColor(k)));
 
   let tracks = new Map<number, Track>();
@@ -560,7 +570,7 @@ export function createCritters(scene: THREE.Scene, clipPlanes: readonly THREE.Pl
         // 지렁이는 흙 속 칸 가운데쯤, 걷는 생물은 그 칸에 그려진 것 위에
         const p: Waypoint = {
           x: gx - CENTER,
-          y: worm ? gy - SK / 2 : standY(T, gx, gy, gz),
+          y: worm ? gy - SK / 2 : standY(T, gx, gy, gz, lift),
           z: gz - CENTER,
           gx,
           gy,

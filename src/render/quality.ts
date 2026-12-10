@@ -1,5 +1,6 @@
 /**
  * 화면 품질 (보기 설정). 낮음·보통·높음은 무엇을 켜는지가 고정이다.
+ * 낮음은 복셀 화면, 보통·높음은 실사풍 화면(매끄러운 지형, 움직이는 해, 하늘 환경광, ACES 톤 매핑)이다. 그림자는 높음에서만.
  * 자동은 보통으로 처음 10초 fps를 재서 셋 중 하나를 고르고, 그 뒤로도 5초마다 평균 fps를 봐서 45 아래면 한 단계 내린다.
  * 내린 뒤 다시 올리지는 않는다 (오르내림이 반복되지 않게). 사용자가 품질을 직접 고르면 자동 조정은 멈춘다.
  * 품질은 그리는 쪽만 바꾼다. 시뮬레이션과 저장에는 영향이 없다.
@@ -13,7 +14,9 @@ export type QualityChoice = Quality | 'auto';
 export type WaterLook = 0 | 1 | 2;
 
 export interface QualityProfile {
-  /** 품질을 고를 때 도트 배율 기본값. 사용자가 따로 고르면 그 값을 쓴다 */
+  /** 실사풍 화면: 지형을 매끄러운 메시로, 빛을 해·달·하늘 환경광으로 그린다. 끄면 복셀 화면 */
+  realistic: boolean;
+  /** 품질을 고를 때 도트 배율 기본값. 사용자가 따로 고르면 그 값을 쓴다 (실사풍은 도트를 키우지 않는다) */
   pixelScale: PixelScale;
   /** 햇빛 그림자 맵: 지형·식물·생물이 그림자를 드리운다. 켜면 생물 발밑의 동그란 그림자는 끈다 */
   shadows: boolean;
@@ -23,9 +26,9 @@ export interface QualityProfile {
 }
 
 export const PROFILES: Record<Quality, QualityProfile> = {
-  low: { pixelScale: 3, shadows: false, nightGlow: false, water: 0 },
-  medium: { pixelScale: 2, shadows: false, nightGlow: false, water: 1 },
-  high: { pixelScale: 1, shadows: true, nightGlow: true, water: 2 },
+  low: { realistic: false, pixelScale: 3, shadows: false, nightGlow: false, water: 0 },
+  medium: { realistic: true, pixelScale: 1, shadows: false, nightGlow: false, water: 1 },
+  high: { realistic: true, pixelScale: 0, shadows: true, nightGlow: true, water: 2 },
 };
 
 /** 자동: 보통으로 이만큼(ms) 그려 보고 fps로 고른다 */
