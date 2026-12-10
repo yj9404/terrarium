@@ -1,10 +1,13 @@
 /**
  * 화면 없이 N일 돌려 일별 집계를 출력한다. Worker를 거치지 않고 src/sim/을 직접 부른다.
  * 메모리를 아끼려고 시드를 한 프로세스에서 하나씩 차례로 돌린다 (세계는 한 번에 하나만 둔다).
- *   npm run balance -- --days 60 --seeds 5 [--seed 1] [--quiet]
+ *   npm run balance -- --days 60 --seeds 10 [--seed 1] [--quiet] [--save out.json] [--baseline a.json,b.json]
  * --seed는 첫 시드(기본 1), 시드는 그 값부터 1씩 늘린다. --quiet면 시드별 일별 표를 생략한다.
- * 끝에 밸런스 목표(60일 × 5시드 기준)를 하나씩 판정한다.
+ * 끝에 밸런스 목표마다 시드별로 통과했는지 보고 "통과 n/시드 수"로 센다 (SPEC 7절).
+ * --save면 목표별·시드별 통과 여부를 JSON으로 남기고, --baseline에 그런 파일(들)을 주면 같은 시드의
+ * 기준선 통과 수를 나란히 보이고 기준선보다 적은 목표를 표시한다. 시드를 나눠 돌린 파일은 쉼표로 이어 준다.
  */
+import { readFileSync, writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { type Census, census, waterTotal } from '../src/sim/census';
 import { BUG, SNAIL, TIME, WORM } from '../src/sim/params';
@@ -15,16 +18,18 @@ import { step } from '../src/sim/step';
 const { values } = parseArgs({
   options: {
     days: { type: 'string', default: '60' },
-    seeds: { type: 'string', default: '5' },
+    seeds: { type: 'string', default: '10' },
     seed: { type: 'string', default: '1' },
     quiet: { type: 'boolean', default: false },
+    save: { type: 'string' },
+    baseline: { type: 'string' },
   },
 });
 const days = Number(values.days);
 const seeds = Number(values.seeds);
 const firstSeed = Number(values.seed);
 if (!(days > 0) || !(seeds > 0) || !Number.isInteger(firstSeed)) {
-  console.error('사용법: npm run balance -- --days 60 --seeds 5 [--seed 1] [--quiet]');
+  console.error('사용법: npm run balance -- --days 60 --seeds 10 [--seed 1] [--quiet] [--save out.json] [--baseline a.json,b.json]');
   process.exit(1);
 }
 /** 요약의 "범위"는 초기 변화가 가라앉은 이 날부터 본다 */
@@ -38,17 +43,15 @@ const TREND_DAYS = 20;
 /** 첫 주 쥐며느리 급증을 보는 기간과 목표 상한 (보고만 한다) */
 const EARLY_DAYS = 7;
 
-/** 밸런스 목표 */
+/**
+ * 밸런스 목표의 시드별 통과 기준 (SPEC 7절). 목표마다 통과한 시드 수를 세고, 변경은 기준선(main)보다 통과 수가 적은 목표가 없어야 한다.
+ * 시드 몇 개짜리 통과·미달은 혼돈으로도 뒤집혀(같은 코드가 시드 1~5와 6~10에서 갈렸다) 비율 문턱 대신 기준선과 견준다
+ */
 const GOAL = {
-  /** 풀: 뒤 20일 평균 변화가 시드마다 ±20% 이내 */
+  /** 풀: 뒤 20일 평균 변화가 ±20% 이내 */
   plantTrend: 0.2,
-  /** 상한 80% 이상인 날이 전체의 20% 이하 (쥐며느리·달팽이·지렁이) */
+  /** 상한 80% 이상인 날이 그 시드 날수의 20% 이하 (쥐며느리·달팽이·지렁이) */
   nearCapShare: 0.2,
-  /**
-   * 시드 중 이 비율 이상에서 생존 (5시드면 쥐며느리 5, 거미·이끼 3, 달팽이·지렁이·새 식물 4종 4).
-   * 쥐며느리는 휴면 알로 돌아온 시드를 빼고 센다
-   */
-  survive: { bugs: 1, spiders: 0.6, moss: 0.6, snails: 0.8, worms: 0.8, ferns: 0.8, succulents: 0.8, clover: 0.8, flowers: 0.8 },
 } as const;
 /** 먹이·포식으로 조절되는지: 최고점에서 이만큼 줄었다가 바닥에서 REBOUND만큼 다시 늘었는가 */
 const CRASH = 0.3;
@@ -259,8 +262,6 @@ for (const r of results) {
 }
 type Alive = 'spiders' | 'moss' | 'snails' | 'worms' | 'bugs' | 'ferns' | 'succulents' | 'clover' | 'flowers';
 const alive = (k: Alive) => results.filter((r) => r.final[k] > 0).length;
-/** 휴면 알로 돌아온 적 없이 끝까지 살아 있던 시드 수 */
-const aliveNoEgg = (k: Species) => results.filter((r) => r.final[k] > 0 && r.hatched[k] === 0).length;
 const eggSeeds = (k: Species) => results.filter((r) => r.hatched[k] > 0).length;
 console.log(
   `
@@ -281,45 +282,66 @@ for (const r of results) {
   console.log(pad(r.seed, 4) + pad(f2(h.fernLight), 10) + pad(f2(h.succLight), 10) + pad(f2(h.fernMoisture), 10) + pad(f2(h.succMoisture), 10));
 }
 
-// ---------- 목표 판정 ----------
-const total = days * seeds;
-const capShare = (k: Capped) => results.reduce((n, r) => n + r.nearCapDays[k], 0) / total;
-const mark = (ok: boolean) => (ok ? '통과' : '미달');
-const goals: [string, boolean, string][] = [];
-const need = (k: keyof typeof GOAL.survive) => Math.ceil(GOAL.survive[k] * seeds - 1e-9);
-const trends = results.map((r) => r.plantTrend);
+// ---------- 목표 판정: 목표마다 시드별 통과 여부 ----------
+/** 목표 이름 → 시드 → 통과. --save가 이 모양으로 남긴다 */
+type Passes = Record<string, Record<number, boolean>>;
+const goals: [string, (r: SeedResult) => boolean, (r: SeedResult) => string][] = [];
 goals.push([
-  `풀 뒤 ${TREND_DAYS}일 평균 변화 시드마다 ±${GOAL.plantTrend * 100}% 이내`,
-  trends.every((t) => Math.abs(t) <= GOAL.plantTrend),
-  trends.map(pct).join(' '),
+  `풀 뒤 ${TREND_DAYS}일 평균 변화 ±${GOAL.plantTrend * 100}% 이내`,
+  (r) => Math.abs(r.plantTrend) <= GOAL.plantTrend,
+  (r) => pct(r.plantTrend),
 ]);
-for (const [k, name] of [['snails', '달팽이'], ['worms', '지렁이']] as const) {
-  goals.push([`${name} 생존 ${need(k)}/${seeds} 이상`, alive(k) >= need(k), `${alive(k)}/${seeds}`]);
-}
-for (const [k, name] of [['bugs', '쥐며느리'], ['snails', '달팽이'], ['worms', '지렁이']] as const) {
-  const share = capShare(k);
+const survive = (k: Alive, name: string) =>
+  goals.push([`${name} ${days}일차 생존`, (r) => r.final[k] > 0, (r) => String(r.final[k])]);
+survive('snails', '달팽이');
+survive('worms', '지렁이');
+for (const [k, name] of [['bugs', '쥐며느리'], ['snails', '달팽이'], ['worms', '지렁이']] as const)
   goals.push([
     `${name} 상한(${CAPS[k]})의 ${NEAR_CAP * 100}% 이상인 날 ${GOAL.nearCapShare * 100}% 이하`,
-    share <= GOAL.nearCapShare,
-    `${Math.round(share * total)}/${total} (${Math.round(share * 100)}%)`,
+    (r) => r.nearCapDays[k] <= GOAL.nearCapShare * days,
+    (r) => String(r.nearCapDays[k]),
   ]);
-}
 goals.push([
-  `쥐며느리 생존 ${need('bugs')}/${seeds} (휴면 알로 돌아온 경우 제외)`,
-  aliveNoEgg('bugs') >= need('bugs'),
-  `${aliveNoEgg('bugs')}/${seeds}`,
+  '쥐며느리 생존 (휴면 알로 돌아온 경우 제외)',
+  (r) => r.final.bugs > 0 && r.hatched.bugs === 0,
+  (r) => (r.hatched.bugs ? `${r.final.bugs}(알)` : String(r.final.bugs)),
 ]);
-const crashed = results.filter((r) => r.crash > 0).length;
-goals.push([`쥐며느리 감소(최고점 -${CRASH * 100}%)·반등 시드마다`, crashed === seeds, `${crashed}/${seeds}`]);
-for (const [k, name] of [['spiders', '거미'], ['moss', '이끼'], ['ferns', '고사리'], ['succulents', '다육'], ['clover', '클로버'], ['flowers', '꽃']] as const) {
-  goals.push([`${name} 생존 ${need(k)}/${seeds} 이상`, alive(k) >= need(k), `${alive(k)}/${seeds}`]);
-}
-// 사는 곳이 갈리는지: 시드마다 고사리 칸이 더 어둡고, 다육 칸 흙이 더 마른가 (둘 중 하나라도 없는 시드는 뺀다)
-const split = results.filter((r) => !Number.isNaN(r.habitat.fernLight) && !Number.isNaN(r.habitat.succLight));
-const splitOk = split.filter(
+goals.push([`쥐며느리 감소(최고점 -${CRASH * 100}%)·반등`, (r) => r.crash > 0, (r) => (r.crash ? `-${Math.round(r.crash * 100)}%` : '없음')]);
+for (const [k, name] of [['spiders', '거미'], ['moss', '이끼'], ['ferns', '고사리'], ['succulents', '다육'], ['clover', '클로버'], ['flowers', '꽃']] as const)
+  survive(k, name);
+// 사는 곳이 갈리는지: 고사리 칸이 더 어둡고 다육 칸 흙이 더 마른가. 둘 중 하나라도 없는 시드는 미달로 센다
+goals.push([
+  '고사리·다육 사는 곳이 갈림 (고사리 빛 < 다육 빛, 다육 M < 고사리 M)',
   (r) => r.habitat.fernLight < r.habitat.succLight && r.habitat.succMoisture < r.habitat.fernMoisture,
-).length;
-goals.push(['고사리·다육 사는 곳이 갈림 (고사리 빛 < 다육 빛, 다육 M < 고사리 M)', split.length > 0 && splitOk === split.length, `${splitOk}/${split.length}`]);
+  (r) => (Number.isNaN(r.habitat.fernLight) || Number.isNaN(r.habitat.succLight) ? '없음' : `${f2(r.habitat.fernLight)}<${f2(r.habitat.succLight)}`),
+]);
+
+const passes: Passes = {};
+for (const [what, ok] of goals) passes[what] = Object.fromEntries(results.map((r) => [r.seed, ok(r)]));
+/** 기준선 파일(들)을 합친 것. 같은 시드가 여러 파일에 있으면 뒤 파일이 이긴다 */
+const baseline: Passes = {};
+for (const file of values.baseline ? values.baseline.split(',') : [])
+  for (const [what, bySeed] of Object.entries(JSON.parse(readFileSync(file, 'utf8')) as Passes))
+    baseline[what] = { ...baseline[what], ...bySeed };
+const seedList = results.map((r) => r.seed);
+const count = (bySeed: Record<number, boolean> | undefined) => seedList.filter((sd) => bySeed?.[sd]).length;
+const covered = (bySeed: Record<number, boolean> | undefined) => !!bySeed && seedList.every((sd) => sd in bySeed);
 console.log(`
-# 목표 (${days}일 × ${seeds}시드)`);
-for (const [what, ok, got] of goals) console.log(`${mark(ok)}  ${what}: ${got}`);
+# 목표 (${days}일 × 시드 ${firstSeed}~${firstSeed + seeds - 1}): 시드별 통과 수${values.baseline ? ', 기준선과 같은 시드끼리 비교' : ''}`);
+let worse = 0;
+for (const [what, , got] of goals) {
+  const n = count(passes[what]);
+  let vs = '';
+  if (values.baseline) {
+    const b = baseline[what];
+    if (!covered(b)) vs = pad('기준선 없음', 14);
+    else {
+      const m = count(b);
+      if (n < m) worse++;
+      vs = pad(`기준선 ${m}/${seeds}`, 12) + (n < m ? ' 나빠짐' : '      ');
+    }
+  }
+  console.log(`통과 ${pad(`${n}/${seeds}`, 5)}${vs}  ${what}: ${results.map(got).join(' ')}`);
+}
+if (values.baseline) console.log(worse ? `\n# 기준선보다 통과 수가 적은 목표 ${worse}개` : '\n# 모든 목표에서 기준선보다 통과 수가 적지 않음');
+if (values.save) writeFileSync(values.save, JSON.stringify(passes, null, 1));
