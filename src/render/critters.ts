@@ -13,12 +13,14 @@
  * - 쥐며느리는 거미가 THREAT.bug칸 안에 오면 몸을 공처럼 말고, 멀어지면 THREAT.hold초 뒤 다시 편다
  * - 달팽이는 거미나 바로 옆 생물이 있으면 눈자루를 움츠리고, 지나간 자리에 점액 자국을 남긴다
  * - 거미는 매달리면 머리를 위로 세워 줄을 타고, 멈춘 자리 가까이 거미줄이 있으면 그 가운데에 머리를 아래로 하고 앉는다
- * - 지렁이는 고리 마디가 경로를 따라 휘며 연동 운동을 한다. 단면 앞뿐 아니라 맨 윗 흙 칸에 오면 지표로 몸을 내민다
+ * - 지렁이는 고리 마디가 경로를 따라 휘며 연동 운동을 한다. 단면 앞에서는 늘 보이고, 맨 윗 흙 칸에 오면
+ *   밤이거나 결로 비가 내린 뒤 그 흙이 젖어 있을 때만 지표로 몸을 내민다 (화면 전용, 시뮬레이션과 상관없다)
  * - 화면에서 칸이 DETAIL_PX보다 작게 보이는 개체는 다리·세부 없는 단순한 몸으로 그린다
  */
 import * as THREE from 'three';
 import { walkable } from '../sim/critters/common';
-import { Cell, Kind, TOP, Variant, X, XZ, idx } from '../sim/world';
+import { TIME } from '../sim/params';
+import { Cell, Kind, TOP, Variant, X, XZ, daylight, idx } from '../sim/world';
 import { CRITTER_STRIDE, type Snapshot } from '../worker/protocol';
 import { Instances } from './instances';
 import type { QualityProfile } from './quality';
@@ -141,6 +143,20 @@ const WEB_SIT = { radius: 1.6, rate: 2.5 };
 const HANG_RATE = 6;
 /** 지표 지렁이: 머리부터 드러나는 마디 수, 몸이 흙으로 들어가는 기울기(칸/마디), 좌우로 휘는 폭, 드러나고 숨는 빠르기 (초당) */
 const WORM_SURFACE = { shown: 10, dive: 0.035, wiggle: 0.035, rate: 1.2 };
+/**
+ * 지렁이가 지표로 올라오는 때: 햇빛이 night 아래(밤)이거나, 결로 비가 내린 지 rainDays일 안이고 그 흙 칸 수분이 wet 이상.
+ * 지표 흙 수분은 보통 0.43~0.48이고 비가 내린 직후 0.5를 넘는다 (시드 1, 5일 동안 잰 값)
+ */
+const WORM_RISE = { night: 0.15, rainDays: 0.25, wet: 0.5 };
+
+/**
+ * 맨 윗 흙 칸의 지렁이가 지금 지표로 올라오는지 (화면 전용). moist는 스냅샷 값(흙 수분 × 255),
+ * lastRainTick은 마지막으로 결로 비가 내린 틱 (없으면 −∞)
+ */
+export function wormRises(tick: number, lastRainTick: number, moist: number): boolean {
+  if (daylight(tick) < WORM_RISE.night) return true;
+  return tick - lastRainTick <= WORM_RISE.rainDays * TIME.dayTicks && moist >= WORM_RISE.wet * 255;
+}
 /** 진행 방향(0 +x, 1 −x, 2 +z, 3 −z) → 모델(+z가 머리)의 y축 회전 */
 const DIR_YAW = [Math.PI / 2, -Math.PI / 2, 0, Math.PI];
 /** 거미 다리: 오른쪽(+x), 왼쪽 */
@@ -428,6 +444,8 @@ export function createCritters(
   const wormColors = Array.from({ length: WORM_SEGMENTS }, (_, k) => new THREE.Color(wormSegmentColor(k)));
 
   let tracks = new Map<number, Track>();
+  /** 마지막으로 결로 비가 내린 틱 (지렁이가 지표로 올라오는 때) */
+  let lastRainTick = -Infinity;
   let order: Track[] = [];
   /** 지난 프레임에 그린 개체와 그 위치 (단면에 가려진 개체는 없다). 고르기에 쓴다 */
   const shown = new Map<number, THREE.Vector3>();
@@ -887,6 +905,9 @@ export function createCritters(
       order = [];
       const C = snap.critters;
       const T = snap.cells;
+      // 지렁이가 지표로 올라올 때인지: 밤, 또는 결로 비가 내린 지 얼마 안 됐다 (시간이 거꾸로 가면 비 기억을 지운다)
+      if (snap.tick < lastRainTick) lastRainTick = -Infinity;
+      if (snap.rain.length) lastRainTick = snap.tick;
       for (let o = 0; o < C.length; o += CRITTER_STRIDE) {
         const id = C[o];
         const kind = C[o + 4];
@@ -976,7 +997,7 @@ export function createCritters(
         if (worm) {
           // 맨 윗 흙 칸: 바로 위가 흙·돌·점토·물이 아니다. 그 위 칸에 서는 높이가 지표
           const above = T[idx(gx, gy + 1, gz)];
-          t.surf = !isGroundCell(above) && above !== Cell.WATER;
+          t.surf = !isGroundCell(above) && above !== Cell.WATER && wormRises(snap.tick, lastRainTick, snap.values[idx(gx, gy, gz)]);
           if (t.surf) t.surfY = gy + 0.5 + lift(gx, gy + 1, gz);
         }
         t.fullness = C[o + 6];

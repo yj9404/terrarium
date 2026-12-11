@@ -10,6 +10,8 @@
  * ?lod: 이끼 LOD 비교 장면을 더한다 (보통 품질). ?view&quality=high&dl=0처럼 구경 모드에서 품질·햇빛을 고를 수 있다.
  * ?view&cut=pond: 상자 가운데 단면(x = 0 또는 z = 0)에 가장 많이 걸린 웅덩이를 찾아 그 축으로 자르고 웅덩이로 확대한다 (물 단면 확인용).
  * 품질마다 눈높이 시점(낮·밤)도 잰다. 보통은 틸트시프트, 높음은 깊이 기반 피사계 심도가 켜진다. ?view&eye는 눈높이로 들어가 본다.
+ * ?still=spider: 거미를 모든 스냅샷에서 첫 스냅샷 자리에 세워 둔다 (화면 쪽에만). 유리벽·줄기 가까이 선 거미 둘레에
+ * 거미줄이 쳐지고 거미가 그 위에 앉는다. ?view와 같이 쓰면 첫 거미줄이 쳐질 때 그리로 확대한다 (거미줄에 앉기 확인용).
  */
 import * as THREE from 'three';
 import { createControls } from '../render/controls';
@@ -26,8 +28,8 @@ import { BUG, FLOWER, TIME } from '../sim/params';
 import { newWorld } from '../sim/setup';
 import { step } from '../sim/step';
 import { applyTool } from '../sim/tools';
-import { Cell, type Critter, DecoKind, N, Variant, X, XZ, Y, Z, type World, daylight, idx, isCover, isGround } from '../sim/world';
-import { SNAPSHOT_INTERVAL, type Snapshot } from '../worker/protocol';
+import { Cell, type Critter, DecoKind, Kind, N, Variant, X, XZ, Y, Z, type World, daylight, idx, isCover, isGround } from '../sim/world';
+import { CRITTER_STRIDE, SNAPSHOT_INTERVAL, type Snapshot } from '../worker/protocol';
 import { noteRain, packCells, packCritters, packDeco } from '../worker/snapshot';
 
 const params = new URLSearchParams(location.search);
@@ -39,6 +41,7 @@ const MOSS = Number(params.get('moss') ?? 0);
 const DECO = params.has('deco');
 /** 실사풍 결로 세기 (0~1). 습도와 상관없이 고정한다 */
 const FOG = Number(params.get('fog') ?? 0.8);
+const STILL_SPIDERS = params.get('still') === 'spider';
 const QUALITIES = (params.get('quality') ?? 'low,medium,high').split(',').filter((q): q is Quality => q in PROFILES);
 /** 원인을 가르는 실험용: 품질 프로필의 항목을 덮어쓴다 (?px=2, ?shadows=0, ?glow=0, ?water=1) */
 const OVERRIDE: Partial<QualityProfile> = {
@@ -59,6 +62,18 @@ const REBUILD_INTERVAL = 100;
 
 const out = document.getElementById('out')!;
 const log = (s: string) => (out.textContent = s);
+/** 모든 스냅샷의 거미를 첫 스냅샷의 거미(자리·방향 그대로)로 바꾼다. 다른 생물은 그대로 움직인다 */
+function holdSpiders(frames: Snapshot[]): void {
+  const split = (c: Int32Array) => {
+    const keep: number[] = [];
+    const spiders: number[] = [];
+    for (let o = 0; o < c.length; o += CRITTER_STRIDE) (c[o + 4] === Kind.SPIDER ? spiders : keep).push(...c.subarray(o, o + CRITTER_STRIDE));
+    return { keep, spiders };
+  };
+  const held = split(frames[0].critters).spiders;
+  for (const f of frames) f.critters = Int32Array.from([...split(f.critters).keep, ...held]);
+}
+
 const nextFrame = () => new Promise<number>((r) => requestAnimationFrame(r));
 /** 이벤트 루프에 한 번 양보한다 (가려진 탭에서도 멈추지 않는다) */
 const channel = new MessageChannel();
@@ -235,6 +250,7 @@ async function main(): Promise<void> {
       rain: Uint16Array.from(rain),
     });
   }
+  if (STILL_SPIDERS) holdSpiders(frames);
   const cr = w.critters;
   const population = { bugs: cr.bugs.length, spiders: cr.spiders.length, snails: cr.snails.length, worms: cr.worms.length };
   /** 측정 스냅샷의 이끼·클로버 칸 수 */
@@ -498,6 +514,8 @@ async function main(): Promise<void> {
     let f = 0;
     let lastSnap = -Infinity;
     let current = frames[0];
+    /** ?still=spider: 아직 거미줄로 확대하지 않았다 */
+    let awaitWeb = STILL_SPIDERS;
     // 확대 지점 찾기 (main과 같다): 확대할 때 커서 아래 지점이 제자리에 있는지 눈으로 본다
     view.setAim((x, y) => aimPoint(current.cells, view.camera, canvas, x, y, view.cutPlane(), realNow ? terrain.ground : null));
     // 개발자 도구·자동 확인용: aim(x, y) 확대 지점, toScreen(p) 지금 화면 자리, cellPixels() 칸 크기, webs() 거미줄 가운데, snap() 지금 스냅샷
@@ -535,6 +553,14 @@ async function main(): Promise<void> {
       critters.update(now);
       glass.update(now);
       webs.update(now, glass.fog(), view.cellPixels());
+      if (awaitWeb) {
+        const c = webs.centers()[0];
+        if (c) {
+          awaitWeb = false;
+          view.follow(c, !params.has('zoom'));
+          log(`구경 모드 · 거미를 세워 둠 · 거미줄 (${c.x.toFixed(1)}, ${c.y.toFixed(1)}, ${c.z.toFixed(1)})로 확대`);
+        }
+      }
       stage.render(view.camera);
       requestAnimationFrame(loop);
     };

@@ -3,7 +3,9 @@
  */
 import { describe, expect, it } from 'vitest';
 import { pillBug, spider } from '../src/render/critter-models';
+import { wormRises } from '../src/render/critters';
 import { PART } from '../src/render/rig';
+import { TIME } from '../src/sim/params';
 
 /** rig 속성에서 다리 정점의 (위상, 쪽) 쌍 모음 */
 function legPhases(g: ReturnType<typeof pillBug>): Set<string> {
@@ -31,5 +33,23 @@ describe('실사풍 생물 모델', () => {
     const tris = (g: ReturnType<typeof pillBug>) => g.getIndex()!.count / 3;
     expect(tris(pillBug(false, false))).toBeLessThan(tris(pillBug(false, true)) * 0.6);
     expect(tris(spider(false, false))).toBeLessThan(tris(spider(false, true)) * 0.5);
+  });
+});
+
+describe('지표 지렁이', () => {
+  const noon = TIME.dayTicks * 10 + TIME.dayTicks / 4;
+  const midnight = TIME.dayTicks * 10 + (TIME.dayTicks * 3) / 4;
+  const wet = 140;
+  const dry = 115;
+
+  it('밤에는 흙이 말라 있어도 올라온다', () => {
+    expect(wormRises(midnight, -Infinity, dry)).toBe(true);
+  });
+
+  it('낮에는 비가 온 뒤 흙이 젖어 있을 때만 올라온다', () => {
+    expect(wormRises(noon, -Infinity, wet)).toBe(false);
+    expect(wormRises(noon, noon - 50, wet)).toBe(true);
+    expect(wormRises(noon, noon - 50, dry)).toBe(false);
+    expect(wormRises(noon, noon - TIME.dayTicks / 2, wet)).toBe(false);
   });
 });

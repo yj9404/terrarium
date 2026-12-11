@@ -87,6 +87,8 @@ function leg(out: Mesher, pts: THREE.Vector3[], r0: number, r1: number, sides: n
 export const BUG_LEN = 0.8;
 const BUG_PLATES = 7;
 const BUG_PLATE = { first: 0.27, gap: 0.083, len: 0.11, halfW: 0.22, h: 0.15, skirt: 0.045 };
+/** 쥐며느리 등판 단면: 가장 넓은 반폭, 옆 가장자리 높이, 등 마루 높이 (rig.ts 말기가 공 표면에 옮길 때 쓴다) */
+export const BUG_SECTION = { halfW: BUG_PLATE.halfW, skirt: BUG_PLATE.skirt, h: BUG_PLATE.h };
 
 /**
  * 쥐며느리: 살짝 겹친 등판 7마디(뒤 가장자리가 들려 앞 마디 밑으로 들어간다), 머리와 눈, 더듬이, 꼬리 마디와 꼬리 돌기, 다리 7쌍.

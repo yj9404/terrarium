@@ -6,7 +6,7 @@
  * - 지렁이는 고리 마디를 경로를 따라 늘어놓는다 (critters.ts가 마디 자리를 정한다)
  */
 import * as THREE from 'three';
-import { BUG_LEN, CLITELLUM, WORM_BAND, WORM_RINGS, WORM_SKIN, pillBug, slimeSpot, snail, SNAIL_HEAD, snailStalks, spider, wormRing, type ShellLook } from './critter-models';
+import { BUG_LEN, BUG_SECTION, CLITELLUM, WORM_BAND, WORM_RINGS, WORM_SKIN, pillBug, slimeSpot, snail, SNAIL_HEAD, snailStalks, spider, wormRing, type ShellLook } from './critter-models';
 import { Instances } from './instances';
 import { rigMaterials, rigTime } from './rig';
 
@@ -18,7 +18,7 @@ const SPIDER_GAIT = { duty: 0.5, lift: 0.08 };
  * 쥐며느리 말기: 굽히는 축 높이와 공이 됐을 때 더 올리는(음수면 내리는) 높이.
  * 축을 등 위쪽에 두어야 바깥 등판이 늘어나 마디 사이가 벌어지지 않는다 (배 쪽이 안에서 겹친다)
  */
-const BUG_CURL = { y: 0.18, rise: -0.15 };
+const BUG_CURL = { y: 0.18, rise: -0.15, ball: 0.15 };
 /** 달팽이 눈자루: 움츠리면 이만큼 줄인다 */
 const STALK_SHRINK = 0.8;
 /** 점액 자국: 남는 시간(초), 한꺼번에 남는 수, 바닥에서 띄우는 높이 */
@@ -77,7 +77,7 @@ export function createRealCritters(scene: THREE.Scene): RealCritters {
     sweep: RIG_STRIDE.bug * BUG_GAIT.duty,
     lift: BUG_GAIT.lift,
     duty: BUG_GAIT.duty,
-    curl: { len: BUG_LEN, y: BUG_CURL.y, rise: BUG_CURL.rise },
+    curl: { len: BUG_LEN, y: BUG_CURL.y, rise: BUG_CURL.rise, ...BUG_SECTION, ball: BUG_CURL.ball },
   });
   const spiderRig = rigMaterials(phong(20, '#202020'), { name: 'spider', sweep: RIG_STRIDE.spider * SPIDER_GAIT.duty, lift: SPIDER_GAIT.lift, duty: SPIDER_GAIT.duty });
   const snailMat = phong(70, '#4a4a46');

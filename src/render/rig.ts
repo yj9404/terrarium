@@ -8,7 +8,7 @@
  *
  * 걸음: 다리마다 위상이 밀린 한 주기 안에서 duty 몫은 발끝이 땅을 딛고 몸 뒤로 미끄러지고(몸이 나아가는 만큼이라
  * 발이 땅에 붙어 보인다), 나머지는 들어 올려 앞으로 옮긴다. 걸음 위상은 간 거리에 비례해 돈다 (critters.ts의 gait).
- * 말기: 몸 축(curl.y 높이)을 x축 둘레로 굽혀, 말린 정도 1이면 몸길이가 원 한 바퀴가 된다. 등이 바깥이라 공 모양이 된다.
+ * 말기: 몸 축(curl.y 높이)을 x축 둘레로 굽히다가, 끝에는 마디가 공 표면의 귤 조각이 되는 꼴로 넘어간다.
  */
 import * as THREE from 'three';
 
@@ -24,8 +24,12 @@ export interface RigConfig {
   lift: number;
   /** 한 주기 중 발이 땅에 닿아 있는 몫 */
   duty: number;
-  /** 말기: 몸길이, 굽히는 축 높이, 공이 됐을 때 바닥에 닿게 더 올리는 높이 (칸) */
-  curl?: { len: number; y: number; rise: number };
+  /**
+   * 말기 (칸): 몸길이, 반쯤 말 때 굽히는 축 높이와 바닥에 닿게 더 올리는 높이,
+   * 등판 단면(가장 넓은 반폭, 옆 가장자리 높이, 가장자리부터 등 마루까지 높이), 다 말린 공의 반지름.
+   * 몸 반폭은 모델과 같은 꼴 (halfW · (1 − (z / 0.56L)²)^0.45)로 본다
+   */
+  curl?: { len: number; y: number; rise: number; halfW: number; skirt: number; h: number; ball: number };
 }
 
 const HEAD = /* glsl */ `
@@ -60,15 +64,30 @@ vec3 rigDeform(vec3 p, inout vec3 n) {
   if (cu > 0.002) {
     float k = cu * 6.2831853 / RIG_CURL_LEN;
     float R = 1.0 / k;
-    float r = R + (p.y - RIG_CURL_Y);
+    // 반쯤 말린 자세: 몸 축을 원통처럼 굽힌다. 축 아래로 R보다 깊은 점(옆구리 끝·배·다리)도 축 반대편으로
+    // 넘어가지 않게 축까지의 거리를 지수로 줄인다
+    float r = R * exp((p.y - RIG_CURL_Y) / R);
     float th = p.z * k;
     float sn = sin(th);
     float co = cos(th);
-    // 공이 되며 옆구리도 안으로 오므린다
-    p = vec3(p.x * (1.0 - 0.3 * cu), RIG_CURL_Y - R + co * r, sn * r);
-    n = vec3(n.x, co * n.y - sn * n.z, sn * n.y + co * n.z);
-    // 몸 양 끝이 땅에 남게 올리고, 다 말리면 공 바닥이 땅에 닿게 조금 더
-    p.y += R * (1.0 - cos(3.14159265 * cu)) + cu * RIG_CURL_RISE;
+    vec3 cp = vec3(p.x * (1.0 - 0.3 * cu), RIG_CURL_Y - R + co * r + R * (1.0 - cos(3.14159265 * cu)) + cu * RIG_CURL_RISE, sn * r);
+    vec3 cn = vec3(n.x, co * n.y - sn * n.z, sn * n.y + co * n.z);
+    // 다 말린 공: 마디 하나하나가 공 표면의 귤 조각이 된다. 등 마루는 공 둘레(th)에, 옆 가장자리는 공의 양 극(±x)에 모인다.
+    // 원통으로만 굽히면 옆 가장자리가 마디마다 다른 자리에 놓여 옆에서 볼 때 지느러미처럼 튀어나왔다
+    float hw = max(0.06, RIG_CURL_HW * pow(clamp(1.0 - pow(p.z / (RIG_CURL_LEN * 0.56), 2.0), 0.0, 1.0), 0.45));
+    float dy = max(p.y - RIG_CURL_SKIRT, 0.0);
+    float lat = atan(p.x / hw, dy / RIG_CURL_H);
+    // 등판 바깥 면(타원 단면 위)이 1, 안쪽은 1보다 작다. 겹친 마디 앞 가장자리가 앞 마디 밑으로 들어가는 차이를 지킨다
+    float e = length(vec2(p.x / hw, dy / RIG_CURL_H));
+    // 다리·더듬이는 공 안쪽에, 꼬리 돌기처럼 등판보다 바깥으로 뻗은 몸 조각도 공 표면 밖으로 나오지 않게
+    e = min(e, part > 0.5 ? 0.8 : 1.0);
+    float rho = RIG_CURL_BALL * (0.55 + 0.45 * e);
+    vec3 dir = vec3(sin(lat), cos(lat) * co, cos(lat) * sn);
+    vec3 sp = vec3(0.0, RIG_CURL_BALL, 0.0) + rho * dir;
+    float out1 = dot(n.xy, vec2(p.x / hw, dy / RIG_CURL_H)) >= 0.0 ? 1.0 : -1.0;
+    float s = smoothstep(0.35, 1.0, cu);
+    p = mix(cp, sp, s);
+    n = normalize(mix(cn, dir * out1, s));
   }
 #endif
   return p;
@@ -79,7 +98,17 @@ const f = (x: number) => x.toFixed(5);
 
 function defines(cfg: RigConfig): Record<string, string | number | boolean> {
   const d: Record<string, string | number | boolean> = { RIG_DUTY: f(cfg.duty), RIG_LIFT: f(cfg.lift), RIG_SWEEP: f(cfg.sweep) };
-  if (cfg.curl) Object.assign(d, { RIG_CURL: true, RIG_CURL_LEN: f(cfg.curl.len), RIG_CURL_Y: f(cfg.curl.y), RIG_CURL_RISE: f(cfg.curl.rise) });
+  if (cfg.curl)
+    Object.assign(d, {
+      RIG_CURL: true,
+      RIG_CURL_LEN: f(cfg.curl.len),
+      RIG_CURL_Y: f(cfg.curl.y),
+      RIG_CURL_RISE: f(cfg.curl.rise),
+      RIG_CURL_HW: f(cfg.curl.halfW),
+      RIG_CURL_SKIRT: f(cfg.curl.skirt),
+      RIG_CURL_H: f(cfg.curl.h),
+      RIG_CURL_BALL: f(cfg.curl.ball),
+    });
   return d;
 }
 
