@@ -75,6 +75,16 @@ const GAIT: Record<number, { lag: number; accel: number; minSpeed: number; strid
 };
 /** 칸을 오르내리며 옆으로도 옮길 때(턱 오르기·내리기) 모서리를 뚫지 않게 곡선 위로 더 띄우는 높이 (높이 차 1칸 기준) */
 const HOP = 0.55;
+/** 턱 넘기로 보는 구간: 옆으로 한 칸 안팎(HOP_SIDE), 높이 차 반 칸~한 칸 반(HOP_RISE). 물 위·벽 타기 구간은 넘기지 않는다 */
+const HOP_SIDE = [0.7, 1.5] as const;
+const HOP_RISE = [0.5, 1.5] as const;
+/**
+ * 흙·돌 벽 타기 (쥐며느리·달팽이): 몸을 벽 쪽으로 CLIMB_REACH만큼 옮겨 배를 벽에 대고, 머리를 위로 세운다.
+ * CLIMB_RATE: 초당 자세가 바뀌는 빠르기 (붙을 때·떨어질 때 부드럽게)
+ */
+const CLIMB_REACH = 0.44;
+const CLIMB_RISE = 0.12;
+const CLIMB_RATE = 7;
 /** 두리번거리기: 멈춘 지 이만큼(초) 지나면, 초당 이 확률로 시작해 LOOK_TIME + 0~LOOK_SPREAD 초 동안 */
 const LOOK_AFTER = 0.8;
 const LOOK_RATE = 0.35;
@@ -121,6 +131,8 @@ interface Waypoint {
   wet: boolean;
   /** 거미가 매달렸으면 거미줄 위쪽 고정점 높이, 아니면 NaN */
   anchor: number;
+  /** 쥐며느리·달팽이가 흙·돌 벽을 타는 중이면 벽 쪽 방향(모델 y축 회전), 아니면 NaN */
+  wall: number;
 }
 
 interface Track {
@@ -157,6 +169,9 @@ interface Track {
   days: number;
   /** 겉모습 변이 (Variant) */
   variant: number;
+  /** 벽 타는 자세 정도 (0 서 있음, 1 벽에 붙어 섬)와 붙은 벽 쪽 방향 */
+  climb: number;
+  wallYaw: number;
 }
 
 /** 이름표에 쓰는 개체 정보. 장식 개체면 deco에 그 종류(DecoKind)가 있고 나머지는 쓰지 않는다 */
@@ -209,6 +224,20 @@ function standY(cells: Uint8Array, x: number, y: number, z: number, lift: LiftFn
 
 /** 옆 칸 (+x, −x, +z, −z) 인덱스 차 */
 const SIDE_OFFSETS = [1, -1, X, -X];
+
+const isGroundCell = (t: number) => t === Cell.SOIL || t === Cell.ROCK || t === Cell.CLAY;
+/**
+ * 흙·돌 벽을 타는 중인 쥐며느리·달팽이(발밑이 빈 칸이고 옆에 흙·돌·점토)의 벽 쪽 방향 (DIR_YAW). 진행 방향 쪽 벽을 먼저 본다.
+ * 아니면 NaN
+ */
+function wallSide(cells: Uint8Array, x: number, y: number, z: number, dir: number): number {
+  const i = idx(x, y, z);
+  const below = cells[i - XZ];
+  if (below !== Cell.AIR && below !== Cell.SEED) return NaN;
+  if (isGroundCell(cells[i + SIDE_OFFSETS[dir]])) return DIR_YAW[dir];
+  for (let k = 0; k < 4; k++) if (isGroundCell(cells[i + SIDE_OFFSETS[k]])) return DIR_YAW[k];
+  return NaN;
+}
 
 /**
  * 매달린 거미(발밑이 빈 칸)의 거미줄 고정점 높이. 붙잡고 있는 옆의 벽·줄기(걸을 수 없는 칸)를 따라 올라가
@@ -403,8 +432,11 @@ export function createCritters(
     const y2 = pointY(p2);
     const y3 = pointY(p3);
     out.set(cr(p0.x, p1.x, p2.x, p3.x), cr(y0, y1, y2, y3), cr(p0.z, p1.z, p2.z, p3.z));
+    // 턱 넘기: 옆으로 한 칸 가며 한 칸쯤 오르내리는 구간만. 물 위에서 밀려 오르내리거나 벽을 타는 구간은 곡선 그대로
     const dy = Math.abs(y2 - y1);
-    if (dy >= 0.5 && Math.abs(p2.x - p1.x) + Math.abs(p2.z - p1.z) > 0.3) out.y += HOP * Math.min(1, dy) * 4 * u * (1 - u);
+    const side = Math.abs(p2.x - p1.x) + Math.abs(p2.z - p1.z);
+    const ledge = side >= HOP_SIDE[0] && side <= HOP_SIDE[1] && dy >= HOP_RISE[0] && dy <= HOP_RISE[1];
+    if (ledge && !p1.wet && !p2.wet && Number.isNaN(p1.wall) && Number.isNaN(p2.wall)) out.y += HOP * Math.min(1, dy) * 4 * u * (1 - u);
     tangent.x = dcr(p0.x, p1.x, p2.x, p3.x);
     tangent.z = dcr(p0.z, p1.z, p2.z, p3.z);
   }
@@ -471,6 +503,35 @@ export function createCritters(
     return m1.multiply(rot);
   }
   const legPivot = new THREE.Vector3();
+
+  /** 벽 타는 자세의 몸 행렬: 벽 쪽으로 옮기고, 벽을 보는 방향으로 돌린 뒤 머리를 위로 세운다 (배가 벽에 닿는다) */
+  const climbBase = new THREE.Matrix4();
+  const climbPart = new THREE.Matrix4();
+  function climbMatrix(t: Track, yaw: number): THREE.Matrix4 {
+    const k = t.climb;
+    climbBase.makeRotationY(yaw).multiply(m2.makeRotationX((-Math.PI / 2) * k));
+    climbBase.setPosition(pos.x + Math.sin(t.wallYaw) * CLIMB_REACH * k, pos.y + CLIMB_RISE * k, pos.z + Math.cos(t.wallYaw) * CLIMB_REACH * k);
+    return climbBase;
+  }
+  /** 몸 행렬 위에 몸 기준 (x, y, z)만큼 옮긴 행렬 */
+  const offsetOn = (base: THREE.Matrix4, x: number, y: number, z: number) => climbPart.copy(base).multiply(m2.makeTranslation(x, y, z));
+
+  /** 벽을 타는 쥐며느리·달팽이: 서 있을 때와 같은 모델·걸음을 세운 몸 행렬 위에 그린다 */
+  function drawClimbing(t: Track, yaw: number, walk: number, time: number): void {
+    const base = climbMatrix(t, yaw);
+    if (t.kind === Kind.BUG) {
+      const bob = Math.abs(Math.sin(t.gait)) * BUG_BOB * K * walk;
+      const w = Math.sin(t.gait) * BUG_LEG_SWING * K * walk;
+      (t.variant === Variant.WHITE ? bugWhite : bug).pushMatrix(offsetOn(base, 0, bob, 0));
+      bugLegsA.pushMatrix(offsetOn(base, 0, bob, w));
+      bugLegsB.pushMatrix(offsetOn(base, 0, bob, -w));
+      return;
+    }
+    (t.variant === Variant.GOLD ? snailGold : t.variant === Variant.RAINBOW ? snailRainbow : snail).pushMatrix(base);
+    const swing = Math.sin(t.gait) * SNAIL_EYE_SWING * walk + Math.sin(time * 1.7 + t.phase) * SNAIL_EYE_IDLE * (1 - walk);
+    const rot = m1.makeRotationX(swing).setPosition(snailEyesPivot);
+    snailEyes.pushMatrix(climbPart.copy(base).multiply(rot));
+  }
 
   /** 지렁이 마디 위치 (단면 위로 옮긴 것) */
   const segs = Array.from({ length: WORM_SEGMENTS }, () => new THREE.Vector3());
@@ -577,14 +638,23 @@ export function createCritters(
           gz,
           wet: !worm && T[idx(gx, gy - 1, gz)] === Cell.WATER,
           anchor: kind === Kind.SPIDER ? silkAnchor(T, gx, gy, gz) : NaN,
+          wall: kind === Kind.BUG || kind === Kind.SNAIL ? wallSide(T, gx, gy, gz, C[o + 5]) : NaN,
         };
+        // 벽을 타는 동안은 칸 바닥 조금 위에 (서 있을 자리를 찾아 흙 위로 올리지 않는다)
+        if (!Number.isNaN(p.wall)) p.y = gy - 0.5 + lift(gx, gy, gz);
         let t = tracks.get(id);
         const end = t ? (t.queue.at(-1) ?? t.a) : null;
         if (t && end && Math.abs(end.x - p.x) + Math.abs(end.y - p.y) + Math.abs(end.z - p.z) <= TELEPORT) {
           // 같은 칸이면 길을 늘리지 않고 상태만 고친다. 칸이 바뀌었거나 선 높이가 달라졌으면 길에 더한다
+          const back = t.queue.length ? (t.queue.at(-2) ?? t.a) : null;
           if (end.gx === gx && end.gy === gy && end.gz === gz && Math.abs(end.y - p.y) < 0.01) {
             end.wet = p.wet;
             end.anchor = p.anchor;
+            end.wall = p.wall;
+          } else if (back && (t.queue.length >= 2 || t.u === 0) && back.gx === gx && back.gy === gy && back.gz === gz && end.gy !== gy) {
+            // 아직 가지 않은 칸에 갔다가 오르내려 바로 돌아왔다 (물가에서 물에 밀려 떴다 내려앉기, 막혀 돌아서기):
+            // 그 칸을 길에서 빼 제자리에서 턱을 넘었다 돌아오는 모습이 되풀이되지 않게 한다
+            t.queue.pop();
           } else t.queue.push(p);
         } else if (t) {
           // 너무 멀리 옮겨 갔다: 따라가지 않고 그 자리로
@@ -615,6 +685,8 @@ export function createCritters(
             fullness: 0,
             days: 0,
             variant: 0,
+            climb: Number.isNaN(p.wall) ? 0 : 1,
+            wallYaw: Number.isNaN(p.wall) ? yaw : p.wall,
           };
         }
         t.fullness = C[o + 6];
@@ -639,6 +711,14 @@ export function createCritters(
       for (const t of order) {
         move(t, dt, turn);
         pos.copy(t.pos);
+        // 벽 타기 자세: 지금 가까운 길 끝이 벽 타는 칸이면 벽 쪽을 보고 몸을 세운다
+        const near = t.u < 0.5 || !t.queue.length ? t.a : t.queue[0];
+        const onWall = !Number.isNaN(near.wall);
+        if (onWall) {
+          t.wallYaw = near.wall;
+          t.goal = near.wall;
+        }
+        t.climb += ((onWall ? 1 : 0) - t.climb) * Math.min(1, dt * CLIMB_RATE);
         if (t.kind === Kind.WORM) {
           // 흙 속이라 단면이 없으면 어차피 안 보인다
           if (cut) {
@@ -666,7 +746,11 @@ export function createCritters(
           pos.z += Math.cos(time * 1.1 + ph) * SILK_SWAY;
         }
         markShown(t.id, pos);
-        if (!hanging) shadow.push(pos.x, pos.y + SHADOW_LIFT, pos.z, 0, SHADOW_R[t.kind]);
+        if (!hanging && t.climb < 0.5) shadow.push(pos.x, pos.y + SHADOW_LIFT, pos.z, 0, SHADOW_R[t.kind]);
+        if (t.climb > 0.01 && (t.kind === Kind.BUG || t.kind === Kind.SNAIL)) {
+          drawClimbing(t, yaw, walk, time);
+          continue;
+        }
         if (t.kind === Kind.BUG) {
           // 간 거리만큼 걸음이 돌아 몸이 살짝 들썩이고 다리 두 묶음이 번갈아 앞뒤로
           const bob = Math.abs(Math.sin(t.gait)) * BUG_BOB * K * walk;

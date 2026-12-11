@@ -3,14 +3,19 @@
  * 도트 배율, 단면 보기, 개체 따라가기(SPEC-v2 3절).
  *
  * 회전 중심(pivot): 화면 이동(pan)은 없고, 중심은 확대·축소로만 옮겨 간다.
- * - 확대: 커서·손가락(두 손가락 가운데) 아래 지점을 찾아(setAim) 중심을 그쪽으로 확대한 만큼 조금씩 옮긴다.
+ * - 확대: 커서·손가락(두 손가락 가운데) 아래 지점을 찾아(setAim) 그 지점이 화면에서 제자리에 있도록 중심과 카메라를
+ *   같은 프레임에 옮긴다 (지도 앱처럼). 확대는 중심을 기준으로 한 닮음이라, 닮음 중심을 그 지점으로 바꾸는 이동이다.
  * - 축소: 중심이 상자 가운데(home)로 돌아간다. 축소한 정도에 비례해 끝까지 축소하면 정확히 가운데다.
  * - 중심은 상자 안을 벗어나지 않는다. 회전은 늘 지금 중심을 기준으로 한다.
  * 따라가는 동안에는 중심이 개체이고, 놓으면 따라가기 전 중심과 배율로 부드럽게 돌아온다.
+ *
+ * 눈높이(eyelevel.ts): 켜 있는 동안 카메라와 입력은 그쪽이 맡는다. 원래 시점은 그대로 멈춰 두었다가(따라가기는 계속) 끄면 그 자리로 돌아온다.
  */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TOP, X, Z } from '../sim/world';
+import type { DofState } from './dof';
+import { createEyeLevel, type Pose } from './eyelevel';
 
 export type Projection = 'iso' | 'persp';
 /** 0 = 도트 효과 끄기 (기기 해상도로 그림). 1은 CSS 픽셀 하나가 도트 하나 (고해상도 화면에서는 기기 픽셀 2~3개) */
@@ -19,6 +24,8 @@ export type PixelScale = 0 | 1 | 2 | 3 | 4;
 /** 직교 카메라가 줌 1일 때 화면 세로로 담는 칸 수의 절반 */
 const ORTHO_HALF = 46;
 const FOV = 32;
+/** 등각(직교) 시점과 눈높이를 오갈 때 쓰는 좁은 화각: 직교에 가깝게 보이는 원근 카메라 자리로 바꿔 잇는다 */
+const ORTHO_AS_FOV = 12;
 const TAN_HALF_FOV = Math.tan(THREE.MathUtils.degToRad(FOV / 2));
 /** 아이소메트릭처럼 보이도록 대각선(45° + k·90°)에 스냅한다 */
 const SNAP_BASE = Math.PI / 4;
@@ -74,6 +81,14 @@ export interface ViewControls {
   setAzimuth(a: number): void;
   /** 확대할 때 다가갈 지점을 찾는 함수: 화면 좌표(client) → 장면 좌표, 못 찾으면 null */
   setAim(aim: (clientX: number, clientY: number) => THREE.Vector3 | null): void;
+  /** 눈높이 시점을 켜고 끈다. 끄면 원래 시점으로 부드럽게 돌아간다 */
+  setEyeLevel(on: boolean): void;
+  /** 눈높이 시점에 들어와 있다 (돌아가는 중은 아니다) */
+  eyeLevel(): boolean;
+  /** 눈높이에서 발밑 높이를 재는 함수: 장면 (x, z) → 지표·수면 높이 (장면 y), 모르면 NaN */
+  setGround(fn: (x: number, z: number) => number): void;
+  /** 눈높이 시점의 초점 (오가는 동안 amount가 0~1). 눈높이가 아니면 null. mode는 품질에 따라 부르는 쪽이 고른다 */
+  focus(): Omit<DofState, 'mode'> | null;
 }
 
 export function createControls(
@@ -91,6 +106,14 @@ export function createControls(
   persp.position.copy(ortho.position);
 
   let camera: THREE.OrthographicCamera | THREE.PerspectiveCamera = ortho;
+  /**
+   * 확대 지점 아래 지점 (확대 직전 카메라로 찾는다). OrbitControls는 휠·두 손가락 이벤트 안에서 곧바로 배율을 바꾸므로
+   * 그보다 먼저 받는 리스너(휠은 캡처 단계, 손가락은 캔버스 — OrbitControls는 document에서 받는다)에서 찾아 두고,
+   * 배율이 바뀐 직후(orbit 'change')에 zoomPivot으로 맞춘다
+   */
+  let anchor: THREE.Vector3 | null = null;
+  /** 마지막으로 본 배율. orbit 'change'에서 이것과 다르면 사용자가 바꾼 것이다 */
+  let lastZoom = 0;
   let orbit = makeOrbit(home);
   let pixelScale: PixelScale = 2;
   let snapTarget: number | null = null;
@@ -102,24 +125,43 @@ export function createControls(
   let unzoomFrames = 0;
   /** 따라가지 않을 때의 회전 중심 */
   const pivot = home.clone();
-  /** 마지막 확대 지점 (휠 커서 또는 두 손가락 가운데, client 좌표). 없으면 null */
-  let zoomAt: { x: number; y: number } | null = null;
+  function findAnchor(x: number, y: number): void {
+    anchor = null;
+    if (!aim || !orbit.enabled || following) return;
+    camera.updateMatrixWorld();
+    anchor = aim(x, y);
+  }
   let aim: ((clientX: number, clientY: number) => THREE.Vector3 | null) | null = null;
   const touches = new Map<number, { x: number; y: number }>();
-  canvas.addEventListener('wheel', (e) => (zoomAt = { x: e.clientX, y: e.clientY }), { passive: true });
+  canvas.addEventListener(
+    'wheel',
+    (e) => findAnchor(e.clientX, e.clientY),
+    { passive: true, capture: true },
+  );
+  /**
+   * 두 손가락 확대 중: 두 번째 손가락이 닿을 때 가운데 아래 지점을 한 번만 찾아 손을 뗄 때까지 쓴다.
+   * pointermove는 손가락마다 따로 와서, 한 손가락만 옮겨진 순간의 가운데로 매번 다시 찾으면 그 어긋남이 쌓여 지점이 밀린다
+   */
+  let pinching = false;
   canvas.addEventListener('pointerdown', (e) => {
-    if (e.pointerType === 'touch') touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
-  });
-  canvas.addEventListener('pointermove', (e) => {
-    if (!touches.has(e.pointerId)) return;
+    if (e.pointerType !== 'touch') return;
     touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (touches.size !== 2) return;
     const [a, b] = [...touches.values()];
-    zoomAt = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    findAnchor((a.x + b.x) / 2, (a.y + b.y) / 2);
+    pinching = true;
   });
-  const lift = (e: PointerEvent) => touches.delete(e.pointerId);
+  const lift = (e: PointerEvent) => {
+    touches.delete(e.pointerId);
+    if (pinching && touches.size < 2) {
+      pinching = false;
+      anchor = null;
+    }
+  };
   canvas.addEventListener('pointerup', lift);
   canvas.addEventListener('pointercancel', lift);
+
+  const eye = createEyeLevel(canvas);
 
   const clip = new THREE.Plane(new THREE.Vector3(1, 0, 0), 0);
   let cutOn = false;
@@ -128,7 +170,7 @@ export function createControls(
   function makeOrbit(at: THREE.Vector3): OrbitControls {
     const c = new OrbitControls(camera, canvas);
     c.target.copy(at);
-    // 회전 중심은 이 파일만 옮긴다: 끌어서 옮기기를 끄고, 확대는 커서가 아니라 중심을 향한다
+    // 회전 중심은 이 파일만 옮긴다: 끌어서 옮기기를 끈다. 커서 쪽 확대도 여기서 한다 (zoomPivot: 실제 지표 지점 기준)
     c.enablePan = false;
     c.zoomToCursor = false;
     c.enableDamping = true;
@@ -143,6 +185,16 @@ export function createControls(
     // 사용자가 직접 끌면 진행 중인 스냅은 멈춘다
     c.addEventListener('start', () => (snapTarget = null));
     c.update();
+    // 휠·두 손가락으로 배율이 바뀌었다 (OrbitControls가 이벤트 안에서 바로 바꾼다): 확대 지점이 제자리에 있게 중심을 옮긴다.
+    // 처음 맞추는 update 뒤에 붙인다
+    c.addEventListener('change', () => {
+      const z = zoomLevel();
+      if (z === lastZoom) return;
+      // 카메라를 바꿔(lastZoom 0) 비교할 배율이 없으면 기억만 한다
+      if (lastZoom > 0) zoomPivot(lastZoom, z, anchor);
+      lastZoom = z;
+      if (!pinching) anchor = null;
+    });
     return c;
   }
 
@@ -169,6 +221,7 @@ export function createControls(
     ortho.updateProjectionMatrix();
     persp.aspect = aspect;
     persp.updateProjectionMatrix();
+    eye.resize(aspect);
   }
   new ResizeObserver(resize).observe(container);
   resize();
@@ -240,18 +293,28 @@ export function createControls(
     }
   }
 
+  const zoomShift = new THREE.Vector3();
   /**
-   * 사용자가 바꾼 배율(z0 → z1)에 맞춰 회전 중심을 옮긴다. 확대면 확대 지점 쪽으로 (확대 비율만큼: 1 − 1/비율),
-   * 축소면 가운데 쪽으로 (가장 축소한 배율까지 남은 몫에 비례해 줄인다)
+   * 사용자가 바꾼 배율(z0 → z1)에 맞춰 회전 중심을 옮긴다.
+   * 확대면 확대 전 확대 지점 아래에 있던 지점 p가 화면 그 자리에 남도록 중심과 카메라를 (p − 중심) × (1 − 1/비율)만큼 바로 옮긴다.
+   * (직교는 화면 배율, 원근은 중심 쪽 거리 줄이기라 둘 다 중심을 기준으로 한 닮음이다. 이 이동을 더하면 닮음 중심이 p가 된다)
+   * 축소면 가운데 쪽으로 (가장 축소한 배율까지 남은 몫에 비례해 줄인다. 이쪽은 중심이 부드럽게 따라간다)
    */
-  function zoomPivot(z0: number, z1: number): void {
+  function zoomPivot(z0: number, z1: number, p: THREE.Vector3 | null): void {
     if (Math.abs(z1 - z0) < 1e-6 || following || zoomFrames > 0 || unzoomFrames > 0) return;
     const isOrtho = camera === ortho;
     // closer: 확대 비율 (> 1이면 확대)
     const closer = isOrtho ? z1 / z0 : z0 / z1;
     if (closer > 1) {
-      const p = zoomAt && aim ? aim(zoomAt.x, zoomAt.y) : null;
-      if (p) pivot.addScaledVector(p.sub(pivot), 1 - 1 / closer);
+      if (!p) return;
+      zoomShift.copy(p).sub(orbit.target).multiplyScalar(1 - 1 / closer).add(orbit.target);
+      BOUNDS.clampPoint(zoomShift, zoomShift);
+      zoomShift.sub(orbit.target);
+      orbit.target.add(zoomShift);
+      camera.position.add(zoomShift);
+      camera.updateMatrixWorld();
+      pivot.copy(orbit.target);
+      return;
     } else {
       const far = isOrtho ? orbit.minZoom : orbit.maxDistance;
       const left0 = Math.abs(z0 - far);
@@ -261,9 +324,26 @@ export function createControls(
     BOUNDS.clampPoint(pivot, pivot);
   }
 
+  /** 원래 시점 카메라 자리를 원근 카메라 자리로: 직교면 좁은 화각으로 화면에 같은 크기가 되는 거리까지 물린다 */
+  const overview: Pose = { position: new THREE.Vector3(), quaternion: new THREE.Quaternion(), fov: FOV };
+  function overviewPose(): Pose {
+    overview.quaternion.copy(camera.quaternion);
+    if (camera === persp) {
+      overview.position.copy(persp.position);
+      overview.fov = FOV;
+      return overview;
+    }
+    const half = ortho.top / ortho.zoom;
+    const dist = half / Math.tan(THREE.MathUtils.degToRad(ORTHO_AS_FOV / 2));
+    overview.position.copy(ortho.position).sub(orbit.target).setLength(dist).add(orbit.target);
+    overview.fov = ORTHO_AS_FOV;
+    return overview;
+  }
+  const focusNdc = new THREE.Vector3();
+
   return {
     get camera() {
-      return camera;
+      return eye.active() ? eye.camera : camera;
     },
     setProjection(p) {
       const next = p === 'iso' ? ortho : persp;
@@ -281,6 +361,7 @@ export function createControls(
       const at = orbit.target.clone();
       orbit.dispose();
       camera = next;
+      lastZoom = 0;
       orbit = makeOrbit(at);
       // 돌아갈 배율은 카메라마다 단위가 달라 버린다 (중심은 그대로 가운데로 돌아온다)
       homeZoom = null;
@@ -309,6 +390,7 @@ export function createControls(
     },
     cellPixels() {
       const h = canvas.height;
+      if (eye.active()) return h / (2 * eye.focusDistance() * Math.tan(THREE.MathUtils.degToRad(eye.camera.fov / 2)));
       if (camera === ortho) return (h * ortho.zoom) / (ortho.top - ortho.bottom);
       return h / (2 * camera.position.distanceTo(orbit.target) * TAN_HALF_FOV);
     },
@@ -326,6 +408,21 @@ export function createControls(
     setAim(fn) {
       aim = fn;
     },
+    setEyeLevel(on) {
+      if (on) {
+        snapTarget = null;
+        eye.enter(overviewPose(), following ? followAt : orbit.target);
+      } else eye.exit();
+    },
+    eyeLevel: () => eye.on(),
+    setGround(fn) {
+      eye.setGround(fn);
+    },
+    focus() {
+      if (!eye.active()) return null;
+      focusNdc.copy(eye.focus()).project(eye.camera);
+      return { amount: eye.amount(), distance: eye.focusDistance(), centerY: THREE.MathUtils.clamp((focusNdc.y + 1) / 2, 0, 1) };
+    },
     setAzimuth(a) {
       snapTarget = null;
       const offset = camera.position.clone().sub(orbit.target);
@@ -335,11 +432,15 @@ export function createControls(
       orbit.update();
     },
     update() {
+      // 눈높이에 있는 동안 원래 시점은 입력을 받지 않는다 (따라가기로 중심만 옮겨 간다)
+      orbit.enabled = !eye.active();
       stepSnap();
       stepFollow();
-      const z0 = zoomLevel();
+      // 따라가기·스냅이 바꾼 배율은 사용자 확대가 아니다
+      lastZoom = zoomLevel();
       orbit.update();
-      zoomPivot(z0, zoomLevel());
+      lastZoom = zoomLevel();
+      eye.update(overviewPose(), following ? followAt : null);
       return cutOn ? updateClip() : false;
     },
   };

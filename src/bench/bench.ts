@@ -8,21 +8,24 @@
  * 지형 Worker가 만들고, 다 만들어진 뒤에 재기 시작한다. 결로는 짙게(?fog=0.8 기본) 고정해 가장 무거운 때를 잰다.
  * ?lod: 이끼 LOD 비교 장면을 더한다 (보통 품질). ?view&quality=high&dl=0처럼 구경 모드에서 품질·햇빛을 고를 수 있다.
  * ?view&cut=pond: 상자 가운데 단면(x = 0 또는 z = 0)에 가장 많이 걸린 웅덩이를 찾아 그 축으로 자르고 웅덩이로 확대한다 (물 단면 확인용).
+ * 품질마다 눈높이 시점(낮·밤)도 잰다. 보통은 틸트시프트, 높음은 깊이 기반 피사계 심도가 켜진다. ?view&eye는 눈높이로 들어가 본다.
  */
 import * as THREE from 'three';
 import { createControls } from '../render/controls';
 import { createCritters } from '../render/critters';
+import { aimPoint } from '../render/pick';
 import { createCondensation } from '../render/glass';
 import { createTerrain } from '../render/terrain';
 import type { PixelScale } from '../render/controls';
 import { PROFILES, type Quality, type QualityProfile, type WaterLook } from '../render/quality';
 import { CENTER, createStage, nightness } from '../render/scene';
 import { createVoxels } from '../render/voxels';
+import { createWebs } from '../render/webs';
 import { BUG, FLOWER, TIME } from '../sim/params';
 import { newWorld } from '../sim/setup';
 import { step } from '../sim/step';
 import { applyTool } from '../sim/tools';
-import { Cell, type Critter, DecoKind, N, Variant, X, XZ, Y, Z, type World, daylight, idx } from '../sim/world';
+import { Cell, type Critter, DecoKind, N, Variant, X, XZ, Y, Z, type World, daylight, idx, isCover, isGround } from '../sim/world';
 import { SNAPSHOT_INTERVAL, type Snapshot } from '../worker/protocol';
 import { noteRain, packCells, packCritters, packDeco } from '../worker/snapshot';
 
@@ -216,9 +219,33 @@ async function main(): Promise<void> {
   const terrain = createTerrain(stage.scene);
   const voxels = createVoxels(stage.scene, stage.clipPlanes, terrain.lift, terrain.ground);
   const critters = createCritters(stage.scene, stage.clipPlanes, voxels.waterLevel, terrain.lift);
+  const webs = createWebs(stage.scene, stage.clipPlanes, terrain.lift);
   const glass = createCondensation(stage.scene, stage.clipPlanes);
   glass.forceFog(FOG);
   const view = createControls(stage.renderer, canvas, stage.clipPlanes, [...stage.materials, ...voxels.materials]);
+  // 눈높이 발밑: 화면(main.ts)과 같은 규칙. 측정 중 지형은 거의 그대로라 첫 스냅샷으로 잰다
+  view.setGround((x, z) => {
+    const gx = Math.round(x + CENTER);
+    const gz = Math.round(z + CENTER);
+    if (gx < 1 || gz < 1 || gx > X - 2 || gz > Z - 2) return NaN;
+    let g = realNow ? terrain.ground(gx, gz) : NaN;
+    for (let y = Y - 1; y > 0; y--) {
+      const t = frames[0].cells[idx(gx, y, gz)];
+      if (!isGround(t) && !isCover(t)) continue;
+      if (Number.isNaN(g) || isCover(t)) g = Math.max(Number.isNaN(g) ? -Infinity : g, y + 0.5);
+      break;
+    }
+    const wl = voxels.waterLevel(gx, gz);
+    return Number.isNaN(wl) ? g : Math.max(Number.isNaN(g) ? -Infinity : g, wl);
+  });
+  /** 지금 그리는 품질 설정과 실사풍 여부 (피사계 심도를 고른다) */
+  let lookNow: QualityProfile = PROFILES.medium;
+  let realNow = false;
+  /** 매 프레임: 눈높이면 피사계 심도를 화면과 같이 넘긴다 */
+  function applyDof(): void {
+    const focus = view.focus();
+    stage.setDof(focus && lookNow.dof && realNow ? { ...focus, mode: lookNow.dof } : null);
+  }
   /** 햇빛 dl에 맞는 시각: 스냅샷 날의 한낮(1) 또는 한밤(0). 그 사이는 오전에서 찾는다 */
   const day0 = frames[0].tick - (frames[0].tick % TIME.dayTicks);
   const tickFor = (dl: number) => {
@@ -233,6 +260,8 @@ async function main(): Promise<void> {
     const p = { ...PROFILES[q], ...OVERRIDE };
     terrain.setEnabled(p.realistic);
     const real = p.realistic && terrain.ready();
+    lookNow = p;
+    realNow = real;
     stage.setRealistic(real);
     voxels.setRealistic(real);
     glass.setVisible(real);
@@ -281,6 +310,8 @@ async function main(): Promise<void> {
     zoom: number;
     cut?: boolean;
     moss?: boolean | null;
+    /** 눈높이 시점 */
+    eye?: boolean;
   }
   const scenarios: Scenario[] = [];
   for (const q of QUALITIES)
@@ -288,6 +319,8 @@ async function main(): Promise<void> {
       { name: `${q} 전체(줌 1) 낮`, quality: q, dl: 1, zoom: 1 },
       { name: `${q} 전체(줌 1) 밤`, quality: q, dl: 0, zoom: 1 },
       { name: `${q} 확대(줌 4) 낮`, quality: q, dl: 1, zoom: 4 },
+      { name: `${q} 눈높이 낮`, quality: q, dl: 1, zoom: 1, eye: true },
+      { name: `${q} 눈높이 밤`, quality: q, dl: 0, zoom: 1, eye: true },
     );
   if (params.has('lod'))
     scenarios.push(
@@ -310,6 +343,7 @@ async function main(): Promise<void> {
     cam.updateProjectionMatrix();
     view.setCut(sc.cut === true);
     voxels.forceMossDetail(sc.moss ?? null);
+    if (sc.eye) await settleEye(true);
     const rebuild: number[] = [];
     const update: number[] = [];
     const render: number[] = [];
@@ -340,11 +374,13 @@ async function main(): Promise<void> {
       const measuring = frame >= WARMUP_FRAMES;
       let built = 0;
       if (view.update()) dirty = true;
+      applyDof();
       voxels.setDetail(view.cellPixels());
       if (now - lastSnap >= SNAPSHOT_INTERVAL) {
         const snap = frames[f++ % FRAMES];
         terrain.sync(snap, view.cutPlane());
         glass.setSnapshot(snap);
+        webs.setSnapshot(snap);
         critters.setSnapshot(snap, now);
         lastSnap = now;
         dirty = true;
@@ -362,6 +398,7 @@ async function main(): Promise<void> {
       voxels.update(now);
       critters.update(now);
       glass.update(now);
+      webs.update(now, glass.fog(), view.cellPixels());
       const t2 = performance.now();
       const q = measuring && timer ? gl.createQuery() : null;
       if (q && timer) gl.beginQuery(timer.TIME_ELAPSED_EXT, q);
@@ -426,13 +463,35 @@ async function main(): Promise<void> {
     }
     let f = 0;
     let lastSnap = -Infinity;
+    let current = frames[0];
+    // 확대 지점 찾기 (main과 같다): 확대할 때 커서 아래 지점이 제자리에 있는지 눈으로 본다
+    view.setAim((x, y) => aimPoint(current.cells, view.camera, canvas, x, y, view.cutPlane(), realNow ? terrain.ground : null));
+    // 개발자 도구·자동 확인용: aim(x, y) 확대 지점, toScreen(p) 지금 화면 자리, cellPixels() 칸 크기, webs() 거미줄 가운데, snap() 지금 스냅샷
+    Object.assign(window, {
+      __bench: {
+        aim: (x: number, y: number) => aimPoint(current.cells, view.camera, canvas, x, y, view.cutPlane(), realNow ? terrain.ground : null),
+        toScreen: (p: { x: number; y: number; z: number }) => {
+          const r = canvas.getBoundingClientRect();
+          const v = new THREE.Vector3(p.x, p.y, p.z).project(view.camera);
+          return { x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height };
+        },
+        cellPixels: () => view.cellPixels(),
+        webs: () => webs.centers(),
+        snap: () => current,
+      },
+    });
+    if (params.has('eye')) view.setEyeLevel(true);
     const loop = (now: number) => {
       view.update();
+      applyDof();
       voxels.setDetail(view.cellPixels());
       if (now - lastSnap >= SNAPSHOT_INTERVAL) {
         const snap = frames[f++ % FRAMES];
+        current = snap;
         terrain.sync(snap, view.cutPlane());
         glass.setSnapshot(snap);
+        // 스냅샷은 되풀이되지만 거미줄은 여러 날 남으므로, 바퀴마다 틱을 이어 붙여 넘긴다 (틱이 거꾸로 가면 거미줄을 다 걷는다)
+        webs.setSnapshot({ ...snap, tick: snap.tick + Math.floor((f - 1) / FRAMES) * FRAMES * TICKS_PER_FRAME });
         critters.setSnapshot(snap, now);
         voxels.rebuild(snap, view.cutPlane());
         lastSnap = now;
@@ -440,6 +499,7 @@ async function main(): Promise<void> {
       voxels.update(now);
       critters.update(now);
       glass.update(now);
+      webs.update(now, glass.fog(), view.cellPixels());
       stage.render(view.camera);
       requestAnimationFrame(loop);
     };
@@ -447,10 +507,24 @@ async function main(): Promise<void> {
     return;
   }
 
+  /** 눈높이로 들어가거나 나와서, 오가는 움직임이 끝날 때까지 그린다 (시간으로 움직인다) */
+  async function settleEye(on: boolean): Promise<void> {
+    view.setEyeLevel(on);
+    for (let k = 0; k < 600; k++) {
+      view.update();
+      applyDof();
+      stage.render(view.camera);
+      await nextFrame();
+      const focus = view.focus();
+      if (on ? focus?.amount === 1 : focus === null) break;
+    }
+  }
+
   const results = [];
   for (const sc of scenarios) {
     log(`측정 중: ${sc.name}`);
     results.push(await run(sc));
+    if (sc.eye) await settleEye(false);
   }
   const dbg = gl.getExtension('WEBGL_debug_renderer_info');
   const report = {

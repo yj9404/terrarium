@@ -4,7 +4,7 @@
  */
 import { SNAIL } from '../params';
 import { Cell, type Critter, H4, XZ, type World, daylight, isFlower, isFungus } from '../world';
-import { cellOf, escapeWater, maybeTurn, reverse, shouldFall, sniff, surfaceSoil, tryMove, unstick } from './common';
+import { type Climb, cellOf, escapeWater, maybeTurn, onGroundWall, reverse, shouldFall, sniff, surfaceSoil, trackTrap, trapped, tryMove, unstick } from './common';
 
 const { AIR, MOSS, CLOVER, LEAF, DEAD } = Cell;
 const xz = XZ;
@@ -32,8 +32,14 @@ function eat(w: World, n: Critter): void {
 
 export function snailTick(w: World, n: Critter): void {
   unstick(w, n);
-  if (shouldFall(w, n)) n.y--;
-  else if (!escapeWater(w, n)) {
+  // 갇혔을 때(TRAP)만 흙·돌 벽을 타고, 타는 동안은 떨어지지 않는다
+  const climb: Climb = trapped(n) ? 'ground' : 'none';
+  const falls = shouldFall(w, n) && !(climb === 'ground' && onGroundWall(w, n));
+  // 이번 틱에 움직이려 했는가 (헤엄·걷기): 갇힘 판정에 쓴다
+  let tried = false;
+  if (falls) n.y--;
+  else if (escapeWater(w, n, climb)) tried = true;
+  else {
     if (n.e < SNAIL.eatBelow && w.rng.chance(SNAIL.eatChance)) eat(w, n);
     const active = daylight(w.tick) < SNAIL.nightBelow || w.humidity > SNAIL.humidMin;
     if (w.rng.chance(active ? SNAIL.moveChanceActive : SNAIL.moveChance)) {
@@ -43,10 +49,12 @@ export function snailTick(w: World, n: Critter): void {
         if (f >= 0) dir = f;
       }
       dir = maybeTurn(w, dir);
-      if (tryMove(w, n, dir, false)) n.dir = dir;
+      tried = true;
+      if (tryMove(w, n, dir, climb)) n.dir = dir;
       else n.dir = w.rng.chance(0.5) ? reverse(dir) : w.rng.int(4);
     }
   }
+  trackTrap(w, n, tried);
   n.age++;
   n.e -= SNAIL.metabolism;
   const s = surfaceSoil(w, n);

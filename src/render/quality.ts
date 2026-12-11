@@ -6,6 +6,7 @@
  * 품질은 그리는 쪽만 바꾼다. 시뮬레이션과 저장에는 영향이 없다.
  */
 import type { PixelScale } from './controls';
+import type { DofMode } from './dof';
 
 export type Quality = 'low' | 'medium' | 'high';
 export type QualityChoice = Quality | 'auto';
@@ -23,12 +24,14 @@ export interface QualityProfile {
   /** 밤에 빛나는 것(반딧불이·빛나는 버섯)을 더 밝히고 약한 블룸을 더한다. 낮에는 블룸을 건너뛴다 */
   nightGlow: boolean;
   water: WaterLook;
+  /** 눈높이 시점의 피사계 심도: 깊이 기반 흐림, 위아래만 흐리는 틸트시프트, 없음 */
+  dof: DofMode | null;
 }
 
 export const PROFILES: Record<Quality, QualityProfile> = {
-  low: { realistic: false, pixelScale: 3, shadows: false, nightGlow: false, water: 0 },
-  medium: { realistic: true, pixelScale: 1, shadows: false, nightGlow: false, water: 1 },
-  high: { realistic: true, pixelScale: 0, shadows: true, nightGlow: true, water: 2 },
+  low: { realistic: false, pixelScale: 3, shadows: false, nightGlow: false, water: 0, dof: null },
+  medium: { realistic: true, pixelScale: 1, shadows: false, nightGlow: false, water: 1, dof: 'tilt' },
+  high: { realistic: true, pixelScale: 0, shadows: true, nightGlow: true, water: 2, dof: 'depth' },
 };
 
 /** 자동: 보통으로 이만큼(ms) 그려 보고 fps로 고른다 */

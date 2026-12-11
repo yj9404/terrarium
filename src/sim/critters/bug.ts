@@ -4,7 +4,7 @@
  */
 import { BUG } from '../params';
 import { Cell, type Critter, H4, XZ, type World } from '../world';
-import { cellOf, escapeWater, maybeTurn, reverse, shouldFall, sniff, surfaceSoil, tryMove, unstick } from './common';
+import { type Climb, cellOf, escapeWater, maybeTurn, onGroundWall, reverse, shouldFall, sniff, surfaceSoil, trackTrap, trapped, tryMove, unstick } from './common';
 
 const { AIR, MOSS, CLOVER, LEAF, DEAD } = Cell;
 const xz = XZ;
@@ -44,8 +44,14 @@ function eat(w: World, b: Critter): void {
 
 export function bugTick(w: World, b: Critter): void {
   unstick(w, b);
-  if (shouldFall(w, b)) b.y--;
-  else if (!escapeWater(w, b)) {
+  // 갇혔을 때(TRAP)만 흙·돌 벽을 타고, 타는 동안은 떨어지지 않는다
+  const climb: Climb = trapped(b) ? 'ground' : 'none';
+  const falls = shouldFall(w, b) && !(climb === 'ground' && onGroundWall(w, b));
+  // 이번 틱에 움직이려 했는가 (헤엄·걷기): 갇힘 판정에 쓴다
+  let tried = false;
+  if (falls) b.y--;
+  else if (escapeWater(w, b, climb)) tried = true;
+  else {
     eat(w, b);
     if (w.rng.chance(BUG.moveChance)) {
       let dir = b.dir;
@@ -54,10 +60,12 @@ export function bugTick(w: World, b: Critter): void {
         if (f >= 0) dir = f;
       }
       dir = maybeTurn(w, dir);
-      if (tryMove(w, b, dir, false)) b.dir = dir;
+      tried = true;
+      if (tryMove(w, b, dir, climb)) b.dir = dir;
       else b.dir = w.rng.chance(0.5) ? reverse(dir) : w.rng.int(4);
     }
   }
+  trackTrap(w, b, tried);
   b.age++;
   b.e -= BUG.metabolism;
   const s = surfaceSoil(w, b);

@@ -17,6 +17,8 @@ export const ICONS = {
   codex: svg('<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 20 20"/><path d="M8 13c0-3 2-5 5-5 0 3-2 5-5 5z"/><path d="M8 13l2.5-2.5"/>'),
   // 큰 화면 모서리에 떠 있는 작은 창 (상자만 따로 띄우기)
   pip: svg('<rect x="3" y="5" width="18" height="14" rx="2"/><rect x="12" y="11.5" width="6" height="4.5" rx="1" fill="currentColor" stroke="none"/>'),
+  // 눈 (눈높이로 보기)
+  eye: svg('<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>'),
   close: svg('<path d="M6 6l12 12M18 6 6 18"/>'),
   sliders: svg('<path d="M5 7h9M18 7h1M5 17h1M10 17h9"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>'),
 } as const;
