@@ -36,6 +36,12 @@ const SMOOTH_STEP = 0.6;
 const SMOOTH_STEP_REAL = 1.6;
 /** 실사풍: 내려 그린 수면을 이웃 물 열보다 이만큼 넘게 낮지 않게 고른다 (칸, 반복 횟수). 깊은 열 옆 얕은 열이 단을 만들지 않게 */
 const RELAX = { step: 0.5, passes: 4 };
+/**
+ * 실사풍 물가 열: 네 옆 중 이만큼 이상이 물 열이면 웅덩이 안의 열로 보고, 둘레 수면보다 낮아도 수면을 덮는다.
+ * 웅덩이 안에서도 씨앗·이끼·클로버·낙엽 칸이 수면 높이를 차지한 열은 물 칸이 없어 물가 열이 된다.
+ * 낮은 물가 열을 늘 비워 두면(물이 떠 보이지 않게 하는 규칙) 수면에 칸 크기 사각 구멍이 뚫려 바닥 지형이 비쳤다
+ */
+const ENCLOSED_SIDES = 3;
 /** 목표 수면을 둘레 이 반경(열) 안 물 열과 평균한다 */
 const SPREAD = 2;
 /** 평균 낸 수면이 바닥보다 낮아지지 않게 두는 최소 깊이 (칸) */
@@ -436,6 +442,17 @@ export function createWater(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Wate
       }
   }
 
+  /** 열 (x, z)의 네 옆 중 물 열 수 */
+  function wetSides(x: number, z: number): number {
+    let n = 0;
+    for (let s = 0; s < 4; s++) {
+      const nx = x + SIDE_DX[s];
+      const nz = z + SIDE_DZ[s];
+      if (inside(nx, nz) && active[colOf(nx, nz)]) n++;
+    }
+    return n;
+  }
+
   /** 물가 열의 수면: 맞닿은 물 열 중 가장 높은 수면으로 늘이고, 꼭짓점은 물 열과 같은 규칙으로 평균한다 */
   function shoreQuad(c: number, x: number, z: number, x0: number, z0: number): void {
     let h0 = -Infinity;
@@ -445,8 +462,9 @@ export function createWater(scene: THREE.Scene, clipPlanes: THREE.Plane[]): Wate
         const n = colOf(x + dx, z + dz);
         if (active[n] && lv[n] > h0) h0 = lv[n];
       }
-    // 맞닿은 물보다 높은 땅이면(늘 그렇다) 깊이 시험이 가린다. 둘레보다 낮은 마른 열이면 늘이지 않는다 (물이 떠 보인다)
-    if (gnd[c] < h0 - SMOOTH_STEP) return;
+    // 맞닿은 물보다 높은 땅이면(늘 그렇다) 깊이 시험이 가린다. 둘레보다 낮은 마른 열이면 늘이지 않는다 (물이 떠 보인다).
+    // 다만 물에 둘러싸인 열은 웅덩이 안이라 덮는다 (ENCLOSED_SIDES)
+    if (gnd[c] < h0 - SMOOTH_STEP && wetSides(x, z) < ENCLOSED_SIDES) return;
     const v = quads * 4;
     for (let k = 0; k < 4; k++) {
       cornerAt(c, x + (k & 1), z + (k >> 1), h0);
