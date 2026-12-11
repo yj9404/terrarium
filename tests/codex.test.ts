@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { fullWorld } from './full-world';
 import { CODEX, createWatch, observe } from '../src/sim/codex';
 import { sample } from '../src/sim/journal';
-import { newWorld } from '../src/sim/setup';
 import { mergeCodex } from '../src/ui/codex-store';
 import { eventText } from '../src/ui/text';
 
@@ -13,7 +13,7 @@ describe('도감', () => {
   });
 
   it('상자 안에 있는 것을 처음 보면 발견으로 일지에 남기고, 이미 아는 것은 다시 남기지 않는다', () => {
-    const w = newWorld(1);
+    const w = fullWorld(1);
     const watch = createWatch(['moss']);
     const r = observe(w, sample(w), watch);
     expect(r.found).toContain('bug');

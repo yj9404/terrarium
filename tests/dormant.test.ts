@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { fullWorld } from './full-world';
 import { updateCritters } from '../src/sim/critters';
 import { newCritter } from '../src/sim/critters/common';
 import { updateDormant } from '../src/sim/critters/dormant';
 import { catchChance } from '../src/sim/critters/spider';
 import { DORMANT, SPIDER, TIME } from '../src/sim/params';
 import { deserialize, serialize } from '../src/sim/save';
-import { newWorld } from '../src/sim/setup';
 import { applyTool } from '../src/sim/tools';
 import { Cell, X, createWorld, idx } from '../src/sim/world';
 import { eventText } from '../src/ui/text';
@@ -51,7 +51,7 @@ describe('휴면 알', () => {
   });
 
   it('사용자가 넣은 개체도 같은 종으로 쳐서 기다리던 알이 없어진다', () => {
-    const w = newWorld(3);
+    const w = fullWorld(3);
     w.critters.snails.length = 0;
     updateDormant(w);
     expect(w.critters.dormant.snails).toBeGreaterThan(0);
@@ -66,7 +66,7 @@ describe('휴면 알', () => {
   });
 
   it('기다리던 알은 저장했다 불러와도 그대로다', () => {
-    const w = newWorld(2);
+    const w = fullWorld(2);
     w.critters.spiders.length = 0;
     updateCritters(w);
     const due = w.critters.dormant.spiders;

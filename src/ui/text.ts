@@ -166,6 +166,9 @@ export function eventText(e: LogEvent): string {
       return k
         ? `흙 속 알에서 ${subj(SPECIES_NAMES.ko[e.what])} 깨어났다`
         : `${article(SPECIES_NAMES.en[e.what])} hatched from an egg in the soil`;
+    case 'sprout':
+      if (e.what === 'ferns') return k ? '흙 속 포자에서 고사리가 돋았다' : 'Ferns sprouted from spores in the soil';
+      return k ? '흙 속 씨앗에서 클로버가 싹텄다' : 'Clover sprouted from seeds in the soil';
     case 'tool':
       return TOOL_DONE[lang()][e.tool];
     case 'lid':
@@ -219,7 +222,7 @@ export function deathText(f: Followed): string {
 export const isLegend = (ids: readonly string[]): boolean => ids.length > 0 && ids.every((id) => codexEntry(id)?.grade === 'legendary');
 
 /** 사라짐 같은 큰 사건은 일지에서 눈에 띄게 */
-export const isMajor = (e: LogEvent): boolean => e.kind === 'extinct' || e.kind === 'hatch' || e.kind === 'discover';
+export const isMajor = (e: LogEvent): boolean => e.kind === 'extinct' || e.kind === 'hatch' || e.kind === 'sprout' || e.kind === 'discover';
 
 export function infoText(info: CellInfo): string {
   const k = ko();

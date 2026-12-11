@@ -155,11 +155,9 @@ function spawn(
   }
 }
 
-/** SPEC 1절의 처음 생물 수만큼 놓는다 */
+/** 처음 생물 수만큼 놓는다 (params.ts INITIAL). 달팽이·거미는 흙 속 알에서 깨어난다 (bank.ts) */
 export function populate(w: World): void {
   const cr = w.critters;
   spawn(w, cr.bugs, INITIAL.bugs, onSurface, BUG);
-  spawn(w, cr.spiders, INITIAL.spidersMin + w.rng.int(INITIAL.spidersExtra + 1), onSurface, { ...SPIDER, startEnergy: SPIDER.initialEnergy });
-  spawn(w, cr.snails, INITIAL.snails, onSurface, SNAIL);
   spawn(w, cr.worms, INITIAL.worms, underground, WORM);
 }

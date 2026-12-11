@@ -10,13 +10,12 @@ import { Cell, type Critter, X, type World, createWorld, idx } from '../src/sim/
 const above = (w: World, x: number, z: number) => w.surface[z * X + x] + 1;
 
 describe('생물', () => {
-  it('처음 수만큼 제자리에 놓인다', () => {
+  it('처음 수만큼 제자리에 놓인다 (달팽이·거미는 흙 속 알로 시작한다)', () => {
     const w = newWorld(1);
     const cr = w.critters;
     expect(cr.bugs.length).toBe(INITIAL.bugs);
-    expect(cr.spiders.length).toBeGreaterThanOrEqual(INITIAL.spidersMin);
-    expect(cr.spiders.length).toBeLessThanOrEqual(INITIAL.spidersMin + INITIAL.spidersExtra);
-    expect(cr.snails.length).toBe(INITIAL.snails);
+    expect(cr.spiders.length).toBe(0);
+    expect(cr.snails.length).toBe(0);
     expect(cr.worms.length).toBe(INITIAL.worms);
     for (const c of [...cr.bugs, ...cr.spiders, ...cr.snails]) expect(walkable(w.type[idx(c.x, c.y, c.z)])).toBe(true);
     for (const c of cr.worms) expect(w.type[idx(c.x, c.y, c.z)]).toBe(Cell.SOIL);

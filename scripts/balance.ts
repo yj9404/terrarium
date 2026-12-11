@@ -1,14 +1,19 @@
 /**
  * 화면 없이 N일 돌려 일별 집계를 출력한다. Worker를 거치지 않고 src/sim/을 직접 부른다.
  * 메모리를 아끼려고 시드를 한 프로세스에서 하나씩 차례로 돌린다 (세계는 한 번에 하나만 둔다).
- *   npm run balance -- --days 60 --seeds 10 [--seed 1] [--quiet] [--save out.json] [--baseline balance/baseline.json] [--md out.md]
- *   npm run balance -- --merge a.json,b.json [--baseline balance/baseline.json] [--save all.json] [--md out.md]
+ *   npm run balance -- --days 60 --seeds 10 [--seed 1] [--quiet] [--from 30] [--settle 20] [--save out.json] [--baseline balance/baseline.json] [--md out.md]
+ *   npm run balance -- --merge a.json,b.json [--from 30] [--settle 20] [--baseline balance/baseline.json] [--save all.json] [--md out.md]
  * --seed는 첫 시드(기본 1), 시드는 그 값부터 1씩 늘린다. --quiet면 시드별 일별 표를 생략한다.
  * 끝에 밸런스 목표마다 시드별로 통과했는지 보고 "통과 n/시드 수"로 센다 (SPEC 7절).
  * --save면 시드별 결과를 JSON으로 남긴다 (scripts/results.ts). --merge는 돌리지 않고 그런 파일들을 합쳐 같은 보고서를 낸다
  * (GitHub Actions에서 시드마다 나눠 돌린 결과를 합칠 때).
  * --baseline에 결과 파일(들)을 주면 같은 시드의 기준선 통과 수를 나란히 보이고, 통과 수가 적은 목표가 있으면 종료 코드 1로 끝난다.
  * --md면 목표·요약 표를 마크다운으로 남긴다 (Actions 실행 요약용).
+ * --from이면 기간에 걸친 목표(상한에 눌린 날, 감소·반등, 휴면 알, 사는 곳)를 그날부터 마지막 날까지로 본다 (기본 1: 전체).
+ *   새 상자가 황무지에서 자라는 앞 구간을 빼고 자리 잡은 뒤를 보려는 것이다. 마지막 날 생존·풀 뒤 20일은 그대로다.
+ *   시드별 결과에 일별 값(daily)이 있어 기준선도 같은 구간으로 다시 판정한다. 일별 값이 없는 예전 결과는 전체 기간 값으로 판정한다.
+ * --settle이면 시드마다 그날까지 이끼·풀·고사리·쥐며느리·달팽이·거미가 자리 잡았는지(SETTLE 수에 닿고 그날 살아 있음) 보고,
+ *   하나라도 못 잡은 시드가 있으면 종료 코드 1로 끝난다 (SPEC-v2 5절).
  */
 import { writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
@@ -29,6 +34,8 @@ const { values } = parseArgs({
     baseline: { type: 'string' },
     merge: { type: 'string' },
     md: { type: 'string' },
+    from: { type: 'string', default: '1' },
+    settle: { type: 'string' },
   },
 });
 const files = (list?: string) => (list ? list.split(',').filter(Boolean) : []);
@@ -36,9 +43,24 @@ const merged = values.merge ? loadResults<SeedResult>(files(values.merge), 'bala
 const days = merged?.days ?? Number(values.days);
 const seeds = Number(values.seeds);
 const firstSeed = Number(values.seed);
-if (!(days > 0) || !(seeds > 0) || !Number.isInteger(firstSeed)) {
-  console.error('사용법: npm run balance -- --days 60 --seeds 10 [--seed 1] [--quiet] [--save out.json] [--baseline a.json] [--md out.md]');
-  console.error('        npm run balance -- --merge a.json,b.json [--baseline a.json] [--save all.json] [--md out.md]');
+/** 기간 목표를 보는 첫날 (1이면 전체) */
+const from = Number(values.from);
+/** 정착을 보는 날 (없으면 보지 않음) */
+const settleDay = values.settle === undefined ? 0 : Number(values.settle);
+if (
+  !(days > 0) ||
+  !(seeds > 0) ||
+  !Number.isInteger(firstSeed) ||
+  !Number.isInteger(from) ||
+  from < 1 ||
+  from > days ||
+  !Number.isInteger(settleDay) ||
+  settleDay < 0 ||
+  settleDay > days
+) {
+  console.error('사용법: npm run balance -- --days 60 --seeds 10 [--seed 1] [--quiet] [--from 30] [--settle 20] [--save out.json] [--baseline a.json] [--md out.md]');
+  console.error('        npm run balance -- --merge a.json,b.json [--from 30] [--settle 20] [--baseline a.json] [--save all.json] [--md out.md]');
+  console.error('        --from·--settle은 1~일수');
   process.exit(1);
 }
 /** 요약의 "범위"는 초기 변화가 가라앉은 이 날부터 본다 */
@@ -135,12 +157,27 @@ interface SeedResult {
   cloverMin: number;
   /** 종별로 휴면 알이 깨어난 횟수 */
   hatched: Record<Species, number>;
+  /** 흙 속 포자·씨앗에서 고사리·클로버가 돋은 횟수 (처음 돋은 것 포함, 6단계 전 결과에는 없다) */
+  sprouted?: { ferns: number; clover: number };
   /** 종별로 처음 0이 된 날 (없으면 0) */
   extinct: { spiders: number; snails: number; worms: number; bugs: number; moss: number };
   /** SETTLE_DAY 이후 하루 끝 값들의 평균: 고사리·다육 칸의 그늘 비율(L/햇빛)과 뿌리 흙 수분 */
   habitat: { fernLight: number; fernMoisture: number; succLight: number; succMoisture: number };
+  /** 일별 값: 0번이 시작, d번이 d일차 하루 끝. --from·--settle 판정에 쓴다 (6단계 전 결과에는 없다) */
+  daily?: Daily;
 }
 const HABITAT_KEYS = ['fernLight', 'fernMoisture', 'succLight', 'succMoisture'] as const;
+/** 일별로 남기는 개체 수 */
+const COUNT_KEYS = ['moss', 'plants', 'ferns', 'succulents', 'clover', 'flowers', 'bugs', 'spiders', 'snails', 'worms'] as const;
+type Daily = Record<(typeof COUNT_KEYS)[number] | (typeof HABITAT_KEYS)[number], number[]> & {
+  /** 그날 버섯을 본 적이 있으면 1 */
+  fungus: number[];
+  /** 쥐며느리 휴면 알이 깨어난 누적 횟수 */
+  hatchedBugs: number[];
+};
+/** 정착 (--settle): 이 수에 닿은 날이 그날까지 있고, 그날 하루 끝에 살아 있어야 자리 잡은 것으로 본다 */
+const SETTLE = { moss: 500, plants: 100, ferns: 10, bugs: 30, snails: 6, spiders: 4 } as const;
+const SETTLE_NAMES: Record<keyof typeof SETTLE, string> = { moss: '이끼', plants: '풀', ferns: '고사리', bugs: '쥐며느리', snails: '달팽이', spiders: '거미' };
 /** NaN(그날 그 종이 없음)을 뺀 평균 */
 const meanOf = (xs: number[]) => {
   const ok = xs.filter((v) => !Number.isNaN(v));
@@ -169,6 +206,8 @@ for (let s = firstSeed; !merged && s < firstSeed + seeds; s++) {
   const plantsDaily: number[] = [];
   const extinct = { spiders: 0, snails: 0, worms: 0, bugs: 0, moss: 0 };
   const habitat: Record<(typeof HABITAT_KEYS)[number], number[]> = { fernLight: [], fernMoisture: [], succLight: [], succMoisture: [] };
+  const dailyOf = (c: Census) => Object.fromEntries([...COUNT_KEYS, ...HABITAT_KEYS].map((k) => [k, [c[k]]]));
+  const rec = { ...dailyOf(prev), fungus: [0], hatchedBugs: [0] } as Daily;
   let fungusDays = 0;
   let earlyBugPeak = prev.bugs;
   let cloverMin = Infinity;
@@ -185,6 +224,9 @@ for (let s = firstSeed; !merged && s < firstSeed + seeds; s++) {
     if (fungusSeen) fungusDays++;
     prev = last;
     last = census(w);
+    for (const k of [...COUNT_KEYS, ...HABITAT_KEYS]) rec[k].push(last[k]);
+    rec.fungus.push(fungusSeen ? 1 : 0);
+    rec.hatchedBugs.push(w.counters.hatched.bugs);
     for (const k of Object.keys(daily) as Capped[]) daily[k].push(last[k]);
     plantsDaily.push(last.plants);
     cloverMin = Math.min(cloverMin, last.clover);
@@ -219,6 +261,7 @@ for (let s = firstSeed; !merged && s < firstSeed + seeds; s++) {
     earlyBugPeak,
     cloverMin,
     hatched: { ...w.counters.hatched },
+    sprouted: { ...w.counters.sprouted },
     extinct,
     habitat: {
       fernLight: meanOf(habitat.fernLight),
@@ -226,6 +269,7 @@ for (let s = firstSeed; !merged && s < firstSeed + seeds; s++) {
       succLight: meanOf(habitat.succLight),
       succMoisture: meanOf(habitat.succMoisture),
     },
+    daily: rec,
   });
 }
 
@@ -287,6 +331,11 @@ console.log(
   `# 휴면 알로 돌아온 시드 (생존에 포함됨): 쥐며느리 ${eggSeeds('bugs')}, 거미 ${eggSeeds('spiders')}, ` +
     `달팽이 ${eggSeeds('snails')}, 지렁이 ${eggSeeds('worms')}`,
 );
+const again = (k: 'ferns' | 'clover') => results.filter((r) => (r.sprouted?.[k] ?? 0) > 1).length;
+console.log(
+  `# 흙 속 포자·씨앗으로 다시 돋은 시드 (모두 사라진 뒤, 생존에 포함됨): 고사리 ${again('ferns')}, 클로버 ${again('clover')}` +
+    ` · 시드별 돋은 횟수(고사리/클로버): ${results.map((r) => (r.sprouted ? `${r.sprouted.ferns}/${r.sprouted.clover}` : '-')).join(' ')}`,
+);
 const f2 = (v: number) => (Number.isNaN(v) ? '-' : v.toFixed(2));
 console.log(`
 # 사는 곳 (${SETTLE_DAY}일차부터 하루 끝 평균): 그늘 비율 L/햇빛, 뿌리 흙 수분`);
@@ -297,41 +346,73 @@ for (const r of results) {
 }
 
 // ---------- 목표 판정: 목표마다 시드별 통과 여부 ----------
+/** 판정에 쓰는 값. 일별 값이 있으면 --from 구간으로 다시 계산하고, 없으면(6단계 전 결과) 저장된 전체 기간 값을 쓴다 */
+interface Judged {
+  r: SeedResult;
+  plantTrend: number;
+  nearCapDays: Record<Capped, number>;
+  /** 상한에 눌린 날을 세는 기간의 날 수 */
+  spanDays: number;
+  crash: number;
+  /** 기간 안에 쥐며느리 휴면 알이 깨어난 횟수 */
+  bugHatched: number;
+  habitat: SeedResult['habitat'];
+}
+function judge(r: SeedResult): Judged {
+  const d = r.daily;
+  if (!d) return { r, plantTrend: r.plantTrend, nearCapDays: r.nearCapDays, spanDays: days, crash: r.crash, bugHatched: r.hatched.bugs, habitat: r.habitat };
+  // 기간: from일차부터 마지막 날까지의 하루 끝 값. 감소·반등은 그 앞날(기간이 시작할 때) 값부터 본다 (from 1이면 시작 값부터: 예전과 같다)
+  const span = (xs: number[]) => xs.slice(from);
+  const capDays = (k: Capped) => span(d[k]).filter((v) => v >= NEAR_CAP * CAPS[k]).length;
+  const habitatFrom = Math.max(from, SETTLE_DAY);
+  return {
+    r,
+    plantTrend: trend(d.plants.slice(1)),
+    nearCapDays: { bugs: capDays('bugs'), snails: capDays('snails'), worms: capDays('worms') },
+    spanDays: days - from + 1,
+    crash: crashAndRebound(d.bugs.slice(from - 1)),
+    bugHatched: d.hatchedBugs[days] - d.hatchedBugs[from - 1],
+    habitat: Object.fromEntries(HABITAT_KEYS.map((k) => [k, meanOf(d[k].slice(habitatFrom))])) as SeedResult['habitat'],
+  };
+}
 /** 목표 이름 → 시드 → 통과 */
 type Passes = Record<string, Record<number, boolean>>;
-const goals: [string, (r: SeedResult) => boolean, (r: SeedResult) => string][] = [];
+const goals: [string, (j: Judged) => boolean, (j: Judged) => string][] = [];
+const spanLabel = from > 1 ? ` (${from}~${days}일)` : '';
 goals.push([
   `풀 뒤 ${TREND_DAYS}일 평균 변화 ±${GOAL.plantTrend * 100}% 이내`,
-  (r) => Math.abs(r.plantTrend) <= GOAL.plantTrend,
-  (r) => pct(r.plantTrend),
+  (j) => Math.abs(j.plantTrend) <= GOAL.plantTrend,
+  (j) => pct(j.plantTrend),
 ]);
 const survive = (k: Alive, name: string) =>
-  goals.push([`${name} ${days}일차 생존`, (r) => r.final[k] > 0, (r) => String(r.final[k])]);
+  goals.push([`${name} ${days}일차 생존`, (j) => j.r.final[k] > 0, (j) => String(j.r.final[k])]);
 survive('snails', '달팽이');
 survive('worms', '지렁이');
 for (const [k, name] of [['bugs', '쥐며느리'], ['snails', '달팽이'], ['worms', '지렁이']] as const)
   goals.push([
-    `${name} 상한(${CAPS[k]})의 ${NEAR_CAP * 100}% 이상인 날 ${GOAL.nearCapShare * 100}% 이하`,
-    (r) => r.nearCapDays[k] <= GOAL.nearCapShare * days,
-    (r) => String(r.nearCapDays[k]),
+    `${name} 상한(${CAPS[k]})의 ${NEAR_CAP * 100}% 이상인 날 ${GOAL.nearCapShare * 100}% 이하${spanLabel}`,
+    (j) => j.nearCapDays[k] <= GOAL.nearCapShare * j.spanDays,
+    (j) => String(j.nearCapDays[k]),
   ]);
 goals.push([
-  '쥐며느리 생존 (휴면 알로 돌아온 경우 제외)',
-  (r) => r.final.bugs > 0 && r.hatched.bugs === 0,
-  (r) => (r.hatched.bugs ? `${r.final.bugs}(알)` : String(r.final.bugs)),
+  `쥐며느리 생존 (휴면 알로 돌아온 경우 제외${from > 1 ? `, ${from}일차부터` : ''})`,
+  (j) => j.r.final.bugs > 0 && j.bugHatched === 0,
+  (j) => (j.bugHatched ? `${j.r.final.bugs}(알)` : String(j.r.final.bugs)),
 ]);
-goals.push([`쥐며느리 감소(최고점 -${CRASH * 100}%)·반등`, (r) => r.crash > 0, (r) => (r.crash ? `-${Math.round(r.crash * 100)}%` : '없음')]);
+goals.push([`쥐며느리 감소(최고점 -${CRASH * 100}%)·반등${spanLabel}`, (j) => j.crash > 0, (j) => (j.crash ? `-${Math.round(j.crash * 100)}%` : '없음')]);
 for (const [k, name] of [['spiders', '거미'], ['moss', '이끼'], ['ferns', '고사리'], ['succulents', '다육'], ['clover', '클로버'], ['flowers', '꽃']] as const)
   survive(k, name);
 // 사는 곳이 갈리는지: 고사리 칸이 더 어둡고 다육 칸 흙이 더 마른가. 둘 중 하나라도 없는 시드는 미달로 센다
 goals.push([
-  '고사리·다육 사는 곳이 갈림 (고사리 빛 < 다육 빛, 다육 M < 고사리 M)',
-  (r) => r.habitat.fernLight < r.habitat.succLight && r.habitat.succMoisture < r.habitat.fernMoisture,
-  (r) => (Number.isNaN(r.habitat.fernLight) || Number.isNaN(r.habitat.succLight) ? '없음' : `${f2(r.habitat.fernLight)}<${f2(r.habitat.succLight)}`),
+  `고사리·다육 사는 곳이 갈림 (고사리 빛 < 다육 빛, 다육 M < 고사리 M)${from > SETTLE_DAY ? spanLabel : ''}`,
+  (j) => j.habitat.fernLight < j.habitat.succLight && j.habitat.succMoisture < j.habitat.fernMoisture,
+  (j) => (Number.isNaN(j.habitat.fernLight) || Number.isNaN(j.habitat.succLight) ? '없음' : `${f2(j.habitat.fernLight)}<${f2(j.habitat.succLight)}`),
 ]);
 
-const passesOf = (rs: SeedResult[]): Passes =>
-  Object.fromEntries(goals.map(([what, ok]) => [what, Object.fromEntries(rs.map((r) => [r.seed, ok(r)]))]));
+const passesOf = (rs: SeedResult[]): Passes => {
+  const js = rs.map(judge);
+  return Object.fromEntries(goals.map(([what, ok]) => [what, Object.fromEntries(js.map((j) => [j.r.seed, ok(j)]))]));
+};
 const passes = passesOf(results);
 /** 기준선은 시드별 결과를 지금 판정 코드로 다시 판정한다 (일수가 같아야 한다) */
 const base = values.baseline ? loadResults<SeedResult>(files(values.baseline), 'balance') : undefined;
@@ -344,10 +425,11 @@ const seedList = results.map((r) => r.seed);
 const missing = seedList.filter((sd) => base && !base.results.some((r) => r.seed === sd));
 const passCount = (bySeed: Record<number, boolean>) => seedList.filter((sd) => bySeed[sd]).length;
 /** 목표마다 [이름, 통과 수, 기준선 통과 수(없으면 NaN), 시드별 값] */
+const judged = results.map(judge);
 const rows = goals.map(([what, , got]) => {
   const n = passCount(passes[what]);
   const m = baseline && !missing.length ? passCount(baseline[what]) : NaN;
-  return { what, n, m, worse: n < m, got: results.map(got) };
+  return { what, n, m, worse: n < m, got: judged.map(got) };
 });
 const worse = rows.filter((r) => r.worse).length;
 const verdict = !base
@@ -358,16 +440,73 @@ const verdict = !base
       ? `기준선보다 통과 수가 적은 목표 ${worse}개`
       : '모든 목표에서 기준선보다 통과 수가 적지 않음';
 console.log(`
-# 목표 (${days}일 × 시드 ${seedRange}): 시드별 통과 수${base ? ', 기준선과 같은 시드끼리 비교' : ''}`);
+# 목표 (${days}일 × 시드 ${seedRange}${from > 1 ? `, 기간 목표는 ${from}~${days}일` : ''}): 시드별 통과 수${base ? ', 기준선과 같은 시드끼리 비교' : ''}`);
 for (const r of rows) {
   const vs = !base ? '' : Number.isNaN(r.m) ? pad('기준선 없음', 14) : pad(`기준선 ${r.m}/${count}`, 12) + (r.worse ? ' 나빠짐' : '      ');
   console.log(`통과 ${pad(`${r.n}/${count}`, 5)}${vs}  ${r.what}: ${r.got.join(' ')}`);
 }
 if (verdict) console.log(`\n# ${verdict}`);
 
+// ---------- 정착 (--settle): 종마다 처음 나타난 날과 자리 잡은 날 ----------
+type Settled = keyof typeof SETTLE;
+const SETTLED = Object.keys(SETTLE) as Settled[];
+interface Settle {
+  seed: number;
+  /** 종마다 [처음 나타난 날(0이면 시작부터), 자리 잡은 수에 닿은 날, settleDay 하루 끝 수]. 날은 없으면 NaN */
+  by: Record<Settled, [number, number, number]>;
+  ok: boolean;
+}
+const firstDay = (xs: number[], ok: (v: number) => boolean) => {
+  const d = xs.findIndex(ok);
+  return d < 0 ? NaN : d;
+};
+const settles: Settle[] = settleDay
+  ? results.flatMap((r) => {
+      const d = r.daily;
+      if (!d) return [];
+      const by = Object.fromEntries(
+        SETTLED.map((k) => [k, [firstDay(d[k], (v) => v > 0), firstDay(d[k], (v) => v >= SETTLE[k]), d[k][settleDay]]]),
+      ) as Settle['by'];
+      return [{ seed: r.seed, by, ok: SETTLED.every((k) => by[k][1] <= settleDay && by[k][2] > 0) }];
+    })
+  : [];
+const settleMissing = settleDay ? results.length - settles.length : 0;
+const settleOk = settles.filter((x) => x.ok).length;
+const dayText = (v: number) => (Number.isNaN(v) ? '-' : String(v));
+/** 칸 하나: "처음/정착일" (정착을 못 했거나 그날 사라졌으면 ✗) */
+const settleCell = (x: Settle, k: Settled) => {
+  const [first, settled, now] = x.by[k];
+  return `${dayText(first)}/${dayText(settled)}${settled <= settleDay && now > 0 ? '' : ' ✗'}`;
+};
+const settleRule = SETTLED.map((k) => `${SETTLE_NAMES[k]} ${SETTLE[k]}`).join(', ');
+const settleVerdict = !settleDay
+  ? ''
+  : settleMissing
+    ? `일별 값이 없는 시드 ${settleMissing}개는 정착을 볼 수 없음`
+    : `정착: ${settleDay}일차까지 6종이 자리 잡은 시드 ${settleOk}/${settles.length}`;
+if (settleDay) {
+  console.log(`\n# 정착 (${settleDay}일차까지): 칸은 "처음 나타난 날/자리 잡은 날", 자리 잡음 = ${settleRule} 이상에 닿고 ${settleDay}일차에 살아 있음`);
+  console.log(pad('시드', 4) + SETTLED.map((k) => pad(SETTLE_NAMES[k], 10)).join('') + pad('판정', 6));
+  for (const x of settles) console.log(pad(x.seed, 4) + SETTLED.map((k) => pad(settleCell(x, k), 10)).join('') + pad(x.ok ? '통과' : '미달', 6));
+  console.log(`# ${settleVerdict}`);
+}
+
 if (values.md) {
-  const md: string[] = [`## 밸런스: ${days}일 × 시드 ${seedRange}`];
+  const md: string[] = [`## 밸런스: ${days}일 × 시드 ${seedRange}${from > 1 ? ` (기간 목표 ${from}~${days}일)` : ''}`];
   if (verdict) md.push(`**${worse ? '❌' : missing.length ? '⚠️' : '✅'} ${verdict}**`);
+  if (settleDay) {
+    md.push(`**${settleMissing ? '⚠️' : settleOk === settles.length ? '✅' : '❌'} ${settleVerdict}**`);
+    md.push(`### 정착 (${settleDay}일차까지): 처음 나타난 날/자리 잡은 날`);
+    md.push(
+      `자리 잡음 = ${settleRule} 이상에 닿고 ${settleDay}일차에 살아 있음. ✗는 미달`,
+    );
+    md.push(
+      mdTable(
+        ['시드', ...SETTLED.map((k) => SETTLE_NAMES[k]), '판정'],
+        settles.map((x) => [x.seed, ...SETTLED.map((k) => settleCell(x, k)), x.ok ? '통과' : '미달']),
+      ),
+    );
+  }
   const head = ['목표', '통과', ...(base ? ['기준선', ''] : []), ...seedList.map((sd) => `시드 ${sd}`)];
   md.push(
     mdTable(
@@ -407,4 +546,4 @@ if (values.md) {
   );
   writeFileSync(values.md, md.join('\n\n') + '\n');
 }
-if (worse) process.exitCode = 1;
+if (worse || (settleDay && (settleMissing || settleOk < settles.length))) process.exitCode = 1;

@@ -37,14 +37,18 @@ describe('world', () => {
           expect(w.type[idx(x, y, z)] === Cell.OUT).toBe(!isInside(x, y, z));
   });
 
-  it('초기 지형에 흙·돌·물·이끼·줄기·낙엽이 있다', () => {
+  it('새 상자는 황무지다: 흙·돌·물에 이끼 몇 곳, 새싹·다육 몇 포기, 낙엽 조금 (SPEC-v2 5절)', () => {
     const w = createWorld(1);
     expect(count(w.type, Cell.SOIL)).toBeGreaterThan(20000);
     expect(count(w.type, Cell.ROCK)).toBeGreaterThan(50);
     expect(count(w.type, Cell.WATER)).toBeGreaterThan(200);
-    expect(count(w.type, Cell.MOSS)).toBeGreaterThan(500);
-    expect(count(w.type, Cell.STEM)).toBe(INITIAL.stemCount);
+    const moss = count(w.type, Cell.MOSS);
+    expect(moss).toBeGreaterThan(0);
+    expect(moss).toBeLessThanOrEqual(INITIAL.mossSpots * (2 * INITIAL.mossSpotRadius + 1) ** 2);
+    expect(count(w.type, Cell.STEM)).toBe(INITIAL.sprouts);
     expect(count(w.type, Cell.DEAD)).toBe(INITIAL.litterCount);
+    expect(count(w.type, Cell.SUCC)).toBe(INITIAL.succulents);
+    for (const t of [Cell.LEAF, Cell.FERN, Cell.CLOVER, Cell.FLOWER]) expect(count(w.type, t)).toBe(0);
   });
 
   it('흙에는 수분과 양분이 범위 안에 있다', () => {

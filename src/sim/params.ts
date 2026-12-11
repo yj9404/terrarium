@@ -95,26 +95,35 @@ export const TERRAIN = {
   ],
 } as const;
 
-/** 초기 배치 (SPEC 1절 "초기 지형") */
+/**
+ * 초기 배치 (SPEC 1절 "초기 지형", SPEC-v2 5절 "빈 상자에서 시작").
+ * 새 상자는 흙·돌·웅덩이·점토와 낙엽 조금만 있는 황무지다. 이끼 몇 곳, 막 싹튼 풀 몇 포기, 다육 몇 포기와
+ * 쥐며느리·지렁이 몇 마리로 시작하고, 고사리·클로버·달팽이·거미는 흙 속 포자·씨앗·알(BANK)에서 조건이 맞으면 나온다.
+ * 6단계 전의 무성한 시작(이끼 30%, 줄기 14, 낙엽 120, 고사리 16, 다육 12, 클로버 12덩이, 쥐며느리 30·거미 2~3·달팽이 6·지렁이 12)은
+ * 10~20일 안에 이 상태에 가까워지는 것이 목표다
+ */
 export const INITIAL = {
   soilMoisture: 0.54,
   soilNutrientMin: 0.25,
   soilNutrientMax: 0.4,
-  /** 웅덩이 밖 지표 중 이끼가 덮는 비율 */
-  mossCover: 0.3,
+  /** 이끼 포자가 앉은 곳 수와 한 곳의 반지름 (원 안의 맨흙 지표를 덮는다) */
+  mossSpots: 6,
+  mossSpotRadius: 1,
   mossEnergy: 0.6,
-  stemCount: 14,
-  stemEnergy: 0.7,
-  litterCount: 120,
-  /** 줄기·낙엽을 놓을 때 벽에서 띄우는 칸 수 */
+  /** 막 싹튼 풀(줄기 한 칸) 수. 8포기면 시드 1에서 풀이 30일 뒤 100칸 안팎(기준선 200~600)에 머물렀다 */
+  sprouts: 12,
+  sproutEnergy: 0.7,
+  litterCount: 40,
+  /** 풀·낙엽·다육을 놓을 때 벽에서 띄우는 칸 수 */
   stemMargin: 4,
   litterMargin: 3,
-  /** 생물 처음 수 (2D 수를 넓이 비율로 늘린 값). 거미는 spidersMin~spidersMin+spidersExtra */
-  bugs: 30,
-  spidersMin: 2,
-  spidersExtra: 1,
-  snails: 6,
-  worms: 12,
+  /** 다육: 높은(마른) 땅에 몇 포기 */
+  succulents: 4,
+  succMinHeight: 11,
+  newPlantEnergy: 1,
+  /** 생물 처음 수. 달팽이·거미는 흙 속 알에서 깨어난다 (BANK) */
+  bugs: 8,
+  worms: 6,
   /** 생물을 놓을 때 벽에서 띄우는 칸 수 */
   critterMargin: 4,
   /** 지렁이는 지표에서 이 범위 깊이에 놓는다 */
@@ -122,25 +131,44 @@ export const INITIAL = {
   wormDepthMax: 7,
   /** 시작 공기 습도 */
   humidity: 20,
+} as const;
+
+/**
+ * 흙 속 포자·씨앗·알 (SPEC-v2 5절, bank.ts): 새 상자에만 있다. 알은 먹이가 생기면 한 번 깨어나고, 포자·씨앗은 그 식물이
+ * 하나도 없을 때 자리가 맞으면 돋는다(다시 사라지면 또). 조건은 개체 수 기록(JOURNAL.sampleTicks마다)으로 본다.
+ * 이전 형식 저장에는 없어서 이어 돌리는 상자에는 아무 일도 없다. 알이 깨어나기 전에는 그 종이 휴면 알(DORMANT)을 치지 않는다
+ */
+export const BANK = {
+  /** 이끼가 이 칸 수를 넘으면 달팽이 알이 깨어난다 */
+  snailMoss: 400,
+  snails: 4,
+  /** 쥐며느리가 이 수를 넘으면 거미 알이 깨어난다 */
+  spiderBugs: 30,
+  spiders: 3,
+  /** 거미는 가득 찬 에너지로 깨어나 사냥감을 찾을 시간을 번다 */
+  spiderEnergy: 2.2,
   /**
-   * 새 식물 처음 배치 (SPEC-v2 1절). 지형은 시드와 상관없이 같아서 지표 수분이 높이로 갈린다
-   * (15일차 시드 1: 지표 높이 3~6은 M 0.50~0.54, 11~15는 0.41~0.45).
-   * 고사리는 낮은 땅의 줄기 둘레(곧 잎 그늘이 생김), 다육은 높은 땅, 클로버는 맨흙 몇 군데에 덩어리로 둔다
+   * 고사리 포자: 풀이 fernPlants칸을 넘은 뒤, 낮에 잎 그늘이 짙은(L/햇빛 < fernSpotLight, 잎 두 겹쯤) 젖은(M > FERN.minMoisture)
+   * 맨흙 지표를 fernPatches곳 찾아 그 둘레의 그늘진(L/햇빛 < FERN.sporeMaxLight) 젖은 맨흙에 곳마다 ferns포기까지 돋는다.
+   * 한 곳을 찾을 때 fernAttempts열을 찾아본다.
+   * 시드 1에서 줄기 한 대의 옅은 그늘에 한 포기만 돋으면 닷새 만에 타 죽었고, 풀 150칸(2일차)에 한 곳 돋으면
+   * 풀이 한 차례 줄 때(600 → 220칸) 그늘을 잃어 1포기만 남았다
    */
-  ferns: 16,
-  fernMaxHeight: 8,
-  /** 고사리를 줄기에서 이 수평 거리 안에 둔다 */
-  fernNearStem: 2,
-  succulents: 12,
-  succMinHeight: 11,
+  fernPlants: 400,
+  fernSpotLight: 0.5,
+  fernAttempts: 300,
+  fernPatches: 3,
+  fernRadius: 3,
+  ferns: 6,
   /**
-   * 클로버 덩어리 수와 반지름. 6 × 반지름 2(약 60칸)는 첫 주 쥐며느리 급증(3~5일차 600~700마리)에 모두 먹혔다.
-   * 이끼는 1000칸에서 시작해 버틴다
+   * 이끼가 이 칸 수를 넘고 쥐며느리가 cloverMaxBugs보다 적으면 클로버 씨앗이 해 드는 맨흙 몇 곳에서 싹튼다.
+   * 시드 1에서 첫 쥐며느리 급증(17~18일차 593마리)이 클로버 316칸을 다 먹었다
    */
-  cloverPatches: 12,
-  cloverPatchRadius: 3,
-  /** 상자가 열리는 아침부터 땡볕 한낮을 넘기도록 가득 채워 둔다 (FERN 설명) */
-  newPlantEnergy: 1,
+  cloverMoss: 250,
+  cloverMaxBugs: 150,
+  cloverPatches: 4,
+  cloverRadius: 2,
+  cloverAttempts: 200,
 } as const;
 
 /** 식물 공통 (SPEC 4절). 인덱스 순서는 MOSS, STEM, LEAF */

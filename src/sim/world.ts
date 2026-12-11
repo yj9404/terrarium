@@ -114,7 +114,13 @@ export interface World {
    */
   deco: DecoState;
   codexRng: Record<CodexRngId, Rng>;
+  /** 흙 속에서 나오기를 기다리는 포자·씨앗·알 (bank.ts). 새 상자에만 있고 나오면 빠진다 */
+  bank: BankId[];
 }
+
+/** 흙 속 포자·씨앗·알 (SPEC-v2 5절) */
+export type BankId = 'ferns' | 'clover' | 'snails' | 'spiders';
+export const BANK_IDS: readonly BankId[] = ['ferns', 'clover', 'snails', 'spiders'];
 
 /** 무작위를 쓰는 도감 판정마다의 난수 흐름 (도감 항목 id) */
 export const CODEX_RNG = [
@@ -236,8 +242,10 @@ export type LogEvent =
       fungi: number;
     }
   | { day: number; kind: 'extinct'; what: Species | Flora }
-  /** 전멸한 종이 휴면 알에서 다시 나왔다 */
+  /** 흙 속 알에서 깨어났다: 전멸한 종이 휴면 알에서 다시 나왔거나, 새 상자의 알이 먹이가 생겨 깨어났다 */
   | { day: number; kind: 'hatch'; what: Species }
+  /** 새 상자의 흙 속 포자·씨앗에서 돋았다 (bank.ts) */
+  | { day: number; kind: 'sprout'; what: 'ferns' | 'clover' }
   /** 도감에 없던 항목을 처음 발견했다. 같은 기록에서 함께 발견한 것은 한 사건으로 묶는다 (id는 sim/codex.ts의 CODEX) */
   | { day: number; kind: 'discover'; ids: string[] }
   | { day: number; kind: 'tool'; tool: Tool }
@@ -267,6 +275,8 @@ export interface Counters {
   trapEscapes: number;
   /** 종별로 휴면 알이 깨어난 횟수 */
   hatched: Record<Species, number>;
+  /** 흙 속 포자·씨앗에서 돋은 횟수 (bank.ts, 처음 돋은 것 포함) */
+  sprouted: { ferns: number; clover: number };
   /** 결로로 맺힌 물방울 수 (도감 조건부 항목의 "습한 밤·비 온 날"에 쓴다) */
   rain: number;
   /** 종별로 태어난 새끼 수와 죽은 수 (잡아먹힘 포함) */
@@ -441,6 +451,7 @@ export function createWorld(seed: number): World {
     rng: new Rng(seed),
     codexRng: codexRngs(seed),
     deco: newDecoState(),
+    bank: [],
     counters: {
       sprouts: 0,
       fungi: 0,
@@ -449,6 +460,7 @@ export function createWorld(seed: number): World {
       drowned: 0,
       trapEscapes: 0,
       hatched: { bugs: 0, spiders: 0, snails: 0, worms: 0 },
+      sprouted: { ferns: 0, clover: 0 },
       rain: 0,
       births: { bugs: 0, spiders: 0, snails: 0, worms: 0 },
       deaths: { bugs: 0, spiders: 0, snails: 0, worms: 0 },
@@ -460,7 +472,7 @@ export function createWorld(seed: number): World {
       dayStart: { sprouts: 0, fungi: 0, hunts: 0, bugsBorn: 0, bugsDied: 0 },
     },
   };
-  const { type, moist, nutr, energy, rng } = w;
+  const { type, moist, nutr, rng } = w;
 
   // 유리벽과 빈 공간
   for (let y = 0; y < Y; y++)
@@ -502,92 +514,49 @@ export function createWorld(seed: number): World {
   sealPond(w);
   updateSurface(w);
 
-  // 이끼: 웅덩이 밖 흙 지표의 일부
-  for (let z = 1; z <= Z - 2; z++)
-    for (let x = 1; x <= X - 2; x++) {
-      if (pondDistance(x, z) < TERRAIN.pondMossClear) continue;
-      const s = w.surface[z * X + x];
-      const i = idx(x, s + 1, z);
-      if (s + 1 <= TOP && type[i] === Cell.AIR && type[idx(x, s, z)] === Cell.SOIL && rng.chance(INITIAL.mossCover)) {
-        type[i] = Cell.MOSS;
-        energy[i] = INITIAL.mossEnergy;
-      }
-    }
-
-  // 줄기와 낙엽은 정해진 개수가 될 때까지 무작위 지점에 둔다 (무한 루프 방지용 시도 상한)
-  scatter(w, INITIAL.stemCount, INITIAL.stemMargin, (i, x, z) => {
-    if (pondDistance(x, z) < TERRAIN.pondStemClear) return false;
-    if (type[i] !== Cell.AIR && type[i] !== Cell.MOSS) return false;
-    type[i] = Cell.STEM;
-    energy[i] = INITIAL.stemEnergy;
-    return true;
-  });
-  scatter(w, INITIAL.litterCount, INITIAL.litterMargin, (i) => {
-    if (type[i] !== Cell.AIR) return false;
-    type[i] = Cell.DEAD;
-    energy[i] = 0;
-    return true;
-  });
-  placeNewPlants(w);
-
+  placeBarren(w);
   return w;
 }
 
 /**
- * 고사리·다육·클로버 처음 배치 (SPEC-v2 1절). 사는 곳은 params.ts INITIAL 설명 참고.
- * 고사리는 낮은 땅의 줄기 둘레에 먼저 두고, 그런 줄기가 모자라면 낮은 땅 아무 데나 둔다.
+ * 황무지 시작 (SPEC-v2 5절, params.ts INITIAL): 이끼 몇 곳, 막 싹튼 풀 몇 포기, 낙엽 조금, 높은 땅의 다육 몇 포기.
+ * 개수만큼 무작위 지점에 둔다 (무한 루프 방지용 시도 상한)
  */
-function placeNewPlants(w: World): void {
-  const { type, energy, rng } = w;
+function placeBarren(w: World): void {
+  const { type, energy } = w;
   const I = INITIAL;
-  const height = (x: number, z: number) => w.surface[z * X + x];
   const bare = (i: number) => type[i] === Cell.AIR && type[i - XZ] === Cell.SOIL;
-  const plant = (i: number, t: number) => {
+  const plant = (i: number, t: number, e: number) => {
     type[i] = t;
-    energy[i] = I.newPlantEnergy;
+    energy[i] = e;
   };
-
-  const stems: number[] = [];
-  for (let i = XZ; i < N - XZ; i++) if (type[i] === Cell.STEM) stems.push(i);
-  let ferns = 0;
-  for (let attempt = 0; ferns < I.ferns && attempt < I.ferns * 50; attempt++) {
-    let x: number;
-    let z: number;
-    if (stems.length && attempt < I.ferns * 25) {
-      const st = stems[rng.int(stems.length)];
-      const r = I.fernNearStem;
-      x = xOf(st) + rng.int(2 * r + 1) - r;
-      z = zOf(st) + rng.int(2 * r + 1) - r;
-    } else {
-      x = 1 + rng.int(X - 2);
-      z = 1 + rng.int(Z - 2);
-    }
-    if (x < 1 || x > X - 2 || z < 1 || z > Z - 2 || height(x, z) > I.fernMaxHeight || height(x, z) + 1 > TOP) continue;
-    if (pondDistance(x, z) < TERRAIN.pondMossClear) continue;
-    const i = aboveSurface(w, x, z);
-    if (!bare(i)) continue;
-    plant(i, Cell.FERN);
-    ferns++;
-  }
-
-  scatter(w, I.succulents, I.stemMargin, (i, x, z) => {
-    if (height(x, z) < I.succMinHeight || !bare(i)) return false;
-    plant(i, Cell.SUCC);
-    return true;
-  });
-
-  const r = I.cloverPatchRadius;
-  scatter(w, I.cloverPatches, I.litterMargin, (i, x, z) => {
+  const r = I.mossSpotRadius;
+  scatter(w, I.mossSpots, I.litterMargin, (i, x, z) => {
     if (pondDistance(x, z) < TERRAIN.pondMossClear || !bare(i)) return false;
     for (let dz = -r; dz <= r; dz++)
       for (let dx = -r; dx <= r; dx++) {
         if (dx * dx + dz * dz > r * r) continue;
         const a = x + dx;
         const b = z + dz;
-        if (a < 1 || a > X - 2 || b < 1 || b > Z - 2 || height(a, b) + 1 > TOP) continue;
+        if (a < 1 || a > X - 2 || b < 1 || b > Z - 2 || w.surface[b * X + a] + 1 > TOP) continue;
         const j = aboveSurface(w, a, b);
-        if (bare(j)) plant(j, Cell.CLOVER);
+        if (bare(j)) plant(j, Cell.MOSS, I.mossEnergy);
       }
+    return true;
+  });
+  scatter(w, I.sprouts, I.stemMargin, (i, x, z) => {
+    if (pondDistance(x, z) < TERRAIN.pondStemClear || !bare(i)) return false;
+    plant(i, Cell.STEM, I.sproutEnergy);
+    return true;
+  });
+  scatter(w, I.litterCount, I.litterMargin, (i) => {
+    if (type[i] !== Cell.AIR) return false;
+    plant(i, Cell.DEAD, 0);
+    return true;
+  });
+  scatter(w, I.succulents, I.stemMargin, (i, x, z) => {
+    if (w.surface[z * X + x] < I.succMinHeight || !bare(i)) return false;
+    plant(i, Cell.SUCC, I.newPlantEnergy);
     return true;
   });
 }

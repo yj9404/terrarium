@@ -1,6 +1,8 @@
 # 긴 밸런스·도감 확인을 로컬 대신 여기서 돌린다 (CLAUDE.md "작업 방식").
 # 시드마다 작업 하나(matrix)로 나눠 돌리고, 마지막 작업에서 시드별 결과 JSON을 합쳐 판정한다.
 #   gh workflow run sim.yml -f script=balance -f days=60 -f seed_from=1 -f seed_to=10
+# balance는 기간 목표를 from일차부터 보고(새 상자가 황무지에서 자라는 앞 구간을 뺀다), settle일차까지의 정착도 판정한다.
+# 짧게 돌릴 때는 -f from=1 -f settle=0 (from·settle은 일수 이하여야 한다)
 name: sim
 run-name: ${{ inputs.script }} ${{ inputs.days }}일 × 시드 ${{ inputs.seed_from }}~${{ inputs.seed_to }}
 
@@ -24,6 +26,12 @@ on:
       baseline:
         description: 기준선 결과 파일 (balance만. none이면 견주지 않음. 빈 값은 기본값으로 바뀐다)
         default: balance/baseline.json
+      from:
+        description: 기간 목표를 보는 첫날 (balance만. 1이면 전체 기간)
+        default: '30'
+      settle:
+        description: 이날까지 6종이 자리 잡았는지 판정 (balance만. 0이면 보지 않음)
+        default: '20'
 
 permissions:
   contents: read
@@ -39,11 +47,14 @@ jobs:
           DAYS: ${{ inputs.days }}
           FROM: ${{ inputs.seed_from }}
           TO: ${{ inputs.seed_to }}
+          SPAN_FROM: ${{ inputs.from }}
+          SETTLE: ${{ inputs.settle }}
         run: |
-          for v in "$DAYS" "$FROM" "$TO"; do
-            [[ "$v" =~ ^[0-9]+$ ]] || { echo "::error::일수·시드는 0 이상의 정수여야 한다: '$v'"; exit 1; }
+          for v in "$DAYS" "$FROM" "$TO" "$SPAN_FROM" "$SETTLE"; do
+            [[ "$v" =~ ^[0-9]+$ ]] || { echo "::error::일수·시드·from·settle은 0 이상의 정수여야 한다: '$v'"; exit 1; }
           done
           (( DAYS >= 1 && FROM >= 1 && TO >= FROM && TO - FROM < 50 )) || { echo "::error::일수 1 이상, 시드는 1 이상이고 한 번에 50개까지"; exit 1; }
+          (( SPAN_FROM >= 1 && SPAN_FROM <= DAYS && SETTLE <= DAYS )) || { echo "::error::from은 1~일수, settle은 0~일수 (짧게 돌릴 때는 -f from=1 -f settle=0)"; exit 1; }
           echo "seeds=[$(seq -s, "$FROM" "$TO")]" >> "$GITHUB_OUTPUT"
 
   run:
@@ -95,9 +106,15 @@ jobs:
         env:
           SCRIPT: ${{ inputs.script }}
           BASELINE: ${{ inputs.baseline }}
+          SPAN_FROM: ${{ inputs.from }}
+          SETTLE: ${{ inputs.settle }}
         run: |
           mkdir -p out
           args=(--merge "$(ls seeds/*.json | paste -sd,)" --save out/result.json --md out/summary.md)
+          if [ "$SCRIPT" = balance ]; then
+            args+=(--from "$SPAN_FROM")
+            [ "$SETTLE" != 0 ] && args+=(--settle "$SETTLE")
+          fi
           if [ "$SCRIPT" = balance ] && [ -n "$BASELINE" ] && [ "$BASELINE" != none ]; then
             [ -f "$BASELINE" ] || { echo "::error::기준선 파일이 없다: $BASELINE"; exit 1; }
             args+=(--baseline "$BASELINE")

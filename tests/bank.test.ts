@@ -1,0 +1,95 @@
+import { describe, expect, it } from 'vitest';
+import { updateBank } from '../src/sim/bank';
+import { updateDormant } from '../src/sim/critters/dormant';
+import { BANK, JOURNAL, SPIDER } from '../src/sim/params';
+import { deserialize, serialize } from '../src/sim/save';
+import { newWorld } from '../src/sim/setup';
+import { updateLight } from '../src/sim/rules/light';
+import { BANK_IDS, Cell, type Sample, X, type World, idx } from '../src/sim/world';
+import { eventText } from '../src/ui/text';
+
+/** 다음 기록 틱으로 옮기고 마지막 기록의 개체 수를 바꾼다 (흙 속 은행은 마지막 기록만 본다) */
+function at(w: World, over: Partial<Sample>): void {
+  w.tick = Math.ceil((w.tick + 1) / JOURNAL.sampleTicks) * JOURNAL.sampleTicks;
+  const s = w.journal.samples[w.journal.samples.length - 1];
+  Object.assign(s, over);
+}
+const count = (w: World, t: number) => w.type.reduce((n, v) => (v === t ? n + 1 : n), 0);
+
+describe('흙 속 포자·씨앗·알', () => {
+  it('새 상자에는 모두 기다리고 있고, 저장했다 불러와도 그대로다. 옛 저장(목록 없음)은 빈 목록이다', () => {
+    const w = newWorld(1);
+    expect(w.bank).toEqual([...BANK_IDS]);
+    expect(deserialize(serialize(w, 0))!.world.bank).toEqual([...BANK_IDS]);
+    const old = JSON.parse(serialize(w, 0));
+    delete old.bank;
+    expect(deserialize(JSON.stringify(old))!.world.bank).toEqual([]);
+  });
+
+  it('달팽이 알은 이끼가, 거미 알은 쥐며느리가 넉넉해야 깨어나고 일지에 남는다. 거미는 배부른 채 깨어난다', () => {
+    const w = newWorld(2);
+    at(w, { moss: BANK.snailMoss, bugs: BANK.spiderBugs });
+    updateBank(w);
+    expect(w.critters.snails.length + w.critters.spiders.length).toBe(0);
+    at(w, { moss: BANK.snailMoss + 1, bugs: BANK.spiderBugs + 1 });
+    updateBank(w);
+    expect(w.critters.snails.length).toBe(BANK.snails);
+    expect(w.critters.spiders.length).toBe(BANK.spiders);
+    for (const s of w.critters.spiders) expect(s.e).toBe(SPIDER.maxEnergy);
+    expect(w.bank).not.toContain('snails');
+    expect(w.bank).not.toContain('spiders');
+    const e = w.journal.events.find((x) => x.kind === 'hatch' && x.what === 'snails')!;
+    expect(eventText(e)).toBe('A snail hatched from an egg in the soil');
+    // 전멸 뒤 돌아온 횟수에는 세지 않는다
+    expect(w.counters.hatched.snails).toBe(0);
+  });
+
+  it('알이 깨어나기 전에는 그 종이 없어도 휴면 알을 치지 않는다', () => {
+    const w = newWorld(3);
+    updateDormant(w);
+    expect(w.critters.dormant.snails).toBe(-1);
+    expect(w.critters.dormant.spiders).toBe(-1);
+  });
+
+  it('클로버 씨앗은 이끼가 덮이고 해가 들 때 맨흙에서 싹트고, 클로버가 있는 동안은 다시 싹트지 않는다', () => {
+    const w = newWorld(4);
+    // 한낮으로
+    while (w.tick % 600 !== 150) w.tick++;
+    updateLight(w, 1);
+    at(w, { moss: BANK.cloverMoss + 1, bugs: 0, clover: 0, plants: 0 });
+    updateBank(w);
+    const n = count(w, Cell.CLOVER);
+    expect(n).toBeGreaterThan(0);
+    expect(w.counters.sprouted.clover).toBe(1);
+    expect(w.bank).toContain('clover');
+    expect(eventText(w.journal.events.at(-1)!)).toBe('Clover sprouted from seeds in the soil');
+    at(w, { moss: BANK.cloverMoss + 1, bugs: 0, clover: n, plants: 0 });
+    updateBank(w);
+    expect(count(w, Cell.CLOVER)).toBe(n);
+  });
+
+  it('고사리 포자는 풀이 자라 잎 그늘이 짙은 젖은 맨흙이 생겨야 돋는다', () => {
+    const w = newWorld(5);
+    while (w.tick % 600 !== 150) w.tick++;
+    w.bank = ['ferns'];
+    updateLight(w, 1);
+    at(w, { plants: BANK.fernPlants + 1, ferns: 0 });
+    updateBank(w);
+    // 그늘이 없는 황무지에는 돋지 않는다
+    expect(count(w, Cell.FERN)).toBe(0);
+    // 한 곳 위에 잎 지붕을 두 겹 씌운다 (한 겹 그늘 L/햇빛 0.64는 짙은 그늘 0.5에 못 미친다)
+    const x = 20;
+    const z = 40;
+    const sy = w.surface[z * X + x];
+    for (const y of [sy + 6, sy + 7])
+      for (let dz = -3; dz <= 3; dz++) for (let dx = -3; dx <= 3; dx++) w.type[idx(x + dx, y, z + dz)] = Cell.LEAF;
+    for (let dz = -3; dz <= 3; dz++) for (let dx = -3; dx <= 3; dx++) w.moist[idx(x + dx, w.surface[(z + dz) * X + x + dx], z + dz)] = 0.55;
+    updateLight(w, 1);
+    for (let k = 0; k < 200 && count(w, Cell.FERN) === 0; k++) {
+      at(w, { plants: BANK.fernPlants + 1, ferns: 0 });
+      updateBank(w);
+    }
+    expect(count(w, Cell.FERN)).toBeGreaterThan(0);
+    expect(count(w, Cell.FERN)).toBeLessThanOrEqual(BANK.fernPatches * BANK.ferns);
+  });
+});

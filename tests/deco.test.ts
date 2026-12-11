@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { fullWorld } from './full-world';
 import { newCritter } from '../src/sim/critters/common';
 import { createWatch, observe } from '../src/sim/codex';
 import { pondWater, updateDeco } from '../src/sim/deco';
 import { sample } from '../src/sim/journal';
-import { CODEX, JOURNAL, SPIDER, TIME } from '../src/sim/params';
+import { CODEX, JOURNAL, TIME } from '../src/sim/params';
 import { Rng } from '../src/sim/rng';
 import { deserialize, serialize } from '../src/sim/save';
 import { newWorld } from '../src/sim/setup';
@@ -33,12 +34,6 @@ function always(w: World): void {
 }
 
 describe('도감 장식 개체와 변이', () => {
-  it('처음 배치한 거미는 배부름이 가득 찬 채 시작한다', () => {
-    const w = newWorld(3);
-    expect(w.critters.spiders.length).toBeGreaterThan(0);
-    for (const s of w.critters.spiders) expect(s.e).toBe(SPIDER.maxEnergy);
-  });
-
   it('장식 쪽 난수는 생태계를 바꾸지 않는다: 변이 칸을 원래 칸으로 보면 격자와 생물이 같다', () => {
     const a = newWorld(5);
     const b = newWorld(5);
@@ -68,7 +63,7 @@ describe('도감 장식 개체와 변이', () => {
       const saved = Object.fromEntries(Object.keys(over).map((k) => [k, P[k]]));
       Object.assign(P, over);
       try {
-        const w = newWorld(8);
+        const w = fullWorld(8);
         w.tick = TIME.dayTicks * CODEX.fossilAfterDay;
         /** 밤마다 나온 반딧불이 [종류, x, y, z] */
         const flies: number[][] = [];
@@ -105,7 +100,7 @@ describe('도감 장식 개체와 변이', () => {
   }, 180_000);
 
   it('습한 밤이 3번 이어지고 이끼가 많으면 다음 밤에 반딧불이가 나오고 새벽에 떠난다', () => {
-    const w = newWorld(2);
+    const w = fullWorld(2);
     w.deco.humidNights = CODEX.fireflyNights;
     // 다음 밤이 시작되는 틱까지
     while (!(daylight(w.tick + 1) === 0 && daylight(w.tick) > 0)) w.tick++;
@@ -230,7 +225,7 @@ describe('도감 장식 개체와 변이', () => {
   });
 
   it('저장하고 불러와도 장식 개체·조건·변이가 그대로다', () => {
-    const w = newWorld(6);
+    const w = fullWorld(6);
     w.deco.items.push({ id: w.critters.nextId++, kind: DecoKind.FOSSIL, x: 3, y: 4, z: 5 });
     w.deco.humidNights = 2;
     w.critters.snails[0].variant = Variant.GOLD;

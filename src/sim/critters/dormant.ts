@@ -4,7 +4,7 @@
  */
 import { BUG, DORMANT, SNAIL, SPIDER, TIME, WORM } from '../params';
 import { note, dayOf } from '../journal';
-import { Cell, type Critter, type Species, X, XZ, type World, idx } from '../world';
+import { type BankId, Cell, type Critter, type Species, X, XZ, type World, idx } from '../world';
 import { newCritter, walkable } from './common';
 
 const SPECIES: readonly Species[] = ['bugs', 'spiders', 'snails', 'worms'];
@@ -22,16 +22,20 @@ function moistSpot(w: World): [number, number, number] | null {
   return null;
 }
 
-function hatch(w: World, sp: Species, list: Critter[]): boolean {
+/**
+ * 습한 지표 한 곳에서 n마리(없으면 2~3마리)가 깨어나 일지에 남는다. 자리를 못 찾으면 false.
+ * 흙 속 알(bank.ts)도 이것을 쓴다. 전멸 뒤 돌아온 횟수(counters.hatched)는 부르는 쪽이 센다
+ */
+export function hatch(w: World, sp: Species, n?: number, energy?: number): boolean {
   const at = moistSpot(w);
   if (!at) return false;
   const [x, sy, z] = at;
   const y = sp === 'worms' ? sy - DORMANT.wormDepth : sy + 1;
   if (sp === 'worms' && (y < 1 || w.type[idx(x, y, z)] !== Cell.SOIL)) return false;
-  const n = DORMANT.countMin + w.rng.int(DORMANT.countSpread);
+  const count = n ?? DORMANT.countMin + w.rng.int(DORMANT.countSpread);
   const p = LIFE[sp];
-  for (let k = 0; k < n; k++) list.push(newCritter(w, x, y, z, p.startEnergy, p));
-  w.counters.hatched[sp]++;
+  const list: Critter[] = w.critters[sp];
+  for (let k = 0; k < count; k++) list.push(newCritter(w, x, y, z, energy ?? p.startEnergy, p));
   note(w, { day: dayOf(w.tick), kind: 'hatch', what: sp });
   return true;
 }
@@ -40,6 +44,8 @@ export function updateDormant(w: World): void {
   const cr = w.critters;
   for (const sp of SPECIES) {
     const list = cr[sp];
+    // 흙 속 알이 아직 깨어나지 않은 종은 기다린다 (bank.ts)
+    if (w.bank.includes(sp as BankId)) continue;
     if (list.length > 0) {
       cr.dormant[sp] = -1;
       continue;
@@ -47,6 +53,9 @@ export function updateDormant(w: World): void {
     if (cr.dormant[sp] < 0) {
       const days = DORMANT.delayDaysMin + w.rng.next() * DORMANT.delayDaysSpread;
       cr.dormant[sp] = w.tick + Math.round(days * TIME.dayTicks);
-    } else if (w.tick >= cr.dormant[sp] && hatch(w, sp, list)) cr.dormant[sp] = -1;
+    } else if (w.tick >= cr.dormant[sp] && hatch(w, sp)) {
+      w.counters.hatched[sp]++;
+      cr.dormant[sp] = -1;
+    }
   }
 }

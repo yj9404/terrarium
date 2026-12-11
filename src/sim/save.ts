@@ -10,7 +10,7 @@
 import { waterTotal } from './census';
 import { SAVE, TIME } from './params';
 import { Rng } from './rng';
-import { type Counters, type Critter, type CodexRngId, type Critters, type DecoState, type Journal, N, type World, createWorld, updateSurface } from './world';
+import { BANK_IDS, type BankId, type Counters, type Critter, type CodexRngId, type Critters, type DecoState, type Journal, N, type World, createWorld, updateSurface } from './world';
 
 /**
  * 형식을 바꾸면 올린다. 버전이 다른 저장은 버리고 새로 시작한다.
@@ -45,6 +45,8 @@ interface SaveData {
   grid: { type: string; moist: string; nutr: string; energy: string };
   deco?: DecoState;
   codexRng?: Record<string, number>;
+  /** 흙 속에서 나오기를 기다리는 것 (6단계에 더함. 없으면 빈 목록: 이어 돌리는 옛 상자에는 아무것도 나오지 않는다) */
+  bank?: string[];
 }
 
 // ---------- base64 (Node·브라우저 공통, 외부 API 없이) ----------
@@ -174,6 +176,7 @@ export function serialize(w: World, savedAt: number): string {
     journal: w.journal,
     deco: w.deco,
     codexRng: Object.fromEntries(Object.entries(w.codexRng).map(([id, r]) => [id, r.state])),
+    bank: w.bank,
     grid: {
       type: toBase64(w.type),
       moist: packUnit(w.moist, MOIST_SCALE),
@@ -223,6 +226,7 @@ export function deserialize(text: string): Loaded | null {
   };
   w.journal = d.journal;
   if (d.deco) w.deco = { ...w.deco, ...d.deco };
+  w.bank = (d.bank ?? []).filter((id): id is BankId => (BANK_IDS as readonly string[]).includes(id));
   for (const [id, state] of Object.entries(d.codexRng ?? {})) if (id in w.codexRng) w.codexRng[id as CodexRngId].state = state;
   w.moved.fill(0);
   updateSurface(w);

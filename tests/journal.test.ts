@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { fullWorld } from './full-world';
 import { TIME } from '../src/sim/params';
 import { newWorld } from '../src/sim/setup';
 import { run } from '../src/sim/step';
@@ -18,7 +19,7 @@ describe('관찰 일지', () => {
   }, 30_000);
 
   it('어떤 무리가 사라지면 사건으로 남긴다', () => {
-    const w = newWorld(2);
+    const w = fullWorld(2);
     w.critters.spiders = [];
     run(w, 30);
     expect(w.journal.events.some((e) => e.kind === 'extinct' && e.what === 'spiders')).toBe(true);
