@@ -28,7 +28,7 @@ const SPACING: number[] = [];
 }
 
 /** 둘레에 다른 줄기가 있으면 싹트지 않는다: 풀 수가 맨흙 넓이가 아니라 자리 수로 정해진다 */
-function crowded(type: Uint8Array, i: number): boolean {
+export function crowded(type: Uint8Array, i: number): boolean {
   for (let k = 0; k < SPACING.length; k++) {
     const j = i + SPACING[k];
     if (j >= 0 && j < type.length && type[j] === STEM) return true;

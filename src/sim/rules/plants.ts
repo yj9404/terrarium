@@ -3,7 +3,7 @@
  * 뿌리는 그 열의 지표 흙 칸이다. 광합성으로 에너지를 얻고 유지비를 내며, 남으면 자란다.
  * 종마다 다른 빛 반응·자라는 방식은 종별 파일(fern, succulent, clover, flower)에 있다.
  */
-import { CLOVER, FERN, FLOWER, LEAF_GROW, MOSS_SPREAD, PLANT, STEM_GROW, SUCC } from '../params';
+import { CLOVER, FERN, FLOWER, INITIAL, LEAF_GROW, MOSS_SPREAD, PLANT, STEM_GROW, SUCC, TIME } from '../params';
 import { Cell, H4, N, TOP, X, XZ, Z, type World, addMoist, idx, isFlower, isFungus } from '../world';
 import { cloverResponse, growClover } from './clover';
 import { fernBurn, fernResponse, growFern } from './fern';
@@ -62,6 +62,8 @@ function growMoss(w: World, i: number, x: number, z: number): void {
     energy[i] -= MOSS_SPREAD.parentCost;
     return;
   }
+  // 황무지로 시작한 상자(흙 속 은행이 있다)는 처음 며칠 멀리 날아가는 포자가 없다: 옆으로만 번진다
+  if (w.bank.length > 0 && w.tick < INITIAL.mossSporeDays * TIME.dayTicks) return;
   if (!rng.chance(MOSS_SPREAD.sporeChance)) return;
   const s = randomSurface(w, x, z, MOSS_SPREAD.sporeRange);
   if (s < 0) return;

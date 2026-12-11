@@ -10,9 +10,10 @@
  */
 import { hatch } from './critters/dormant';
 import { dayOf, note } from './journal';
-import { BANK, CLOVER, FERN, INITIAL, TIME } from './params';
+import { BANK, CLOVER, FERN, INITIAL, SEEDS, TERRAIN, TIME } from './params';
 import { place } from './rules/flora';
-import { type BankId, Cell, type Sample, TOP, X, XZ, Z, type World, daylight, idx, isPondColumn } from './world';
+import { crowded } from './rules/particles';
+import { type BankId, Cell, type Sample, TOP, X, XZ, Z, type World, daylight, idx, isPondColumn, pondDistance } from './world';
 
 const { AIR, SOIL, MOSS } = Cell;
 
@@ -65,7 +66,7 @@ function sproutFerns(w: World, dl: number): boolean {
         spots.push(k);
     }
   if (spots.length < BANK.fernMinSpots) return false;
-  for (let n = 0; n < BANK.ferns; n++) {
+  for (let n = Math.min(BANK.ferns, spots.length); n > 0; n--) {
     const pick = w.rng.int(spots.length);
     place(w, spots[pick], Cell.FERN, INITIAL.newPlantEnergy);
     spots[pick] = spots[spots.length - 1];
@@ -90,7 +91,7 @@ function sproutClover(w: World, dl: number): boolean {
 function comeOut(w: World, id: BankId, s: Sample, dl: number): boolean {
   switch (id) {
     case 'ferns':
-      if (s.ferns >= BANK.fernFew || !sproutFerns(w, dl)) return false;
+      if (dayOf(w.tick) < BANK.fernFromDay || s.ferns >= BANK.fernFew || !sproutFerns(w, dl)) return false;
       break;
     case 'clover':
       if (s.clover > 0 || s.moss <= BANK.cloverMoss || !sproutClover(w, dl)) return false;
@@ -111,6 +112,16 @@ function comeOut(w: World, id: BankId, s: Sample, dl: number): boolean {
   return true;
 }
 
+/** 흙 속 풀 씨앗: 처음 며칠 동안 며칠에 한 포기씩 젖은 흙 지표(이끼 사이도)에서 싹튼다 */
+function sowGrass(w: World): void {
+  const k = findSpot(w, BANK.grassAttempts, true, (j) => {
+    const x = j % X;
+    const z = ((j / X) | 0) % Z;
+    return w.moist[j - XZ] > SEEDS.minMoisture && pondDistance(x, z) >= TERRAIN.pondStemClear && !crowded(w.type, j);
+  });
+  if (k >= 0) place(w, k, Cell.STEM, INITIAL.sproutEnergy);
+}
+
 /** 하루 중 은행을 살피는 틱: 해 뜰 녘 (하루의 첫 틱, 햇빛이 FERN.sporeMinDaylight를 넘는다) */
 export const BANK_TICK = 0;
 
@@ -119,5 +130,7 @@ export function updateBank(w: World): void {
   const s = w.journal.samples[w.journal.samples.length - 1];
   if (!s) return;
   const dl = daylight(w.tick);
+  const day = dayOf(w.tick);
+  if (day <= BANK.grassDays && day % BANK.grassEvery === 0) sowGrass(w);
   for (const id of w.bank) comeOut(w, id, s, dl);
 }

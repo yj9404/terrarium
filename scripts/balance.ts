@@ -165,6 +165,11 @@ interface SeedResult {
   habitat: { fernLight: number; fernMoisture: number; succLight: number; succMoisture: number };
   /** 일별 값: 0번이 시작, d번이 d일차 하루 끝. --from·--settle 판정에 쓴다 (6단계 전 결과에는 없다) */
   daily?: Daily;
+  /**
+   * 흙 속 은행 종의 [날, 'out' 흙 속에서 나옴 | 'gone' 모두 사라짐, 종]. 일지는 사건을 JOURNAL.maxEvents개까지만 남겨
+   * 하루마다 모은다. 일별 값(하루 끝)으로는 밤사이 사라졌다 해 뜰 녘에 다시 나온 것이 보이지 않는다 (이 기록 전 결과에는 없다)
+   */
+  bankLog?: [number, 'out' | 'gone', BankId][];
 }
 const HABITAT_KEYS = ['fernLight', 'fernMoisture', 'succLight', 'succMoisture'] as const;
 /** 일별로 남기는 개체 수 */
@@ -212,6 +217,9 @@ for (let s = firstSeed; !merged && s < firstSeed + seeds; s++) {
   let earlyBugPeak = prev.bugs;
   let cloverMin = Infinity;
   let last = prev;
+  const bankLog: NonNullable<SeedResult['bankLog']> = [];
+  const seenEvents = new Set(w.journal.events);
+  const isBank = (what: string): what is BankId => (w.bank as string[]).includes(what);
   const t0 = performance.now();
   for (let d = 1; d <= days; d++) {
     // 버섯은 하루 안에 났다 사라질 수 있어 틱 중간에도 확인한다
@@ -222,6 +230,12 @@ for (let s = firstSeed; !merged && s < firstSeed + seeds; s++) {
       if (d <= EARLY_DAYS && k % 30 === 0) earlyBugPeak = Math.max(earlyBugPeak, w.critters.bugs.length);
     }
     if (fungusSeen) fungusDays++;
+    for (const ev of w.journal.events) {
+      if (seenEvents.has(ev)) continue;
+      seenEvents.add(ev);
+      if (ev.kind === 'extinct' && isBank(ev.what)) bankLog.push([ev.day, 'gone', ev.what]);
+      if ((ev.kind === 'hatch' || ev.kind === 'sprout') && isBank(ev.what)) bankLog.push([ev.day, 'out', ev.what]);
+    }
     prev = last;
     last = census(w);
     for (const k of [...COUNT_KEYS, ...HABITAT_KEYS]) rec[k].push(last[k]);
@@ -271,6 +285,7 @@ for (let s = firstSeed; !merged && s < firstSeed + seeds; s++) {
       succMoisture: meanOf(habitat.succMoisture),
     },
     daily: rec,
+    bankLog,
   });
 }
 
@@ -493,6 +508,57 @@ if (settleDay) {
   console.log(`# ${settleVerdict}`);
 }
 
+// ---------- 초반 성장: 60일 평균(1일차~끝)의 EARLY_SHARE에 처음 닿은 날. EARLY_RANGE 안이면 알맞다 (판정에는 넣지 않는다) ----------
+const EARLY_KEYS = { moss: '이끼', plants: '풀(줄기+잎)', ferns: '고사리' } as const;
+const EARLY_SHARE = 0.7;
+const EARLY_RANGE = [10, 20] as const;
+const earlyRows = results.flatMap((r) => {
+  const d = r.daily;
+  if (!d || days < EARLY_RANGE[1]) return [];
+  const cells = (Object.keys(EARLY_KEYS) as (keyof typeof EARLY_KEYS)[]).map((k) => {
+    const avg = mean(d[k].slice(1));
+    const day = d[k].findIndex((v, i) => i > 0 && v >= EARLY_SHARE * avg);
+    const mark = day < 0 ? ' ✗' : day < EARLY_RANGE[0] ? ' 빠름' : day > EARLY_RANGE[1] ? ' 느림' : '';
+    return `${day < 0 ? '-' : day}${mark}`;
+  });
+  return [[r.seed, ...cells]];
+});
+const earlyTitle = `초반 성장: ${days}일 평균의 ${EARLY_SHARE * 100}%에 처음 닿은 날 (알맞음 ${EARLY_RANGE[0]}~${EARLY_RANGE[1]}일차)`;
+if (earlyRows.length) {
+  console.log(`\n# ${earlyTitle}`);
+  console.log(pad('시드', 4) + Object.values(EARLY_KEYS).map((n) => pad(n, 12)).join(''));
+  for (const row of earlyRows) console.log(pad(row[0], 4) + row.slice(1).map((c) => pad(c, 12)).join(''));
+}
+
+// ---------- 흙 속 은행 기록: 거미·클로버가 모두 사라진 날과 다시 나온 날 ----------
+const BANK_SHOWN = { spiders: '거미', clover: '클로버' } as const;
+/** "나옴 6 · 23 사라짐 → 27 다시" 꼴. SETTLE_LATE일차 뒤에 사라졌으면 ⚠ */
+const SETTLE_LATE = 20;
+const bankCell = (log: NonNullable<SeedResult['bankLog']>, id: keyof typeof BANK_SHOWN) => {
+  const parts: string[] = [];
+  let first = true;
+  let gone = 0;
+  for (const [day, kind, what] of log) {
+    if (what !== id) continue;
+    if (kind === 'gone') gone = day;
+    else if (first) {
+      parts.push(`나옴 ${day}`);
+      first = false;
+    } else {
+      parts.push(`${gone ? `${gone}${gone > SETTLE_LATE ? '⚠' : ''} 사라짐 → ` : ''}${day} 다시`);
+      gone = 0;
+    }
+  }
+  if (gone) parts.push(`${gone}${gone > SETTLE_LATE ? '⚠' : ''} 사라짐`);
+  return parts.join(' · ') || '-';
+};
+const bankRows = results.filter((r) => r.bankLog).map((r) => [r.seed, ...(Object.keys(BANK_SHOWN) as (keyof typeof BANK_SHOWN)[]).map((k) => bankCell(r.bankLog!, k))]);
+const bankTitle = `흙 속 은행 기록 (날은 일지 기준, ⚠는 ${SETTLE_LATE}일차 뒤에 모두 사라짐)`;
+if (bankRows.length) {
+  console.log(`\n# ${bankTitle}`);
+  for (const row of bankRows) console.log(`  시드 ${row[0]}  거미: ${row[1]}  |  클로버: ${row[2]}`);
+}
+
 if (values.md) {
   const md: string[] = [`## 밸런스: ${days}일 × 시드 ${seedRange}${from > 1 ? ` (기간 목표 ${from}~${days}일)` : ''}`];
   if (verdict) md.push(`**${worse ? '❌' : missing.length ? '⚠️' : '✅'} ${verdict}**`);
@@ -521,6 +587,8 @@ if (values.md) {
       ]),
     ),
   );
+  if (earlyRows.length) md.push(`### ${earlyTitle}`, mdTable(['시드', ...Object.values(EARLY_KEYS)], earlyRows));
+  if (bankRows.length) md.push(`### ${bankTitle}`, mdTable(['시드', ...Object.values(BANK_SHOWN)], bankRows));
   md.push(`### ${days}일차 개체 수와 요약 (범위는 ${SETTLE_DAY}일차부터)`);
   md.push(
     mdTable(

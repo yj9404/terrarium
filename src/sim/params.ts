@@ -108,10 +108,12 @@ export const INITIAL = {
   soilNutrientMax: 0.4,
   /** 이끼 포자가 앉은 곳 수와 한 곳의 반지름 (원 안의 맨흙 지표를 덮는다) */
   mossSpots: 6,
-  mossSpotRadius: 1,
+  mossSpotRadius: 0,
   mossEnergy: 0.6,
-  /** 막 싹튼 풀(줄기 한 칸) 수. 8포기면 시드 1에서 풀이 30일 뒤 100칸 안팎(기준선 200~600)에 머물렀다 */
-  sprouts: 12,
+  /** 새 상자는 이 날수 동안 이끼가 멀리(MOSS_SPREAD.sporeRange) 포자를 날리지 않는다 */
+  mossSporeDays: 8,
+  /** 처음부터 싹튼 풀(줄기 한 칸) 수. 나머지는 흙 속 풀 씨앗(BANK.grassDays)이 며칠에 걸쳐 싹튼다 */
+  sprouts: 2,
   sproutEnergy: 0.7,
   litterCount: 40,
   /** 풀·낙엽·다육을 놓을 때 벽에서 띄우는 칸 수 */
@@ -149,21 +151,19 @@ export const BANK = {
   /** 거미는 가득 찬 에너지로 깨어나 사냥감을 찾을 시간을 번다 */
   spiderEnergy: 2.2,
   /**
-   * 고사리 포자: 낮에 잎 그늘이 알맞은(fernMinLight < L/햇빛 < fernSpotLight) 젖은(M > FERN.minMoisture) 흙 지표(맨흙이나 이끼)가
-   * fernMinSpots열 이상 생기면, 그중 무작위 ferns곳에 돋는다 (이끼 칸이면 이끼를 밀어낸다).
-   * 시드 1에서 줄기 한 대의 옅은 그늘에 한 포기만 돋으면 닷새 만에 타 죽었다. 풀 칸 수(400)로 때를 보면 그늘이 아직 좁아
-   * 시드 8에서 알맞은 그늘이 4열뿐일 때 4포기만 돋고 20일 동안 늘지 않았다. 3~4일차면 이끼가 지표를 거의 덮어 맨흙만 찾으면
-   * 돋을 자리가 드물었다
+   * 고사리 포자: fernFromDay일차부터, 고사리가 fernFew포기보다 적을 때 해 뜰 녘마다 잎 그늘이 알맞은
+   * (fernMinLight < L/햇빛 < fernSpotLight) 젖은(M > FERN.minMoisture) 흙 지표(맨흙이나 이끼)를 찾는다. fernMinSpots열 이상이면
+   * 그중 무작위로 ferns곳까지 돋는다 (이끼 칸이면 이끼를 밀어낸다). 그늘이 넓어지는 만큼 며칠에 걸쳐 늘어난다.
+   * - 시드 1에서 줄기 한 대의 옅은 그늘에 한 포기만 돋으면 닷새 만에 타 죽었다
+   * - 그늘 30열을 기다렸다 16포기를 한꺼번에 두면 2일차에 60일 평균을 넘었다 (풀이 사흘 만에 다 자라 그늘을 만든다)
+   * - 고사리는 스스로 느리게 퍼져, 시드 8에서 4포기만 돋자 20일 동안 4~5포기에 머물렀다. 정착 기준(10포기)만큼은 흙 속 포자가 채운다
    */
+  fernFromDay: 8,
   fernMinLight: 0.15,
   fernSpotLight: 0.6,
-  fernMinSpots: 30,
+  fernMinSpots: 5,
   ferns: 16,
-  /**
-   * 고사리가 이보다 적게 남아도 포자가 다시 돋는다. 시드 4에서 그늘을 잃고 해 드는 곳에 2포기만 남아 50일을 버티는 동안
-   * 0포기가 아니라서 다시 돋지 않았다 (사는 곳 갈림 목표 실패)
-   */
-  fernFew: 5,
+  fernFew: 10,
   /**
    * 이끼가 이 칸 수를 넘으면 클로버 씨앗이 해 드는 맨흙 몇 곳에서 싹튼다. 쥐며느리가 많을 때 막아 두면
    * 시드 10에서 58일차 급증(581마리)에 다 먹힌 뒤 다시 싹트지 못했다
@@ -172,6 +172,15 @@ export const BANK = {
   cloverPatches: 4,
   cloverRadius: 2,
   cloverAttempts: 200,
+  /**
+   * 흙 속 풀 씨앗: 새 상자의 grassDays일차까지 grassEvery일마다 해 뜰 녘에 한 포기가 젖은 흙 지표에서 싹튼다 (다른 줄기와
+   * SEEDS.spacing 간격, 웅덩이에서 TERRAIN.pondStemClear 떨어져서). 처음 싹(INITIAL.sprouts)과 합쳐 풀 자리 수가 정해진다:
+   * 씨앗이 싹틀 확률(SEEDS.germinateChance)이 낮아 풀은 처음 자리 수만큼 자란 뒤 그 둘레에서 오르내린다.
+   * 처음에 12포기를 한꺼번에 두면 사흘 만에 다 자라 2~3일차에 60일 평균의 70%를 넘었다
+   */
+  grassDays: 21,
+  grassEvery: 2,
+  grassAttempts: 300,
 } as const;
 
 /** 식물 공통 (SPEC 4절). 인덱스 순서는 MOSS, STEM, LEAF */

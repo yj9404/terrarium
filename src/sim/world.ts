@@ -407,7 +407,7 @@ function terrainHeight(x: number, z: number): number {
   return Math.max(1, Math.min(h, pondWaterLevel()) - dig);
 }
 
-const pondDistance = (x: number, z: number): number =>
+export const pondDistance = (x: number, z: number): number =>
   Math.hypot(x - TERRAIN.pond.x, z - TERRAIN.pond.z);
 
 /** 처음 웅덩이를 판 열인가 */

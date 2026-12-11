@@ -83,9 +83,23 @@ describe('흙 속 포자·씨앗·알', () => {
     expect(count(w, Cell.CLOVER)).toBe(n);
   });
 
-  it('고사리 포자는 잎 그늘이 알맞은 젖은 흙 지표가 넉넉히 생겨야 돋는다', () => {
+  it('흙 속 풀 씨앗은 처음 며칠 동안 며칠에 한 포기씩 다른 줄기와 떨어져 싹튼다', () => {
+    const w = newWorld(6);
+    const sown: number[] = [];
+    for (let d = 2; d <= BANK.grassDays + 4; d++) {
+      const before = count(w, Cell.STEM);
+      at(w, {});
+      updateBank(w);
+      sown.push(count(w, Cell.STEM) - before);
+    }
+    // 2일차부터: grassEvery일마다 한 포기, grassDays일차 뒤로는 없다
+    sown.forEach((n, i) => expect(n).toBe(i + 2 <= BANK.grassDays && (i + 2) % BANK.grassEvery === 0 ? 1 : 0));
+  });
+
+  it('고사리 포자는 fernFromDay일차부터, 잎 그늘이 알맞은 젖은 흙 지표가 생겨야 돋는다', () => {
     const w = newWorld(5);
     w.bank = ['ferns'];
+    w.tick = (BANK.fernFromDay - 1) * TIME.dayTicks;
     updateLight(w, daylight(BANK_TICK));
     at(w, { ferns: 0 });
     updateBank(w);
@@ -104,6 +118,7 @@ describe('흙 속 포자·씨앗·알', () => {
       updateBank(w);
     }
     expect(count(w, Cell.FERN)).toBe(BANK.ferns);
+    expect(Math.floor(w.tick / TIME.dayTicks) + 1).toBeGreaterThanOrEqual(BANK.fernFromDay);
     // 그늘 밖에는 돋지 않는다
     for (let i = 0; i < w.type.length; i++)
       if (w.type[i] === Cell.FERN) expect(Math.abs((i % X) - x) <= 3 && Math.abs((Math.floor(i / X) % 64) - z) <= 3).toBe(true);
