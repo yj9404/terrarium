@@ -112,8 +112,8 @@ export const INITIAL = {
   mossEnergy: 0.6,
   /** 새 상자는 이 날수 동안 이끼가 멀리(MOSS_SPREAD.sporeRange) 포자를 날리지 않는다 */
   mossSporeDays: 8,
-  /** 처음부터 싹튼 풀(줄기 한 칸) 수. 나머지는 흙 속 풀 씨앗(BANK.grassDays)이 며칠에 걸쳐 싹튼다 */
-  sprouts: 2,
+  /** 처음부터 싹튼 풀(줄기 한 칸) 수. 새 상자는 없이 시작해 흙 속 풀 씨앗(BANK.grassDays)이 며칠에 걸쳐 싹튼다 */
+  sprouts: 0,
   sproutEnergy: 0.7,
   litterCount: 40,
   /** 풀·낙엽·다육을 놓을 때 벽에서 띄우는 칸 수 */
@@ -147,8 +147,8 @@ export const BANK = {
   snails: 4,
   /** 쥐며느리가 이 수를 넘으면 거미 알이 깨어난다. 30이면 이끼가 늦게 퍼지는 새 상자에서 쥐며느리가 늦게 늘어 20일차에 겨우 걸쳤다 */
   spiderBugs: 20,
-  spiders: 3,
-  /** 거미는 가득 찬 에너지로 깨어나 사냥감을 찾을 시간을 번다 */
+  spiders: 4,
+  /** 깨어나는 거미 수(spiders)와 에너지: 가득 찬 에너지로 깨어나 사냥감을 찾을 시간을 번다. 3마리면 4마리가 되기까지 열흘 걸린 시드가 있었다 */
   spiderEnergy: 2.2,
   /**
    * 고사리 포자: fernFromDay일차부터, 고사리가 fernFew포기보다 적을 때 해 뜰 녘마다 잎 그늘이 알맞은
@@ -160,7 +160,7 @@ export const BANK = {
    */
   fernFromDay: 8,
   fernMinLight: 0.15,
-  fernSpotLight: 0.6,
+  fernSpotLight: 0.65,
   fernMinSpots: 3,
   ferns: 16,
   fernFew: 10,
@@ -177,7 +177,8 @@ export const BANK = {
    * SEEDS.spacing 간격, 웅덩이에서 TERRAIN.pondStemClear 떨어져서). 처음 싹(INITIAL.sprouts)과 합쳐 풀 자리 수가 정해진다:
    * 처음에 12포기를 한꺼번에 두면 사흘 만에 다 자라 2~3일차에 60일 평균의 70%를 넘었다.
    * 21일차까지 10포기를 뿌리면 이끼가 늦게 덮는 동안 맨흙에서 씨앗이 더 싹터 풀이 25~45일차에 500~680칸(전 400칸 안팎)까지
-   * 올랐다가 줄어, 시드 1·5의 풀 뒤 20일 변화가 −26%·−34%였다
+   * 올랐다가 줄어, 시드 1·5의 풀 뒤 20일 변화가 −26%·−34%였다.
+   * 다 자란 풀 한 포기가 80~100칸이고 60일 평균이 250~380칸이라 처음 싹(INITIAL.sprouts) 2포기만으로도 5일차에 70%에 닿았다
    */
   grassDays: 15,
   grassEvery: 2,

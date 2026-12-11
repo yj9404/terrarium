@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { census } from '../src/sim/census';
 import { TIME } from '../src/sim/params';
+import { newWorld } from '../src/sim/setup';
 import { step } from '../src/sim/step';
 import { Cell, X, XZ, Z, createWorld, idx, type World } from '../src/sim/world';
 
@@ -65,8 +66,8 @@ describe('식물과 분해', () => {
     expect(w.nutr[s]).toBeGreaterThan(before);
   });
 
-  it('사흘 동안 식물이 사라지지 않고 줄기가 자란다', () => {
-    const w = createWorld(2);
+  it('사흘 동안 식물이 사라지지 않고 줄기가 자란다 (새 상자: 흙 속 풀 씨앗이 싹튼다)', () => {
+    const w = newWorld(2);
     const start = census(w);
     for (let k = 0; k < 3 * TIME.dayTicks; k++) step(w);
     const c = census(w);
