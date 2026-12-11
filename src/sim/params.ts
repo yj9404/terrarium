@@ -145,8 +145,8 @@ export const BANK = {
   /** 이끼가 이 칸 수를 넘으면 달팽이 알이 깨어난다 */
   snailMoss: 400,
   snails: 4,
-  /** 쥐며느리가 이 수를 넘으면 거미 알이 깨어난다 */
-  spiderBugs: 30,
+  /** 쥐며느리가 이 수를 넘으면 거미 알이 깨어난다. 30이면 이끼가 늦게 퍼지는 새 상자에서 쥐며느리가 늦게 늘어 20일차에 겨우 걸쳤다 */
+  spiderBugs: 20,
   spiders: 3,
   /** 거미는 가득 찬 에너지로 깨어나 사냥감을 찾을 시간을 번다 */
   spiderEnergy: 2.2,
@@ -161,7 +161,7 @@ export const BANK = {
   fernFromDay: 8,
   fernMinLight: 0.15,
   fernSpotLight: 0.6,
-  fernMinSpots: 5,
+  fernMinSpots: 3,
   ferns: 16,
   fernFew: 10,
   /**
@@ -175,10 +175,11 @@ export const BANK = {
   /**
    * 흙 속 풀 씨앗: 새 상자의 grassDays일차까지 grassEvery일마다 해 뜰 녘에 한 포기가 젖은 흙 지표에서 싹튼다 (다른 줄기와
    * SEEDS.spacing 간격, 웅덩이에서 TERRAIN.pondStemClear 떨어져서). 처음 싹(INITIAL.sprouts)과 합쳐 풀 자리 수가 정해진다:
-   * 씨앗이 싹틀 확률(SEEDS.germinateChance)이 낮아 풀은 처음 자리 수만큼 자란 뒤 그 둘레에서 오르내린다.
-   * 처음에 12포기를 한꺼번에 두면 사흘 만에 다 자라 2~3일차에 60일 평균의 70%를 넘었다
+   * 처음에 12포기를 한꺼번에 두면 사흘 만에 다 자라 2~3일차에 60일 평균의 70%를 넘었다.
+   * 21일차까지 10포기를 뿌리면 이끼가 늦게 덮는 동안 맨흙에서 씨앗이 더 싹터 풀이 25~45일차에 500~680칸(전 400칸 안팎)까지
+   * 올랐다가 줄어, 시드 1·5의 풀 뒤 20일 변화가 −26%·−34%였다
    */
-  grassDays: 21,
+  grassDays: 15,
   grassEvery: 2,
   grassAttempts: 300,
 } as const;
