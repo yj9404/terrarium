@@ -44,12 +44,21 @@ interface Web {
   anchors: THREE.Vector3[];
 }
 
+/** 거미줄 한 장의 가운데와 면 안의 두 축 (u 가로, v 세로 위) */
+export interface WebSpot {
+  readonly c: THREE.Vector3;
+  readonly u: THREE.Vector3;
+  readonly v: THREE.Vector3;
+}
+
 export interface Webs {
   setSnapshot(snap: Snapshot): void;
   /** 매 프레임: dew는 결로 정도 (0~1, glass.fog), cellPx는 화면에서 칸 한 변의 픽셀 수 (이슬방울 크기) */
   update(now: number, dew: number, cellPx: number): void;
   /** 지금 남은 거미줄 가운데 (장면 좌표). bench에서 화면으로 찾아볼 때 쓴다 */
   centers(): THREE.Vector3[];
+  /** p에서 max칸 안의 가장 가까운, 다 쳐진(반쯤 넘게 보이는) 거미줄. 없으면 null (거미가 거미줄에 앉는 모습) */
+  find(p: THREE.Vector3, max: number): WebSpot | null;
 }
 
 export function createWebs(scene: THREE.Scene, clipPlanes: THREE.Plane[], lift: LiftFn): Webs {
@@ -262,6 +271,18 @@ export function createWebs(scene: THREE.Scene, clipPlanes: THREE.Plane[], lift: 
       drops.visible = wet > 0.01;
     },
     centers: () => webs.map((w) => w.c.clone()),
+    find(p, max) {
+      let best: Web | null = null;
+      let bestD = max * max;
+      for (const w of webs) {
+        const d = w.c.distanceToSquared(p);
+        if (d < bestD && strength(w) > 0.5) {
+          bestD = d;
+          best = w;
+        }
+      }
+      return best;
+    },
   };
 }
 

@@ -74,3 +74,4 @@ docs/
 - 밸런스를 바꿨으면 바꾸기 전후 결과를 커밋 메시지나 PR 설명에 남긴다.
 - 커밋은 마일스톤 단위로 쪼갠다.
 - 혼자 쓰는 저장소라 브랜치를 따로 만들지 않고 main에 바로 커밋한다.
+- 임시 worktree에서 `node_modules`를 링크(junction, symlink)로 공유하지 않는다. `git worktree remove --force`가 링크를 따라가 원래 `node_modules`까지 지운 적이 있다. 필요하면 그 worktree에서 따로 `npm ci`를 하거나, worktree 없이 비교한다 (예: 커밋을 오가며 같은 폴더에서 재기).
