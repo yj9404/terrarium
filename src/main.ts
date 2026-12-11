@@ -86,6 +86,7 @@ const glass = createCondensation(stage.scene, stage.clipPlanes);
 const critters = createCritters(stage.scene, stage.clipPlanes, voxels.waterLevel, terrain.lift);
 // 거미가 머문 유리벽·줄기 곁의 거미줄 (화면 전용)
 const webs = createWebs(stage.scene, stage.clipPlanes, terrain.lift);
+critters.setWebs(webs.find);
 const view = createControls(stage.renderer, canvas, stage.clipPlanes, [...stage.materials, ...voxels.materials]);
 
 let snap: Snapshot | null = null;
@@ -627,6 +628,7 @@ function applyRealistic(): void {
   realOn = on;
   stage.setRealistic(on);
   voxels.setRealistic(on);
+  critters.setRealistic(on);
   glass.setVisible(on);
   dirty = true;
 }
@@ -757,6 +759,7 @@ function frame(): void {
   // 창마다 시간 기준이 달라 requestAnimationFrame이 주는 시각 대신 이 창의 시계를 쓴다
   const now = performance.now();
   voxels.update(now);
+  critters.setView(view.camera, canvas.height);
   critters.update(now);
   glass.update(now);
   webs.update(now, glass.fog(), view.cellPixels());

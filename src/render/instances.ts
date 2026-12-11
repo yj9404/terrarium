@@ -76,13 +76,16 @@ export class Instances {
     return this;
   }
 
-  /** 마지막으로 더한 것의 속성 name 값 */
-  set(name: string, a: number, b = 0): void {
+  /** 마지막으로 더한 것의 속성 name 값 (속성 크기만큼 앞에서부터) */
+  set(name: string, a: number, b = 0, c = 0, d = 0): void {
     const attr = this.extras.get(name)!;
     const arr = attr.array as Float32Array;
-    const o = (this.n - 1) * attr.itemSize;
+    const size = attr.itemSize;
+    const o = (this.n - 1) * size;
     arr[o] = a;
-    if (attr.itemSize > 1) arr[o + 1] = b;
+    if (size > 1) arr[o + 1] = b;
+    if (size > 2) arr[o + 2] = c;
+    if (size > 3) arr[o + 3] = d;
   }
 
   /** 그림자 맵에 쓸 깊이 재질 (버퍼를 늘려 메시를 새로 만들어도 이어진다) */
@@ -140,6 +143,34 @@ export class Instances {
     m[o + 8] = s;
     m[o + 9] = 0;
     m[o + 10] = c;
+    m[o + 11] = 0;
+    m[o + 12] = x;
+    m[o + 13] = y;
+    m[o + 14] = z;
+    m[o + 15] = 1;
+    return k;
+  }
+
+  /**
+   * y축 회전(sy, cy) 뒤 x축 회전(sa, ca)을 준 자리: Ry · Rx. 비탈에 기울인 생물 몸처럼 많이 쓰는 꼴이라
+   * Matrix4를 거치지 않고 버퍼에 바로 쓴다
+   */
+  pushYawPitch(x: number, y: number, z: number, sy: number, cy: number, sa: number, ca: number): number {
+    if (this.n >= this.mesh.instanceMatrix.count) this.grow();
+    const k = this.n++;
+    const m = this.m;
+    const o = k * 16;
+    m[o] = cy;
+    m[o + 1] = 0;
+    m[o + 2] = -sy;
+    m[o + 3] = 0;
+    m[o + 4] = sy * sa;
+    m[o + 5] = ca;
+    m[o + 6] = cy * sa;
+    m[o + 7] = 0;
+    m[o + 8] = sy * ca;
+    m[o + 9] = -sa;
+    m[o + 10] = cy * ca;
     m[o + 11] = 0;
     m[o + 12] = x;
     m[o + 13] = y;

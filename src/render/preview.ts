@@ -1,6 +1,6 @@
 /**
  * 도감 카드의 모델 미리보기 (SPEC-v2 2절): 모델을 작은 화면 밖 렌더러로 한 번 그려 이미지로 쓴다.
- * 식물·버섯은 실사풍 모델(plant-models.ts), 생물과 장식은 미니 복셀 모델이다.
+ * 식물·버섯은 실사풍 모델(plant-models.ts), 생물과 장식 개체도 실사풍 모델(critter-models.ts)이다. 화석·무지개만 미니 복셀 모델이다.
  * 카드마다 3D를 돌리면 카드 수만큼 WebGL 맥락이 필요해서, 렌더러 하나로 차례로 그려 data URL을 캐시한다.
  */
 import * as THREE from 'three';
@@ -17,63 +17,70 @@ import {
   succRosette3d,
 } from './plant-models';
 import {
-  BLUE_FLOWER,
-  BUTTERFLY_BODY,
-  FIREFLY_BODY,
-  FIREFLY_GLOW,
+  BUG_LEN,
+  CLITELLUM,
+  SNAIL_HEAD,
+  WORM_BAND,
+  WORM_GAP,
+  WORM_RINGS,
+  WORM_SKIN,
+  butterflyBody,
   butterflyWing,
-  fossilPlate,
-  frogBody,
-  goldSnail,
-  rainbowArc,
-  rainbowSnail,
-  silverSpider,
-  whiteBug,
-  BUG_LEGS_A,
-  BUG_LEGS_B,
-  SNAIL_EYES,
-  type Vox,
-  WORM_HEAD,
-  bugBody,
-  snailBody,
-  spiderBody,
-  spiderLeg,
-  voxGeometry,
-  wormSegmentColor,
-} from './models';
+  firefly,
+  fireflyLamp,
+  frog,
+  pillBug,
+  snail as snail3d,
+  snailStalks,
+  spider as spider3d,
+  wormRing,
+  type ShellLook,
+} from './critter-models';
+import { BLUE_FLOWER, type Vox, fossilPlate, rainbowArc, voxGeometry } from './models';
 
 const SIZE = 112;
 
-const shift = (list: readonly Vox[], dx: number, dy: number, dz: number): Vox[] =>
-  list.map(([x, y, z, c]) => [x + dx, y + dy, z + dz, c]);
-/** y축으로 반 바퀴 (작은 칸의 최소 모서리 좌표라 −x−1) */
-const half = (list: readonly Vox[]): Vox[] => list.map(([x, y, z, c]) => [-x - 1, y, -z - 1, c]);
-const bug = (): Vox[] => [...bugBody(), ...BUG_LEGS_A, ...BUG_LEGS_B];
-const snail = (): Vox[] => [...snailBody(), ...shift(SNAIL_EYES, 0, 2, 2.5)];
-
-function spider(): Vox[] {
-  const L = spiderBody();
-  for (const [k, z] of [-2, -1, 0, 1].entries()) {
-    const bend = k < 2 ? -1 : 1;
-    L.push(...shift(spiderLeg(bend), 0.75, 1.5, z));
-    L.push(...shift(half(spiderLeg(bend === 1 ? -1 : 1)), -0.75, 1.5, z));
+/** g를 m만큼 옮기고, tint가 있으면 정점 색에 곱한다 */
+function moved(g: THREE.BufferGeometry, m: THREE.Matrix4, tint?: THREE.Color): THREE.BufferGeometry {
+  g.applyMatrix4(m);
+  if (tint) {
+    const c = g.getAttribute('color');
+    for (let i = 0; i < c.count; i++) c.setXYZ(i, c.getX(i) * tint.r, c.getY(i) * tint.g, c.getZ(i) * tint.b);
   }
-  return L;
+  return g;
 }
 
-function worm(): Vox[] {
-  const L: Vox[] = shift(WORM_HEAD, 0, 0, 3);
-  for (let k = 0; k < 8; k++) L.push([-0.5, 0, 2.5 - k, wormSegmentColor(k)]);
-  return L;
+const M = () => new THREE.Matrix4();
+
+/** 쥐며느리: 다리·더듬이까지 (걷는 자세 그대로) */
+const bug = (white: boolean) => () => pillBug(white, true);
+
+function snail(look: ShellLook): THREE.BufferGeometry {
+  return mergeColored([snail3d(look, true), moved(snailStalks(), M().makeTranslation(SNAIL_HEAD.x, SNAIL_HEAD.y, SNAIL_HEAD.z))]);
 }
 
-function firefly(glow: string): Vox[] {
-  return [...FIREFLY_BODY, ...FIREFLY_GLOW.map(([x, y, z]): Vox => [x, y, z, glow])];
+/** 지렁이: 고리 마디를 S자로 늘어놓는다 (환대는 굵고 옅다) */
+function worm(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  for (let k = 0; k < WORM_RINGS; k++) {
+    const a = k * 0.35;
+    const band = (CLITELLUM as readonly number[]).includes(k) ? 1.14 : 1;
+    const taper = k === 0 ? 0.72 : k === 1 ? 0.9 : k >= WORM_RINGS - 5 ? 1 - (k - (WORM_RINGS - 6)) * 0.1 : 1;
+    const m = M().makeRotationY(-0.28 * Math.cos(a)).setPosition(0.08 * Math.sin(a), 0.045, BUG_LEN / 2 - k * WORM_GAP);
+    m.scale(new THREE.Vector3(band * taper, band * taper, 1));
+    parts.push(moved(wormRing(true), m, new THREE.Color(band > 1 ? WORM_BAND : WORM_SKIN)));
+  }
+  return mergeColored(parts);
 }
 
-function butterfly(glass: boolean): Vox[] {
-  const wing = butterflyWing(glass);
-  return [...BUTTERFLY_BODY, ...shift(wing, 0.5, 0, 0), ...shift(half(wing), -0.5, 0, 0)];
+/** 반딧불이: 몸과 빛나는 꽁무니 (빛 색으로 칠한다) */
+function fly(glow: string): THREE.BufferGeometry {
+  return mergeColored([firefly(), moved(fireflyLamp(), M(), new THREE.Color(glow))]);
+}
+
+/** 나비: 날개를 조금 들어 올린 모습 */
+function butterfly(glass: boolean): THREE.BufferGeometry {
+  return mergeColored([butterflyBody(), moved(butterflyWing(glass), M().makeRotationZ(0.35)), moved(butterflyWing(glass), M().makeRotationZ(Math.PI - 0.35))]);
 }
 
 /** 돌 칸 윗면에 화석이 드러난 모습 */
@@ -125,22 +132,22 @@ const MODELS: Record<string, () => THREE.BufferGeometry> = {
   clover: cloverPatch3d,
   flower: () => flowerSprig(2),
   mushroom: mushrooms,
-  bug: vox(bug),
-  snail: vox(snail),
-  worm: vox(worm),
-  spider: vox(spider),
-  'white-bug': vox(() => whiteBug(bug())),
-  'gold-snail': vox(() => goldSnail(snail())),
+  bug: bug(false),
+  snail: () => snail(0),
+  worm,
+  spider: () => spider3d(false, true),
+  'white-bug': bug(true),
+  'gold-snail': () => snail(1),
   'blue-flower': () => flowerSprig(BLUE_FLOWER),
   'glow-mushroom': glowMushroom3d,
-  firefly: vox(() => firefly('#e9ff6a')),
-  butterfly: vox(() => butterfly(false)),
+  firefly: () => fly('#e9ff6a'),
+  butterfly: () => butterfly(false),
   'giant-mushroom': giantMushroom3d,
-  'aurora-firefly': vox(() => firefly('#7af0e0')),
-  'rainbow-snail': vox(() => rainbowSnail(snail())),
-  'silver-spider': vox(() => silverSpider(spider())),
-  glasswing: vox(() => butterfly(true)),
-  'pond-frog': vox(frogBody),
+  'aurora-firefly': () => fly('#7af0e0'),
+  'rainbow-snail': () => snail(2),
+  'silver-spider': () => spider3d(true, true),
+  glasswing: () => butterfly(true),
+  'pond-frog': frog,
   fossil: vox(fossil),
   'garden-rainbow': vox(rainbowArc),
 };

@@ -251,6 +251,7 @@ async function main(): Promise<void> {
   const voxels = createVoxels(stage.scene, stage.clipPlanes, terrain.lift, terrain.ground);
   const critters = createCritters(stage.scene, stage.clipPlanes, voxels.waterLevel, terrain.lift);
   const webs = createWebs(stage.scene, stage.clipPlanes, terrain.lift);
+  critters.setWebs(webs.find);
   const glass = createCondensation(stage.scene, stage.clipPlanes);
   glass.forceFog(FOG);
   const view = createControls(stage.renderer, canvas, stage.clipPlanes, [...stage.materials, ...voxels.materials]);
@@ -295,6 +296,7 @@ async function main(): Promise<void> {
     realNow = real;
     stage.setRealistic(real);
     voxels.setRealistic(real);
+    critters.setRealistic(real);
     glass.setVisible(real);
     stage.setQuality(p);
     voxels.setQuality(p);
@@ -427,6 +429,7 @@ async function main(): Promise<void> {
       }
       const t1 = performance.now();
       voxels.update(now);
+      critters.setView(view.camera, canvas.height);
       critters.update(now);
       glass.update(now);
       webs.update(now, glass.fog(), view.cellPixels());
@@ -528,6 +531,7 @@ async function main(): Promise<void> {
         lastSnap = now;
       }
       voxels.update(now);
+      critters.setView(view.camera, canvas.height);
       critters.update(now);
       glass.update(now);
       webs.update(now, glass.fog(), view.cellPixels());

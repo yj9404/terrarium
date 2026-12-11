@@ -11,30 +11,39 @@ import { hash } from './textures';
 const TAU = Math.PI * 2;
 const V = THREE.Vector3;
 
-type ColorFn = (local: THREE.Vector3) => THREE.Color;
+export type ColorFn = (local: THREE.Vector3) => THREE.Color;
 type SwayFn = (local: THREE.Vector3) => number;
+/** 정점 셰이더로 움직이는 부분의 정보 (rig.ts): [부분 종류, 위상, 쪽, 무게]. 조각 자신의 좌표로 정한다 */
+export type Rig = readonly [number, number, number, number];
+export type RigFn = (local: THREE.Vector3) => Rig;
 
 /** 정점 색 계산용 임시 색 (함수가 돌려준 색은 곧바로 복사하므로 다시 써도 된다) */
 const tmpA = new THREE.Color();
 const tmpB = new THREE.Color();
 /** sRGB 색 a → b를 t만큼 섞은 색 (선형으로 섞는다) */
-const mix = (a: string, b: string, t: number): THREE.Color => tmpA.set(a).lerp(tmpB.set(b), Math.min(1, Math.max(0, t)));
+export const mix = (a: string, b: string, t: number): THREE.Color => tmpA.set(a).lerp(tmpB.set(b), Math.min(1, Math.max(0, t)));
 /** 색 c의 밝기를 k배 */
-const shade = (c: THREE.Color, k: number): THREE.Color => c.multiplyScalar(k);
+export const shade = (c: THREE.Color, k: number): THREE.Color => c.multiplyScalar(k);
 
-/** 여러 조각을 하나의 지오메트리(위치·법선·정점 색·흔들림 무게)로 합친다 */
-class Mesher {
+/**
+ * 여러 조각을 하나의 지오메트리(위치·법선·정점 색·흔들림 무게)로 합친다.
+ * 생물 모델(critter-models.ts)은 흔들림 대신 정점마다 rig(vec4)를 단다: 한 번이라도 rig를 주면 build가 rig 속성을 만든다
+ */
+export class Mesher {
   private pos: number[] = [];
   private nor: number[] = [];
   private col: number[] = [];
   private sway: number[] = [];
+  private rig: number[] = [];
+  private rigged = false;
   private index: number[] = [];
   private readonly p = new V();
   private readonly n = new V();
   private readonly nm = new THREE.Matrix3();
 
   /** src를 m만큼 옮겨 더한다. color·sway는 옮기기 전(조각 자신의) 좌표로 정한다. color가 없으면 src의 정점 색 */
-  add(src: THREE.BufferGeometry, m: THREE.Matrix4, color?: ColorFn | string, sway: SwayFn | number = 0): this {
+  add(src: THREE.BufferGeometry, m: THREE.Matrix4, color?: ColorFn | string, sway: SwayFn | number = 0, rig?: RigFn | Rig): this {
+    if (rig) this.rigged = true;
     const P = src.getAttribute('position');
     if (!src.getAttribute('normal')) src.computeVertexNormals();
     const N = src.getAttribute('normal');
@@ -47,6 +56,8 @@ class Mesher {
       const c = fixed ?? (typeof color === 'function' ? color(this.p) : tmpA.fromBufferAttribute(C, v));
       this.col.push(c.r, c.g, c.b);
       this.sway.push(typeof sway === 'number' ? sway : sway(this.p));
+      const r = rig === undefined ? RIG_NONE : typeof rig === 'function' ? rig(this.p) : rig;
+      this.rig.push(r[0], r[1], r[2], r[3]);
       this.p.applyMatrix4(m);
       this.pos.push(this.p.x, this.p.y, this.p.z);
       this.n.fromBufferAttribute(N, v).applyMatrix3(this.nm).normalize();
@@ -64,14 +75,17 @@ class Mesher {
     g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
     g.setAttribute('swayW', new THREE.Float32BufferAttribute(this.sway, 1));
+    if (this.rigged) g.setAttribute('rig', new THREE.Float32BufferAttribute(this.rig, 4));
     g.setIndex(this.index);
     return g;
   }
 }
 
+const RIG_NONE: Rig = [0, 0, 0, 0];
+
 const M = () => new THREE.Matrix4();
 /** 자리 (x, y, z), y축 회전 yaw, x축으로 숙이기 pitch, 크기 (sx, sy, sz) */
-function place(x: number, y: number, z: number, yaw = 0, pitch = 0, sx = 1, sy = sx, sz = sx): THREE.Matrix4 {
+export function place(x: number, y: number, z: number, yaw = 0, pitch = 0, sx = 1, sy = sx, sz = sx): THREE.Matrix4 {
   const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, yaw, 0, 'YXZ'));
   return M().compose(new V(x, y, z), q, new V(sx, sy, sz));
 }
@@ -80,7 +94,7 @@ function place(x: number, y: number, z: number, yaw = 0, pitch = 0, sx = 1, sy =
  * u(0~1, nu칸) × v(0~1, nv칸) 격자 판. at(u, v)가 자리, col(u, v)가 색을 정한다. 휘어진 잎·꽃잎·낙엽에 쓴다.
  * 매끄러운 법선은 computeVertexNormals로 구한다
  */
-function sheet(nu: number, nv: number, at: (u: number, v: number) => [number, number, number], col: (u: number, v: number) => THREE.Color): THREE.BufferGeometry {
+export function sheet(nu: number, nv: number, at: (u: number, v: number) => [number, number, number], col: (u: number, v: number) => THREE.Color): THREE.BufferGeometry {
   const pos: number[] = [];
   const c: number[] = [];
   const index: number[] = [];
@@ -106,7 +120,7 @@ function sheet(nu: number, nv: number, at: (u: number, v: number) => [number, nu
 }
 
 /** 돌림판(Lathe) 윤곽 [반지름, 높이] 목록 → 지오메트리 */
-const lathe = (pts: ReadonlyArray<readonly [number, number]>, seg: number, k = 1) =>
+export const lathe = (pts: ReadonlyArray<readonly [number, number]>, seg: number, k = 1) =>
   new THREE.LatheGeometry(
     pts.map(([r, y]) => new THREE.Vector2(r * k, y * k)),
     seg,
