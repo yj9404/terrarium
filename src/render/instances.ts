@@ -19,6 +19,10 @@ export class Instances {
   /** 그림자 맵(품질 높음)에서 드리우는지·받는지. 버퍼를 늘려 메시를 새로 만들어도 이어진다 */
   private cast = false;
   private receive = false;
+  /** 정점 셰이더로 모양을 바꾸는 재질이면 그림자 맵에도 같은 모양을 그릴 깊이 재질 */
+  private depthMat: THREE.Material | null = null;
+  /** 인스턴스마다 덧붙이는 속성 (예: 바람 흔들림의 줄기 높이·위상) */
+  private extras = new Map<string, THREE.InstancedBufferAttribute>();
 
   constructor(
     private readonly scene: THREE.Object3D,
@@ -52,8 +56,39 @@ export class Instances {
     this.m = mesh.instanceMatrix.array as Float32Array;
     mesh.castShadow = this.cast;
     mesh.receiveShadow = this.receive;
+    if (this.depthMat) mesh.customDepthMaterial = this.depthMat;
+    for (const [name, old] of this.extras) this.extras.set(name, this.makeExtra(name, old.itemSize, capacity, old));
     this.scene.add(mesh);
     return mesh;
+  }
+
+  private makeExtra(name: string, size: number, capacity: number, old?: THREE.InstancedBufferAttribute): THREE.InstancedBufferAttribute {
+    const attr = new THREE.InstancedBufferAttribute(new Float32Array(capacity * size), size);
+    attr.setUsage(THREE.DynamicDrawUsage);
+    if (old) (attr.array as Float32Array).set(old.array as Float32Array);
+    this.geometry.setAttribute(name, attr);
+    return attr;
+  }
+
+  /** 인스턴스마다 size개짜리 속성 name을 둔다. 지오메트리에 달리므로 이 레이어만 쓰는 지오메트리여야 한다 */
+  attribute(name: string, size: number): this {
+    this.extras.set(name, this.makeExtra(name, size, this.mesh.instanceMatrix.count));
+    return this;
+  }
+
+  /** 마지막으로 더한 것의 속성 name 값 */
+  set(name: string, a: number, b = 0): void {
+    const attr = this.extras.get(name)!;
+    const arr = attr.array as Float32Array;
+    const o = (this.n - 1) * attr.itemSize;
+    arr[o] = a;
+    if (attr.itemSize > 1) arr[o + 1] = b;
+  }
+
+  /** 그림자 맵에 쓸 깊이 재질 (버퍼를 늘려 메시를 새로 만들어도 이어진다) */
+  depth(mat: THREE.Material): this {
+    this.depthMat = this.mesh.customDepthMaterial = mat;
+    return this;
   }
 
   /** 그림자를 드리우는지·받는지 정한다 (켜는 것은 렌더러의 그림자 맵이 켜졌을 때만 효과가 있다) */
@@ -150,6 +185,7 @@ export class Instances {
     upload(this.mesh.instanceMatrix);
     if (this.mesh.instanceColor) upload(this.mesh.instanceColor);
     if (this.aoAttr) upload(this.aoAttr);
+    for (const attr of this.extras.values()) upload(attr);
   }
 
   set visible(v: boolean) {

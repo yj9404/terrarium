@@ -10,12 +10,14 @@
  *   빗방울인지는 칸 모양으로 짐작하지 않고 시뮬레이션이 붙여 보낸 표시(표시값 255)만 따른다.
  *   예전에는 "아래나 옆에 물이 있으면 고인 물"로 짐작해, 웅덩이 바로 위나 다른 빗방울 옆을 지나는 빗방울이 큰 상자로 그려졌다.
  * - 실사풍(품질 보통·높음): 땅(흙·돌·점토)은 terrain.ts가 매끄러운 메시로 그리므로 여기서는 그리지 않는다.
- *   식물·버섯·낙엽·이끼 판 모델은 그대로 두고, 열마다 매끄러운 지표와 칸 윗면의 높이 차(lift)만큼 올리거나 내린다.
+ *   식물·버섯·낙엽·이끼는 실사풍 모델(flora.ts, plant-models.ts)로 바꿔 그리고, 열마다 매끄러운 지표와 칸 윗면의
+ *   높이 차(lift)만큼 올리거나 내린다. 이끼·클로버는 멀리서 지형 메시 색만 보이고 가까이서 모델이 나온다.
  */
 import * as THREE from 'three';
 import { Cell, N, TOP, X, XZ, Y, Z, idx } from '../sim/world';
 import type { Snapshot } from '../worker/protocol';
 import { FACE_DIR, addAoFace, fillOcclusion, packAo, withAo } from './ao';
+import { createFlora } from './flora';
 import { Instances } from './instances';
 import type { QualityProfile } from './quality';
 import {
@@ -50,8 +52,6 @@ export const MOSS_PLATE = 0.25;
 const MOSS_DETAIL_PX = 12;
 /** 잎이 줄기를 찾는 거리 (칸) */
 const LEAF_STEM_RADIUS = 2;
-/** 실사풍: 이끼·클로버 판을 매끄러운 지표보다 이만큼 묻는다. 비탈에서 판 한쪽이 뜨는 것을 줄인다 (칸) */
-const PLATE_SINK = 0.1;
 /** 빗방울: 칸의 약 1/4 크기 (폭, 높이) */
 const DROP_W = 0.2;
 const DROP_H = 0.3;
@@ -229,6 +229,8 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[], lift
   const cloverClump = new Instances(scene, voxGeometry(cloverPatch()), modelMat, true);
   const flower = FLOWER_COLORS.map((_, p) => new Instances(scene, voxGeometry(flowerHead(p)), modelMat, false));
   const drop = new Instances(scene, new THREE.BoxGeometry(DROP_W, DROP_H, DROP_W), dropMat, false);
+  // 실사풍 식물: 실사풍일 때만 채우고, 복셀 화면에서는 비어 있다
+  const flora = createFlora(scene, clipPlanes);
   drop.mesh.renderOrder = 1;
   const all = [
     soil,
@@ -270,6 +272,7 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[], lift
     mossClump.visible = on;
     cloverPlate.visible = !on;
     cloverClump.visible = on;
+    flora.showDetail(on);
   };
   /** 마지막으로 더한 인스턴스에 에너지 색(v 0~1)과 칸 노이즈 n을 입힌다 */
   const fade = (layer: Instances, v: number, n: number) => {
@@ -298,11 +301,14 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[], lift
     return open;
   }
 
+  /** awayFromStem이 찾은 줄기 칸 [x, y, z] (못 찾으면 x = −1) */
+  const stemAt = [-1, 0, 0];
   /** 잎 칸 (x, y, z)에서 가장 가까운 줄기로부터 잎 쪽으로 향하는 수평 방향 (없으면 null) */
   function awayFromStem(T: Uint8Array, x: number, y: number, z: number): [number, number] | null {
     let best = Infinity;
     let bx = 0;
     let bz = 0;
+    stemAt[0] = -1;
     for (let r = 1; r <= LEAF_STEM_RADIUS && best === Infinity; r++)
       for (let dy = -r; dy <= r; dy++) {
         const yy = y + dy;
@@ -320,6 +326,9 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[], lift
               best = d;
               bx = -dx;
               bz = -dz;
+              stemAt[0] = xx;
+              stemAt[1] = yy;
+              stemAt[2] = zz;
             }
           }
         }
@@ -330,7 +339,7 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[], lift
   }
 
   return {
-    materials: [...soilMat, ...rockMat, ...mossSoilMat, clayMat, litterMat, mossPlateMat, cloverPlateMat, modelMat, ...water.materials, dropMat],
+    materials: [...soilMat, ...rockMat, ...mossSoilMat, clayMat, litterMat, mossPlateMat, cloverPlateMat, modelMat, ...water.materials, dropMat, ...flora.materials],
     rebuild(snap, cut) {
       const T = snap.cells;
       const V = snap.values;
@@ -339,6 +348,7 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[], lift
       if (!realistic) fillOcclusion(T, occ, cut, CENTER);
       const L: LiftFn = realistic ? lift : () => 0;
       for (const l of all) l.begin();
+      flora.begin(snap.tick);
       for (let y = 1; y <= TOP; y++)
         for (let z = 1; z < Z - 1; z++)
           for (let x = 1; x < X - 1; x++) {
@@ -380,21 +390,22 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[], lift
                 continue;
               }
               case Cell.DEAD:
-                if (isBuriedLitter(T, i)) {
+                if (realistic) flora.litter(x, y, z, yb, isBuriedLitter(T, i));
+                else if (isBuriedLitter(T, i)) {
                   const d = cnx * wx + cnz * wz;
                   const open = openFaces(T, i, d, cnx, cnz);
                   const b = 1 + (n - 0.5) * CELL_NOISE;
-                  litter.push(wx, y + dy, wz);
+                  litter.push(wx, y, wz);
                   litter.color(b, b, b);
-                  // 실사풍에서는 땅 칸 AO(occ)를 채우지 않으므로 모든 면을 트인 것으로
-                  packAo(occ, i, realistic ? 0 : open, aoOut);
+                  packAo(occ, i, open, aoOut);
                   litter.ao(aoOut);
                 } else {
                   dead[Math.floor(hash(x, y, z + 5.3) * 3)].push(wx, yb, wz, hash(x + 2.1, y, z) * TAU);
                 }
                 continue;
               case Cell.SEED:
-                seed.push(wx, yb, wz, hash(x, y + 3.7, z) * TAU);
+                if (realistic) flora.seed(x, y, z, yb);
+                else seed.push(wx, yb, wz, hash(x, y + 3.7, z) * TAU);
                 continue;
               case Cell.MOSS: {
                 const v = V[i] / 255;
@@ -402,50 +413,90 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[], lift
                 const r = lin(172 - 110 * v + n * 4) / MOSS_FULL[0];
                 const g = lin(160 - 30 * v + n * 6) / MOSS_FULL[1];
                 const b = lin(80 - 40 * v) / MOSS_FULL[2];
-                mossPlate.push(wx, realistic ? yb - PLATE_SINK : yb, wz);
+                if (realistic) {
+                  // 멀리서는 지형 메시의 이끼 색만, 가까이서 쿠션. 쿠션 색은 짙어서 판 공식 대신 다른 식물처럼 누렇게 바랜다
+                  flora.moss.push(wx, yb, wz, hash(x, y + 1.3, z) * TAU);
+                  fade(flora.moss, v, n);
+                  continue;
+                }
+                mossPlate.push(wx, yb, wz);
                 mossPlate.color(r, g, b);
                 mossClump.push(wx, yb, wz, Math.floor(hash(x, y + 1.3, z) * 4) * (Math.PI / 2));
                 mossClump.color(r, g, b);
                 continue;
               }
               case Cell.STEM:
-                stem.push(wx, yb, wz);
+                if (realistic) flora.stem(T, x, y, z, yb);
+                else stem.push(wx, yb, wz);
                 continue;
               case Cell.FERN:
+                if (realistic) {
+                  flora.fern.push(wx, yb, wz, hash(x, y + 4.4, z) * TAU, 1.3 + 0.3 * n);
+                  flora.fern.set('aSway', 0, hash(x, y + 5.5, z) * TAU);
+                  fade(flora.fern, V[i] / 255, n);
+                  continue;
+                }
                 fern.push(wx, yb, wz, hash(x, y + 4.4, z) * TAU, 0.9 + 0.2 * n);
                 fade(fern, V[i] / 255, n);
                 continue;
-              case Cell.SUCC:
-                succ.push(wx, yb, wz, Math.floor(hash(x + 3.1, y, z) * 4) * (Math.PI / 2), 0.7 + 0.3 * hash(x, y, z + 6.2));
-                fade(succ, V[i] / 255, n);
+              case Cell.SUCC: {
+                const sc = hash(x, y, z + 6.2);
+                if (realistic) flora.succ.push(wx, yb, wz, hash(x + 3.1, y, z) * TAU, 0.9 + 0.35 * sc);
+                else succ.push(wx, yb, wz, Math.floor(hash(x + 3.1, y, z) * 4) * (Math.PI / 2), 0.7 + 0.3 * sc);
+                fade(realistic ? flora.succ : succ, V[i] / 255, n);
                 continue;
+              }
               case Cell.CLOVER: {
                 const v = V[i] / 255;
-                cloverPlate.push(wx, realistic ? yb - PLATE_SINK : yb, wz);
+                if (realistic) {
+                  flora.clover.push(wx, yb, wz, hash(x, y + 2.3, z) * TAU);
+                  fade(flora.clover, v, n);
+                  continue;
+                }
+                cloverPlate.push(wx, yb, wz);
                 fade(cloverPlate, v, n);
                 cloverClump.push(wx, yb, wz, Math.floor(hash(x, y + 2.3, z) * 4) * (Math.PI / 2));
                 fade(cloverClump, v, n);
                 continue;
               }
               case Cell.FLOWER:
-                flower[Math.floor(hash(x, y, z + 7.7) * FLOWER_PALETTES)].push(wx, yb, wz, hash(x + 1.7, y, z) * TAU, 0.9);
+              case Cell.FLOWER_BLUE: {
+                const palette = t === Cell.FLOWER_BLUE ? BLUE_FLOWER : Math.floor(hash(x, y, z + 7.7) * FLOWER_PALETTES);
+                // 피고 지는 단계는 복셀 화면에서도 기록해 둔다 (품질을 바꿨을 때 막 핀 꽃이 다시 봉오리가 되지 않게)
+                const stage = flora.flowerStage(i, V[i] / 255);
+                if (realistic) flora.flower(T, x, y, z, yb, palette, stage);
+                else flower[palette].push(wx, yb, wz, hash(x + 1.7, y, z) * TAU, 0.9);
                 continue;
-              case Cell.FLOWER_BLUE:
-                flower[BLUE_FLOWER].push(wx, yb, wz, hash(x + 1.7, y, z) * TAU, 0.9);
-                continue;
+              }
               case Cell.FUNG_GLOW:
-                glowShroom.push(wx, yb, wz, hash(x, y + 2.9, z) * TAU, 0.85 + 0.3 * hash(x + 8.3, y, z));
+                if (realistic) flora.glowShroom(x, y, z, yb);
+                else glowShroom.push(wx, yb, wz, hash(x, y + 2.9, z) * TAU, 0.85 + 0.3 * hash(x + 8.3, y, z));
                 continue;
               case Cell.LEAF: {
                 const dir = awayFromStem(T, x, y, z);
+                const v = V[i] / 255;
+                const r = lin(188 - 108 * v) / LEAF_FULL[0];
+                const g = lin(170 + n * 12) / LEAF_FULL[1];
+                const b = lin(80 - 22 * v) / LEAF_FULL[2];
+                if (realistic) {
+                  // 잎은 붙은 줄기 열의 높이 차를 따라야 줄기에서 떨어지지 않는다
+                  const sx = stemAt[0];
+                  const y0 = y - 0.05 + (sx >= 0 ? L(sx, stemAt[1], stemAt[2]) : dy);
+                  flora.pushLeaf(T, x, y, z, y0, sx, stemAt[1], stemAt[2]);
+                  flora.leaf.color(r, g, b);
+                  continue;
+                }
                 const yaw = dir ? Math.atan2(dir[0], dir[1]) : hash(x, y, z + 1.9) * TAU;
                 // 판은 잎 칸 중심에서 줄기 쪽으로 물러난 곳에서 시작해 잎 칸 너머로 처지며 뻗는다
                 leaf.push(wx - Math.sin(yaw) * LEAF_BACK, y + 0.125 + dy, wz - Math.cos(yaw) * LEAF_BACK, yaw);
-                const v = V[i] / 255;
-                leaf.color(lin(188 - 108 * v) / LEAF_FULL[0], lin(170 + n * 12) / LEAF_FULL[1], lin(80 - 22 * v) / LEAF_FULL[2]);
+                leaf.color(r, g, b);
                 continue;
               }
               case Cell.FUNG: {
+                if (realistic) {
+                  flora.fung(x, y, z, yb);
+                  continue;
+                }
                 // 칸 위치 해시로 고르는 세 가지: 붉은 버섯 / 붉은 버섯 + 작은 갈색 버섯 / 갈색 버섯 두 개
                 const h = hash(x + 0.7, y, z + 4.1);
                 const yaw = hash(x, y + 2.9, z) * TAU;
@@ -462,9 +513,11 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[], lift
           }
       water.setCells(T, V, pushDrop, cut);
       for (const l of all) l.end();
+      flora.end();
     },
     update(now) {
       water.update(now);
+      flora.update(now);
     },
     waterLevel: (x, z) => water.level(x, z),
     setDetail(cellPixels) {
@@ -478,11 +531,11 @@ export function createVoxels(scene: THREE.Scene, clipPlanes: THREE.Plane[], lift
     setQuality(q) {
       water.setLook(q.water);
       nightGlow = q.nightGlow;
-      if (!nightGlow) glowMat.emissiveIntensity = GLOW.base;
+      if (!nightGlow) glowMat.emissiveIntensity = flora.glow.emissiveIntensity = GLOW.base;
     },
     setDaylight(dl, night) {
       water.setDaylight(dl);
-      if (nightGlow) glowMat.emissiveIntensity = GLOW.base + GLOW.night * night;
+      if (nightGlow) glowMat.emissiveIntensity = flora.glow.emissiveIntensity = GLOW.base + GLOW.night * night;
     },
     setRealistic(on) {
       realistic = on;

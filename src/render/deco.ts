@@ -8,6 +8,7 @@ import { DECO_STRIDE } from '../worker/protocol';
 import { Instances } from './instances';
 import type { QualityProfile } from './quality';
 import { BUTTERFLY_BODY, FIREFLY_BODY, FIREFLY_GLOW, butterflyWing, fossilPlate, frogBody, giantMushroom, rainbowArc, voxGeometry } from './models';
+import { giantMushroom3d } from './plant-models';
 import { CENTER } from './scene';
 import type { LiftFn } from './terrain';
 import { hash } from './textures';
@@ -76,12 +77,15 @@ export function createDeco(scene: THREE.Scene, clipPlanes: readonly THREE.Plane[
   const bflyWing = new Instances(scene, geo(butterflyWing(false), BUTTERFLY_SCALE), lit, false);
   const glassWing = new Instances(scene, geo(butterflyWing(true), BUTTERFLY_SCALE), glassMat, false);
   glassWing.mesh.renderOrder = 2;
-  const giant = new Instances(scene, voxGeometry(giantMushroom()), lit, false);
+  const giantVox = new Instances(scene, voxGeometry(giantMushroom()), lit, false);
+  // 실사풍(보통·높음): 돌림판 기둥과 갓. 돌림판 면은 한쪽만 있어 양면으로 그린다
+  const giantReal = new Instances(scene, giantMushroom3d(), new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, clippingPlanes: clipPlanes as THREE.Plane[] }), false);
+  let giant = giantVox;
   const frog = new Instances(scene, geo(frogBody(), FROG_SCALE), lit, false);
   const fossil = new Instances(scene, voxGeometry(fossilPlate()).scale(FOSSIL_SCALE, 0.12, FOSSIL_SCALE), fossilMat, false);
   const rainbow = new Instances(scene, geo(rainbowArc(), RAINBOW_SCALE), rainbowMat, false);
   rainbow.mesh.renderOrder = 2;
-  const all = [fireflyBody, fireflyGlow, halo, bflyBody, bflyWing, glassWing, giant, frog, fossil, rainbow];
+  const all = [fireflyBody, fireflyGlow, halo, bflyBody, bflyWing, glassWing, giantVox, giantReal, frog, fossil, rainbow];
 
   let items = new Map<number, Item>();
   const pos = new THREE.Vector3();
@@ -133,11 +137,12 @@ export function createDeco(scene: THREE.Scene, clipPlanes: readonly THREE.Plane[
     haloMat.opacity = HALO_OPACITY + FIREFLY_NIGHT.halo * night;
   };
   // 그림자 맵 (품질 높음): 몸이 있는 것만 드리운다 (빛·빛무리·무지개·화석 판은 빼고)
-  for (const l of [fireflyBody, bflyBody, bflyWing, giant, frog]) l.shadow(true, true);
+  for (const l of [fireflyBody, bflyBody, bflyWing, giantVox, giantReal, frog]) l.shadow(true, true);
 
   return {
     setQuality(q) {
       nightGlow = q.nightGlow;
+      giant = q.realistic ? giantReal : giantVox;
       if (!nightGlow) glowNight(0);
     },
     setNight(night) {
