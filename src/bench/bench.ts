@@ -2,6 +2,7 @@
  * 렌더 bench (개발용, bench.html). 시드를 고정한 세계를 며칠 돌리고 쥐며느리를 상한(700) 근처까지 채운 뒤,
  * 미리 만든 스냅샷을 140ms마다 바꿔 끼우며 실제 화면과 같은 순서로 갱신·그리기를 잰다.
  * 시뮬레이션 계산은 측정 전에 끝내 두므로 숫자에는 렌더 쪽 비용만 들어간다.
+ * ?moss=N: 맨흙 지표 위 빈 칸을 N개까지 이끼로 덮는다 (이끼가 수천 칸일 때의 그리기 비용 확인용). 에너지는 칸마다 달라 누런 이끼도 섞인다.
  * ?flowers=N: 줄기 끝 N개를 꽃으로 바꿔 둔다. ?view와 같이 쓰면 첫 꽃을 화면 가운데에 두고 본다 (꽃 모델 확인용).
  * ?quality=low,medium,high (기본 셋 다): 품질마다 전체(낮)·전체(밤)·확대(낮)를 잰다. 도트 배율은 그 품질의 기본값.
  * 보통·높음은 실사풍(매끄러운 지형, 움직이는 해, 하늘 환경광, 유리 결로, 실사풍 물)으로 잰다. 지형 메시는 화면과 같이
@@ -33,6 +34,7 @@ const params = new URLSearchParams(location.search);
 const DAYS = Number(params.get('days') ?? 20);
 const SEED = Number(params.get('seed') ?? 1);
 const FLOWERS = Number(params.get('flowers') ?? 0);
+const MOSS = Number(params.get('moss') ?? 0);
 /** ?deco: 상자 가운데에 장식 개체와 변이를 한 줄로 늘어놓는다 (모델 눈 확인용) */
 const DECO = params.has('deco');
 /** 실사풍 결로 세기 (0~1). 습도와 상관없이 고정한다 */
@@ -76,6 +78,28 @@ function forceFlowers(w: World, n: number): Array<[number, number, number]> {
     out.push([i % X, Math.floor(i / XZ), Math.floor(i / X) % Z]);
   }
   return out;
+}
+
+/** 맨흙 지표 위 빈 칸을 n개까지 이끼로 덮는다 (열 순서를 섞어 상자 전체에 퍼지게). 덮은 수 */
+function forceMoss(w: World, n: number): number {
+  const cols: number[] = [];
+  for (let z = 1; z < Z - 1; z++) for (let x = 1; x < X - 1; x++) cols.push(z * X + x);
+  for (let k = cols.length - 1; k > 0; k--) {
+    const j = w.rng.int(k + 1);
+    [cols[k], cols[j]] = [cols[j], cols[k]];
+  }
+  let done = 0;
+  for (const c of cols) {
+    if (done >= n) break;
+    const x = c % X;
+    const z = (c / X) | 0;
+    const i = idx(x, w.surface[c], z);
+    if (w.type[i] !== Cell.SOIL || w.type[i + XZ] !== Cell.AIR) continue;
+    w.type[i + XZ] = Cell.MOSS;
+    w.energy[i + XZ] = 0.15 + 0.85 * w.rng.next();
+    done++;
+  }
+  return done;
 }
 
 /**
@@ -178,6 +202,7 @@ async function main(): Promise<void> {
     log(`세계를 돌리는 중… ${d + 1}/${DAYS}일`);
     await yieldTask();
   }
+  const mossAdded = MOSS ? forceMoss(w, MOSS) : 0;
   const flowers = forceFlowers(w, FLOWERS);
   const shown = DECO ? showcase(w) : null;
   /** 쥐며느리를 상한까지 채운다. 도구와 같은 규칙으로 놓으므로 설 수 있는 자리에만 들어간다 */
@@ -212,6 +237,12 @@ async function main(): Promise<void> {
   }
   const cr = w.critters;
   const population = { bugs: cr.bugs.length, spiders: cr.spiders.length, snails: cr.snails.length, worms: cr.worms.length };
+  /** 측정 스냅샷의 이끼·클로버 칸 수 */
+  const cover = { moss: 0, clover: 0, mossAdded };
+  for (const t of frames[0].cells) {
+    if (t === Cell.MOSS) cover.moss++;
+    else if (t === Cell.CLOVER) cover.clover++;
+  }
 
   // ---------- 화면 ----------
   const canvas = document.getElementById('view') as HTMLCanvasElement;
@@ -531,6 +562,7 @@ async function main(): Promise<void> {
     seed: SEED,
     days: DAYS,
     population,
+    cover,
     css: `${canvas.clientWidth}×${canvas.clientHeight} × devicePixelRatio ${devicePixelRatio}`,
     override: OVERRIDE,
     fog: FOG,

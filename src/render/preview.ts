@@ -1,8 +1,21 @@
 /**
- * 도감 카드의 모델 미리보기 (SPEC-v2 2절): 미니 복셀 모델을 작은 화면 밖 렌더러로 한 번 그려 이미지로 쓴다.
+ * 도감 카드의 모델 미리보기 (SPEC-v2 2절): 모델을 작은 화면 밖 렌더러로 한 번 그려 이미지로 쓴다.
+ * 식물·버섯은 실사풍 모델(plant-models.ts), 생물과 장식은 미니 복셀 모델이다.
  * 카드마다 3D를 돌리면 카드 수만큼 WebGL 맥락이 필요해서, 렌더러 하나로 차례로 그려 data URL을 캐시한다.
  */
 import * as THREE from 'three';
+import {
+  brownMushroom3d,
+  cloverPatch3d,
+  fernBundle3d,
+  giantMushroom3d,
+  glowMushroom3d,
+  flowerSprig,
+  grassTuft,
+  mossCushions,
+  redMushroom3d,
+  succRosette3d,
+} from './plant-models';
 import {
   BLUE_FLOWER,
   BUTTERFLY_BODY,
@@ -11,8 +24,6 @@ import {
   butterflyWing,
   fossilPlate,
   frogBody,
-  giantMushroom,
-  glowMushroom,
   goldSnail,
   rainbowArc,
   rainbowSnail,
@@ -21,20 +32,12 @@ import {
   BUG_LEGS_A,
   BUG_LEGS_B,
   SNAIL_EYES,
-  STEM,
   type Vox,
   WORM_HEAD,
   bugBody,
-  cloverPatch,
-  fernBundle,
-  flowerHead,
-  leafPlate,
-  mossClumps,
-  redMushroom,
   snailBody,
   spiderBody,
   spiderLeg,
-  succRosette,
   voxGeometry,
   wormSegmentColor,
 } from './models';
@@ -47,7 +50,6 @@ const shift = (list: readonly Vox[], dx: number, dy: number, dz: number): Vox[] 
 const half = (list: readonly Vox[]): Vox[] => list.map(([x, y, z, c]) => [-x - 1, y, -z - 1, c]);
 const bug = (): Vox[] => [...bugBody(), ...BUG_LEGS_A, ...BUG_LEGS_B];
 const snail = (): Vox[] => [...snailBody(), ...shift(SNAIL_EYES, 0, 2, 2.5)];
-const flower = (palette: Vox[]): Vox[] => [...STEM, ...shift(STEM, 0, 4, 0), ...shift(palette, 0, 8, 0)];
 
 function spider(): Vox[] {
   const L = spiderBody();
@@ -63,16 +65,6 @@ function worm(): Vox[] {
   const L: Vox[] = shift(WORM_HEAD, 0, 0, 3);
   for (let k = 0; k < 8; k++) L.push([-0.5, 0, 2.5 - k, wormSegmentColor(k)]);
   return L;
-}
-
-function grass(): Vox[] {
-  return [
-    ...STEM,
-    ...shift(STEM, 0, 4, 0),
-    ...shift(STEM, 0, 8, 0),
-    ...shift(leafPlate(), 0, 10, 0),
-    ...shift(half(leafPlate()), 0, 7, 0),
-  ];
 }
 
 function firefly(glow: string): Vox[] {
@@ -91,33 +83,66 @@ function fossil(): Vox[] {
   return [...L, ...fossilPlate()];
 }
 
+/** 붉은 버섯 옆에 작은 갈색 버섯 (화면의 버섯 칸 한 가지와 같다) */
+function mushrooms(): THREE.BufferGeometry {
+  const red = redMushroom3d();
+  const brown = brownMushroom3d().translate(0.42, 0, 0.12);
+  const g = mergeColored([red, brown]);
+  red.dispose();
+  brown.dispose();
+  return g;
+}
+
+/** 위치·법선·정점 색만 남겨 합친다 */
+function mergeColored(list: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const nor: number[] = [];
+  const col: number[] = [];
+  const index: number[] = [];
+  for (const g of list) {
+    const base = pos.length / 3;
+    pos.push(...g.getAttribute('position').array);
+    nor.push(...g.getAttribute('normal').array);
+    col.push(...g.getAttribute('color').array);
+    index.push(...Array.from(g.getIndex()!.array, (k) => k + base));
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(index);
+  return g;
+}
+
+const vox = (make: () => Vox[]) => () => voxGeometry(make());
+
 /** 도감 id → 모델 */
-const MODELS: Record<string, () => Vox[]> = {
-  moss: mossClumps,
-  grass,
-  fern: fernBundle,
-  succulent: succRosette,
-  clover: cloverPatch,
-  flower: () => flower(flowerHead(2)),
-  mushroom: redMushroom,
-  bug,
-  snail,
-  worm,
-  spider,
-  'white-bug': () => whiteBug(bug()),
-  'gold-snail': () => goldSnail(snail()),
-  'blue-flower': () => flower(flowerHead(BLUE_FLOWER)),
-  'glow-mushroom': () => glowMushroom(redMushroom()),
-  firefly: () => firefly('#e9ff6a'),
-  butterfly: () => butterfly(false),
-  'giant-mushroom': giantMushroom,
-  'aurora-firefly': () => firefly('#7af0e0'),
-  'rainbow-snail': () => rainbowSnail(snail()),
-  'silver-spider': () => silverSpider(spider()),
-  glasswing: () => butterfly(true),
-  'pond-frog': frogBody,
-  fossil,
-  'garden-rainbow': rainbowArc,
+const MODELS: Record<string, () => THREE.BufferGeometry> = {
+  moss: mossCushions,
+  grass: () => grassTuft(),
+  fern: fernBundle3d,
+  succulent: succRosette3d,
+  clover: cloverPatch3d,
+  flower: () => flowerSprig(2),
+  mushroom: mushrooms,
+  bug: vox(bug),
+  snail: vox(snail),
+  worm: vox(worm),
+  spider: vox(spider),
+  'white-bug': vox(() => whiteBug(bug())),
+  'gold-snail': vox(() => goldSnail(snail())),
+  'blue-flower': () => flowerSprig(BLUE_FLOWER),
+  'glow-mushroom': glowMushroom3d,
+  firefly: vox(() => firefly('#e9ff6a')),
+  butterfly: vox(() => butterfly(false)),
+  'giant-mushroom': giantMushroom3d,
+  'aurora-firefly': vox(() => firefly('#7af0e0')),
+  'rainbow-snail': vox(() => rainbowSnail(snail())),
+  'silver-spider': vox(() => silverSpider(spider())),
+  glasswing: vox(() => butterfly(true)),
+  'pond-frog': vox(frogBody),
+  fossil: vox(fossil),
+  'garden-rainbow': vox(rainbowArc),
 };
 
 let renderer: THREE.WebGLRenderer | null = null;
@@ -141,12 +166,12 @@ export function preview(id: string): string | null {
   const sun = new THREE.DirectionalLight('#ffffff', 1.6);
   sun.position.set(2, 4, 3);
   scene.add(sun);
-  const geo = voxGeometry(make());
+  const geo = make();
   geo.computeBoundingBox();
   const box = geo.boundingBox!;
   const center = box.getCenter(new THREE.Vector3());
   const radius = box.getSize(new THREE.Vector3()).length() / 2;
-  const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true }));
+  const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
   mesh.position.sub(center);
   scene.add(mesh);
   const r = radius * 1.05;

@@ -3,10 +3,10 @@
  * 현황(status)과 초당 틱 수는 Worker의 상태라 여기서 다루지 않는다.
  */
 import { BUG, SNAIL, SPIDER, TIME, WORM } from '../sim/params';
-import { Cell, type Critter, Kind, N, TOP, X, XZ, Z, type World, isFungus, isPlant } from '../sim/world';
+import { Cell, type Critter, Kind, N, TOP, X, XZ, Z, type World, isFlower, isFungus, isPlant } from '../sim/world';
 import { CRITTER_STRIDE, DECO_STRIDE, RAIN_LOG_MAX } from './protocol';
 
-/** 셀 타입 사본과 칸별 표시값 0~255 (흙은 수분, 식물·버섯은 에너지, 물은 이번 틱에 떨어지는 빗방울이면 255) */
+/** 셀 타입 사본과 칸별 표시값 0~255 (흙은 수분, 식물·버섯은 에너지, 꽃은 남은 개화 일수(1일 이상은 255), 물은 이번 틱에 떨어지는 빗방울이면 255) */
 export function packCells(w: World): { cells: Uint8Array; values: Uint8Array } {
   const cells = w.type.slice();
   const values = new Uint8Array(N);
@@ -16,7 +16,7 @@ export function packCells(w: World): { cells: Uint8Array; values: Uint8Array } {
       values[i] = w.fell[i] === w.tick ? 255 : 0;
       continue;
     }
-    const v = t === Cell.SOIL ? w.moist[i] : isPlant(t) || isFungus(t) ? w.energy[i] : 0;
+    const v = t === Cell.SOIL ? w.moist[i] : isPlant(t) || isFungus(t) || isFlower(t) ? w.energy[i] : 0;
     values[i] = v <= 0 ? 0 : v >= 1 ? 255 : (v * 255) | 0;
   }
   return { cells, values };
