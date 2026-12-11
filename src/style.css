@@ -447,6 +447,51 @@ button.corner {
   flex-wrap: wrap;
   justify-content: center;
 }
+/* ---------- 타임랩스 막대: 날짜, 진행, 영상 저장, 닫기 ---------- */
+.tl-bar {
+  column-gap: 6px;
+}
+.tl-day {
+  min-width: 5.5em;
+  justify-content: center;
+}
+.tl-track {
+  width: clamp(60px, 18vw, 180px);
+  height: 4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--ink) 18%, transparent);
+  overflow: hidden;
+}
+.tl-fill {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: var(--moss);
+}
+.tl-rec {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.tl-rec[hidden] {
+  display: none;
+}
+/* 녹화하는 동안은 상자 캔버스를 영상 비율로 화면 가운데에 둔다 (보이는 대로 저장한다) */
+html[data-rec] #view {
+  inset: auto;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+html[data-rec='portrait'] #view {
+  height: min(100dvh, 100vw * 16 / 9);
+  width: calc(min(100dvh, 100vw * 16 / 9) * 9 / 16);
+}
+html[data-rec='square'] #view {
+  height: min(100dvh, 100vw);
+  width: min(100dvh, 100vw);
+}
+
 /* 관찰 말고 다른 도구를 쥐고 있으면 손 버튼에 점을 찍는다 */
 #hand {
   position: relative;

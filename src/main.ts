@@ -23,6 +23,8 @@ import { createNameTag } from './ui/nametag';
 import { createPip, pipSupported } from './ui/pip';
 import { createStatus } from './ui/status';
 import { readSave, writeSave } from './ui/storage';
+import { type Aspect, type Recorder, createPlayer, createRecorder, recordingMime } from './ui/timelapse';
+import { addFrame, clearFrames, readFrames, timelapseSupported } from './ui/timelapse-store';
 import { type Followed, cellText, deathText, speciesNames, tagText, toolName } from './ui/text';
 import { CRITTER_STRIDE, DECO_STRIDE, type FromWorker, type Snapshot, type ToWorker } from './worker/protocol';
 
@@ -32,6 +34,11 @@ const REBUILD_INTERVAL = 100;
 const NIGHT_TONE_BELOW = 0.35;
 /** 아침·저녁으로 부르는 햇빛 범위 (그보다 밝으면 낮) */
 const TWILIGHT_BELOW = 0.75;
+/** 타임랩스가 빠를 때 햇빛을 당겨 가는 값과, 하루가 1초에 몇 번 지나갈 때부터 얼마나 당기는지 */
+const SOFT_DAYLIGHT = 0.8;
+const SOFT_FROM_DAYS_PER_SECOND = 0.5;
+const SOFT_PER_DAY_PER_SECOND = 0.4;
+const SOFT_MAX = 0.85;
 /** 조작법 안내는 처음 만지거나 이 시간(ms)이 지나면 사라진다 */
 const HINT_TIMEOUT = 9000;
 /** 이보다 덜 움직이고 짧게 누르면 돌리기가 아니라 '누르기'로 본다 */
@@ -119,8 +126,12 @@ function phaseName(tick: number, dl: number): string {
   return p < 0.25 || p > 0.75 ? 'Morning' : 'Evening';
 }
 
-function applySky(tick: number): void {
-  const dl = daylight(tick);
+/**
+ * 하늘·빛을 tick 시각으로. soften(0~1)만큼 햇빛을 한낮 쪽으로 당긴다: 타임랩스가 하루를 1초 안에 지나가면
+ * 밤낮이 깜빡이듯 바뀌어 눈이 피로하다
+ */
+function applySky(tick: number, soften = 0): void {
+  const dl = daylight(tick) + (SOFT_DAYLIGHT - daylight(tick)) * soften;
   stage.setDaylight(dl);
   sunTick = sunTick < 0 || Math.abs(tick - sunTick) > SUN_JUMP ? tick : sunTick + (tick - sunTick) * SUN_EASE;
   stage.setTime(sunTick);
@@ -211,7 +222,13 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
     void writeSave(m.data);
     return;
   }
+  if (m.type === 'frame') {
+    if (tlSupported) void addFrame(m.day, m.tick, m.data).then((n) => (lastFrameBytes = n));
+    return;
+  }
   if (m.type === 'started') {
+    // 새 상자면 지난 상자의 타임랩스를 지운다 (새 상자의 첫 장은 이 뒤에 온다)
+    if (m.from !== 'save' && tlSupported) void clearFrames();
     if (m.from === 'old-version') showInfo(t('oldSave'));
     if (m.catchUp > 0) {
       // 바로 뒤에 오는 스냅샷이 따라잡기 전 상태다
@@ -234,6 +251,15 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
     else if (others.length > 1) showInfo(t('newSpeciesCount', { n: others.length }), () => setCodex(true));
     if (legends.length) showLegend(legends);
     if (codexPanel.hidden !== true) renderCodex();
+    return;
+  }
+  // 타임랩스를 보는 동안은 지금 상자를 그리지 않고 기억만 해 둔다 (현황·일지는 계속 갱신한다)
+  if (player.playing) {
+    liveSnap = m;
+    if (m.status) {
+      status.update(m.status);
+      showLid(m.status.lidOpen);
+    }
     return;
   }
   if (wantBefore) {
@@ -413,6 +439,9 @@ const reset = $<HTMLButtonElement>('reset');
 let armedAt = 0;
 reset.addEventListener('click', () => {
   if (performance.now() - armedAt < RESET_CONFIRM) {
+    // 타임랩스도 새로 시작한다 (도감은 그대로). 지우기가 먼저 끝나고 새 상자의 첫 장이 들어간다
+    if (player.playing) closeTimelapse();
+    if (tlSupported) void clearFrames();
     send({ type: 'reset', seed: (Math.random() * 2 ** 32) >>> 0 });
     setText(reset, 'reset');
     armedAt = 0;
@@ -496,6 +525,104 @@ onLang(() => {
   if (codexPanel.hidden !== true) renderCodex();
 });
 
+// ---------- 타임랩스: 하루 한 장씩 남긴 상자 모습을 1일차부터 오늘까지 흘려 보낸다. 보는 동안에도 돌리고 확대할 수 있고,
+// 영상으로 저장할 수 있다 (MediaRecorder를 지원하는 브라우저만) ----------
+const tlSupported = timelapseSupported();
+const tlButton = $<HTMLButtonElement>('timelapse');
+const tlBar = $('tl-bar');
+const tlDay = $('tl-day');
+const tlFill = $('tl-fill');
+const tlRecord = $<HTMLButtonElement>('tl-record');
+tlButton.innerHTML = ICONS.timelapse;
+tlButton.hidden = !tlSupported;
+const player = createPlayer();
+/** 타임랩스를 보는 동안 Worker가 보낸 지금 상자 (닫으면 이것으로 돌아온다) */
+let liveSnap: Snapshot | null = null;
+/** 마지막으로 남긴 한 장의 압축 크기 (개발용 표시) */
+let lastFrameBytes = 0;
+const videoMime = recordingMime();
+$('tl-rec').hidden = !videoMime;
+let videoAspect: Aspect = 'portrait';
+segmented<Aspect>($('tl-aspect'), [['portrait', { t: 'tlPortrait' }], ['square', { t: 'tlSquare' }]], videoAspect, (v) => (videoAspect = v));
+let recorder: Recorder | null = null;
+const dayNumber = (tick: number) => Math.floor(tick / TIME.dayTicks) + 1;
+
+/** 처음부터 재생한다. record면 화면을 영상 비율로 바꾸고 녹화하면서 */
+async function openTimelapse(record: boolean): Promise<void> {
+  if (!catchUpBox.hidden) return;
+  const frames = await readFrames();
+  if (frames.length < 2) {
+    showInfo(t('tlEmpty'));
+    return;
+  }
+  if (!player.playing) liveSnap = snap;
+  stopFollow();
+  setCodex(false);
+  openSub(null);
+  hideHint();
+  await stopRecording(false);
+  if (record && videoMime) {
+    root.dataset.rec = videoAspect;
+    // 캔버스 크기가 바뀐 뒤(두 프레임 뒤)부터 녹화한다
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    recorder = createRecorder(canvas, videoAspect, videoMime);
+    setText(tlRecord, 'tlRecording');
+    tlRecord.disabled = true;
+  }
+  player.start(frames, performance.now());
+  tlBar.hidden = false;
+  tlButton.setAttribute('aria-pressed', 'true');
+}
+
+/** 녹화를 멈춘다. save면 파일로 내려받는다 */
+async function stopRecording(save: boolean): Promise<void> {
+  const r = recorder;
+  if (!r) return;
+  recorder = null;
+  delete root.dataset.rec;
+  setText(tlRecord, 'tlRecord');
+  tlRecord.disabled = false;
+  const blob = await r.stop();
+  if (!save) return;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `terrarium-timelapse-${videoAspect === 'portrait' ? '9x16' : '1x1'}.${blob.type.includes('mp4') ? 'mp4' : 'webm'}`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+  showInfo(t('tlSaved'));
+}
+
+function closeTimelapse(): void {
+  void stopRecording(false);
+  player.stop();
+  tlBar.hidden = true;
+  tlButton.setAttribute('aria-pressed', 'false');
+  if (liveSnap) showSnapshot(liveSnap);
+  liveSnap = null;
+}
+
+/** 매 프레임: 재생 중이면 그날 모습으로 바꾸고 해·날짜를 흘린다. 끝나면 녹화를 저장하고 닫는다 */
+function playFrame(now: number): { tick: number; soften: number } | null {
+  const f = player.frame(now);
+  if (!f) return null;
+  if (f.snap) showSnapshot(f.snap);
+  const day = dayNumber(f.tick);
+  tlDay.textContent = t('tlDay', { day });
+  tlFill.style.width = `${(f.progress * 100).toFixed(1)}%`;
+  dayEl.textContent = `Day ${day}`;
+  phaseEl.textContent = phaseName(Math.floor(f.tick), daylight(f.tick));
+  if (f.done) {
+    void stopRecording(true);
+    closeTimelapse();
+  }
+  const soften = Math.min(SOFT_MAX, Math.max(0, (f.daysPerSecond - SOFT_FROM_DAYS_PER_SECOND) * SOFT_PER_DAY_PER_SECOND));
+  return { tick: f.tick, soften };
+}
+
+tlButton.addEventListener('click', () => (player.playing ? closeTimelapse() : void openTimelapse(false)));
+tlRecord.addEventListener('click', () => void openTimelapse(true));
+$('tl-close').addEventListener('click', closeTimelapse);
+
 // ---------- 따라가기 (SPEC-v2 3절): 개체 id로 쫓는다 ----------
 const tag = createNameTag(document.body);
 let followId: number | null = null;
@@ -569,7 +696,8 @@ canvas.addEventListener('pointerup', (e) => {
   if (!down || e.button !== 0) return;
   const tap = Math.hypot(e.clientX - down.x, e.clientY - down.y) < TAP_MOVE && performance.now() - down.t < TAP_TIME;
   down = null;
-  if (!tap) return;
+  // 타임랩스 중에는 돌리고 확대만 한다 (지난날 모습이라 칸 정보·도구·따라가기는 맞지 않는다)
+  if (!tap || player.playing) return;
   if (tool === 'look') {
     // 생물을 누르면 따라가고, 빈 곳을 누르면 놓는다
     const id = critters.pick(view.camera, canvas, e.clientX, e.clientY);
@@ -585,7 +713,7 @@ let lastHover = 0;
 canvas.addEventListener('pointermove', (e) => {
   // 끌어서 돌리면 따라가기를 놓는다 (중심은 상자 가운데로 돌아간다). 눈높이에서는 개체 둘레를 도는 것이라 놓지 않는다
   if (down && e.buttons !== 0 && !view.eyeLevel() && Math.hypot(e.clientX - down.x, e.clientY - down.y) >= TAP_MOVE) stopFollow();
-  if (e.pointerType !== 'mouse' || e.buttons !== 0 || performance.now() - lastHover < HOVER_INTERVAL) return;
+  if (e.pointerType !== 'mouse' || e.buttons !== 0 || player.playing || performance.now() - lastHover < HOVER_INTERVAL) return;
   lastHover = performance.now();
   const hit = cellAt(e.clientX, e.clientY);
   if (hit) ask(hit.x, hit.y, hit.z);
@@ -772,11 +900,15 @@ function frame(): void {
     dirty = false;
     lastBuild = now;
   }
-  if (snap) applySky(snap.tick);
+  const play = playFrame(now);
+  if (play) applySky(play.tick, play.soften);
+  else if (snap) applySky(snap.tick);
   const focus = view.focus();
   const dof = PROFILES[quality].dof;
   stage.setDof(focus && dof && realOn ? { ...focus, mode: dof } : null);
   stage.render(view.camera);
+  // 그린 직후에 옮겨 그려야 WebGL 캔버스가 비워지기 전이다
+  if (recorder && play) recorder.frame(`Day ${dayNumber(play.tick)}`, 'Glass Terrarium');
   if (snap && !firstAt) firstAt = performance.now();
   stepAuto(now);
 
@@ -799,7 +931,8 @@ function showPerf(now: number): void {
   if (now - fpsSince <= 1000) return;
   const fps = (frames * 1000) / (now - fpsSince);
   const boot = `first ${firstAt.toFixed(0)}ms${realAt ? ` · real ${realAt.toFixed(0)}ms` : ''}`;
-  perf.textContent = `${fps.toFixed(0)} fps · ${(snap?.tps ?? 0).toFixed(1)} tps · ${qualityLine()} · ${boot}${terrainLine()}`;
+  const tl = lastFrameBytes ? ` · time-lapse frame ${(lastFrameBytes / 1024).toFixed(1)}KB` : '';
+  perf.textContent = `${fps.toFixed(0)} fps · ${(snap?.tps ?? 0).toFixed(1)} tps · ${qualityLine()} · ${boot}${terrainLine()}${tl}`;
   frames = 0;
   fpsSince = now;
 }

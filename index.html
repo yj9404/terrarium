@@ -59,6 +59,15 @@
         <span class="sep" aria-hidden="true"></span>
         <button type="button" id="lid" aria-pressed="false" data-t="lidOpen"></button>
       </div>
+      <div class="dock tl-bar" id="tl-bar" hidden>
+        <span class="catchup-text tl-day" id="tl-day"></span>
+        <span class="tl-track" aria-hidden="true"><span class="tl-fill" id="tl-fill"></span></span>
+        <span class="tl-rec" id="tl-rec">
+          <span class="seg" id="tl-aspect" data-t-aria="tlAspect"></span>
+          <button type="button" id="tl-record" data-t="tlRecord"></button>
+        </span>
+        <button type="button" id="tl-close" data-t="tlClose"></button>
+      </div>
       <div class="dock eye-bar" id="eye-bar" hidden>
         <span class="catchup-text"><span class="mouse" data-t="eyeHintMouse"></span><span class="touch" data-t="eyeHintTouch"></span></span>
         <button type="button" id="eye-exit" data-t="overview"></button>
@@ -75,6 +84,7 @@
         <button type="button" class="icon" id="pip" aria-pressed="false" data-t-tip="pipOpen" hidden></button>
         <span class="sep" aria-hidden="true"></span>
         <button type="button" class="icon" id="codex" aria-expanded="false" aria-controls="codex-panel" data-t-tip="codex"></button>
+        <button type="button" class="icon" id="timelapse" aria-pressed="false" data-t-tip="timelapse" hidden></button>
         <button type="button" class="icon" id="hand" aria-expanded="false" aria-controls="tools" data-t-tip="tools"></button>
       </nav>
     </div>

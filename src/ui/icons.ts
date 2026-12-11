@@ -19,6 +19,8 @@ export const ICONS = {
   pip: svg('<rect x="3" y="5" width="18" height="14" rx="2"/><rect x="12" y="11.5" width="6" height="4.5" rx="1" fill="currentColor" stroke="none"/>'),
   // 눈 (눈높이로 보기)
   eye: svg('<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>'),
+  // 필름 한 칸 속 재생 (타임랩스)
+  timelapse: svg('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h2M3 15h2M19 9h2M19 15h2"/><path d="M10 9.5v5l4-2.5z" fill="currentColor" stroke="none"/>'),
   close: svg('<path d="M6 6l12 12M18 6 6 18"/>'),
   sliders: svg('<path d="M5 7h9M18 7h1M5 17h1M10 17h9"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>'),
 } as const;

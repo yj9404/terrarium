@@ -10,7 +10,8 @@ import { catchUpTicks, deserialize, serialize } from '../sim/save';
 import { newWorld } from '../sim/setup';
 import { step } from '../sim/step';
 import { applyTool, inspect, setLid } from '../sim/tools';
-import type { World } from '../sim/world';
+import { type World, morningTick } from '../sim/world';
+import { packFrame } from './frame';
 import { type FromWorker, SNAPSHOT_INTERVAL, type Snapshot, type Status, type ToWorker } from './protocol';
 import { noteRain, packCells, packCritters, packDeco } from './snapshot';
 
@@ -63,9 +64,18 @@ let codexRaised = false;
 /** 지난 스냅샷 뒤로 맺힌 결로 비 열 */
 let rainLog: number[] = [];
 
-/** 한 틱 돌리고, 개체 수 기록이 남은 틱이면 도감 판정을 한다 (따라잡는 동안에도) */
+/** 타임랩스는 하루에 한 번, 새 상자가 시작하는 아침 시각에 한 장 남긴다 */
+const FRAME_PHASE = morningTick() % TIME.dayTicks;
+
+function postFrame(w: World): void {
+  const data = packFrame(w);
+  ctx.postMessage({ type: 'frame', day: dayOf(w.tick), tick: w.tick, data } satisfies FromWorker, [data.buffer]);
+}
+
+/** 한 틱 돌리고, 개체 수 기록이 남은 틱이면 도감 판정을 한다 (따라잡는 동안에도). 타임랩스 시각이면 한 장 보낸다 */
 function advance(w: World): void {
   step(w);
+  if (w.tick % TIME.dayTicks === FRAME_PHASE) postFrame(w);
   // 화면 갱신 없이 건너뛰는 동안에는 결로 비를 모으지 않는다 (보여 줄 수 없다)
   if (!skipping) noteRain(w, rainLog);
   if (w.tick % JOURNAL.sampleTicks !== 0) return;
@@ -157,6 +167,8 @@ function start(msg: Extract<ToWorker, { type: 'init' }>): void {
   changed = true;
   const from = loaded ? 'save' : msg.save ? 'old-version' : 'new';
   ctx.postMessage({ type: 'started', from, catchUp: catchUpTotal } satisfies FromWorker);
+  // 새 상자의 첫 장은 started 뒤에 보낸다 (메인이 started를 받고 지난 상자의 타임랩스를 지운다)
+  if (!loaded) postFrame(world);
   // 따라잡기 전 상태를 먼저 한 번 보낸다. 건너뛰면(빨리 끝내기) 끝날 때까지 화면이 이 상태를 보여 준다
   if (catchUpTotal > 0) post(buildSnapshot(world));
 }
@@ -215,6 +227,7 @@ ctx.onmessage = (e: MessageEvent<ToWorker>) => {
       stopCatchUp();
       changed = true;
       save(world);
+      postFrame(world);
       break;
     case 'save-now':
       if (world && catchUpLeft === 0) save(world);

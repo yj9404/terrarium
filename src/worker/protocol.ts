@@ -112,4 +112,15 @@ export interface CodexUpdate {
   max: Record<string, number>;
 }
 
-export type FromWorker = Snapshot | InfoReply | ToolFailed | Saved | Started | CatchUp | CodexUpdate;
+/**
+ * 타임랩스 한 장 (worker/frame.ts 형식, 압축 전). 하루에 한 번, 상자가 시작한 때와 같은 아침 시각에 보낸다.
+ * 새 상자를 만들 때도 첫 장을 보낸다
+ */
+export interface Frame {
+  type: 'frame';
+  day: number;
+  tick: number;
+  data: Uint8Array;
+}
+
+export type FromWorker = Snapshot | InfoReply | ToolFailed | Saved | Started | CatchUp | CodexUpdate | Frame;
