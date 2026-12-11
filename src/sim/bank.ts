@@ -1,13 +1,16 @@
 /**
  * 흙 속 포자·씨앗·알 (SPEC-v2 5절, 틱 순서 7단계 끝). 새 상자는 황무지로 시작하고, 먹이나 자리가 생기면 흙 속에서 나온다:
  * 그늘이 지면 고사리 포자가 돋고, 이끼가 덮이면 클로버 씨앗이 싹트고 달팽이 알이 깨어나고, 쥐며느리가 늘면 거미 알이 깨어난다.
- * 흙 속 것은 다 쓰이지 않고 남아, 그 종이 다시 모두 사라지면 조건이 맞을 때 또 나온다. 그래서 달팽이·거미는 정해진 날을 기다리는
- * 휴면 알(critters/dormant.ts) 대신 먹이가 있을 때 깨어난다 (휴면 알은 흙 속 알이 없는 옛 상자와 쥐며느리·지렁이가 쓴다).
- * 생물은 지금 수, 식물·먹이 조건은 개체 수 기록(30틱마다)을 보고 판단한다.
+ * 흙 속 것은 다 쓰이지 않고 남아, 그 종이 다시 모두 사라지면(고사리는 몇 포기만 남아도) 조건이 맞을 때 또 나온다. 그래서
+ * 달팽이·거미는 정해진 날을 기다리는 휴면 알(critters/dormant.ts) 대신 먹이가 있을 때 깨어난다 (휴면 알은 흙 속 알이 없는 옛
+ * 상자와 쥐며느리·지렁이가 쓴다).
+ * 하루 한 번 해 뜰 녘(햇빛 0.36)에 살핀다. 먹히는 대로 다시 돋아 일지가 넘치지 않게 하루 한 번이다. 한낮은 햇빛이 1에서 잘려
+ * 잎 그늘 비율이 낮게 나와, 고사리가 돋을 그늘 자리가 해 뜰 녘의 절반(시드 4·8 3일차 15~21열 대 41~47열)이었다.
+ * 생물은 지금 수, 식물·먹이 조건은 마지막 개체 수 기록을 보고 판단한다.
  */
 import { hatch } from './critters/dormant';
 import { dayOf, note } from './journal';
-import { BANK, CLOVER, FERN, INITIAL, JOURNAL } from './params';
+import { BANK, CLOVER, FERN, INITIAL, TIME } from './params';
 import { place } from './rules/flora';
 import { type BankId, Cell, type Sample, TOP, X, XZ, Z, type World, daylight, idx, isPondColumn } from './world';
 
@@ -87,10 +90,10 @@ function sproutClover(w: World, dl: number): boolean {
 function comeOut(w: World, id: BankId, s: Sample, dl: number): boolean {
   switch (id) {
     case 'ferns':
-      if (s.ferns > 0 || !sproutFerns(w, dl)) return false;
+      if (s.ferns >= BANK.fernFew || !sproutFerns(w, dl)) return false;
       break;
     case 'clover':
-      if (s.clover > 0 || s.moss <= BANK.cloverMoss || s.bugs >= BANK.cloverMaxBugs || !sproutClover(w, dl)) return false;
+      if (s.clover > 0 || s.moss <= BANK.cloverMoss || !sproutClover(w, dl)) return false;
       break;
     // 알이 깨어나면 일지에 "흙 속 알에서 …가 깨어났다"가 남는다 (dormant.ts hatch)
     case 'snails':
@@ -108,8 +111,11 @@ function comeOut(w: World, id: BankId, s: Sample, dl: number): boolean {
   return true;
 }
 
+/** 하루 중 은행을 살피는 틱: 해 뜰 녘 (하루의 첫 틱, 햇빛이 FERN.sporeMinDaylight를 넘는다) */
+export const BANK_TICK = 0;
+
 export function updateBank(w: World): void {
-  if (!w.bank.length || w.tick % JOURNAL.sampleTicks !== 0) return;
+  if (!w.bank.length || w.tick % TIME.dayTicks !== BANK_TICK) return;
   const s = w.journal.samples[w.journal.samples.length - 1];
   if (!s) return;
   const dl = daylight(w.tick);

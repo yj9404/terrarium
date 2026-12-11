@@ -1,16 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { updateBank } from '../src/sim/bank';
+import { BANK_TICK, updateBank } from '../src/sim/bank';
 import { updateDormant } from '../src/sim/critters/dormant';
-import { BANK, JOURNAL, SPIDER } from '../src/sim/params';
+import { BANK, SPIDER, TIME } from '../src/sim/params';
 import { deserialize, serialize } from '../src/sim/save';
 import { newWorld } from '../src/sim/setup';
 import { updateLight } from '../src/sim/rules/light';
-import { BANK_IDS, Cell, type Sample, X, type World, idx } from '../src/sim/world';
+import { BANK_IDS, Cell, type Sample, X, type World, daylight, idx } from '../src/sim/world';
 import { eventText } from '../src/ui/text';
 
-/** 다음 기록 틱으로 옮기고 마지막 기록의 개체 수를 바꾼다 (흙 속 은행은 마지막 기록만 본다) */
+/** 다음 날 한낮(은행을 살피는 틱)으로 옮기고 마지막 기록의 개체 수를 바꾼다 (흙 속 은행은 마지막 기록만 본다) */
 function at(w: World, over: Partial<Sample>): void {
-  w.tick = Math.ceil((w.tick + 1) / JOURNAL.sampleTicks) * JOURNAL.sampleTicks;
+  w.tick = Math.floor(w.tick / TIME.dayTicks) * TIME.dayTicks + BANK_TICK;
+  w.tick += TIME.dayTicks;
   const s = w.journal.samples[w.journal.samples.length - 1];
   Object.assign(s, over);
 }
@@ -69,9 +70,7 @@ describe('흙 속 포자·씨앗·알', () => {
 
   it('클로버 씨앗은 이끼가 덮이고 해가 들 때 맨흙에서 싹트고, 클로버가 있는 동안은 다시 싹트지 않는다', () => {
     const w = newWorld(4);
-    // 한낮으로
-    while (w.tick % 600 !== 150) w.tick++;
-    updateLight(w, 1);
+    updateLight(w, daylight(BANK_TICK));
     at(w, { moss: BANK.cloverMoss + 1, bugs: 0, clover: 0, plants: 0 });
     updateBank(w);
     const n = count(w, Cell.CLOVER);
@@ -86,21 +85,20 @@ describe('흙 속 포자·씨앗·알', () => {
 
   it('고사리 포자는 잎 그늘이 알맞은 젖은 흙 지표가 넉넉히 생겨야 돋는다', () => {
     const w = newWorld(5);
-    while (w.tick % 600 !== 150) w.tick++;
     w.bank = ['ferns'];
-    updateLight(w, 1);
+    updateLight(w, daylight(BANK_TICK));
     at(w, { ferns: 0 });
     updateBank(w);
     // 그늘이 없는 황무지에는 돋지 않는다
     expect(count(w, Cell.FERN)).toBe(0);
-    // 한 곳 위에 잎 지붕을 두 겹 씌운다 (한 겹 그늘 L/햇빛 0.64는 찾는 그늘 0.6보다 밝다)
+    // 한 곳 위에 잎 지붕을 두 겹 씌운다 (한 겹 그늘은 찾는 그늘 0.6보다 밝다)
     const x = 20;
     const z = 40;
     const sy = w.surface[z * X + x];
     for (const y of [sy + 6, sy + 7])
       for (let dz = -3; dz <= 3; dz++) for (let dx = -3; dx <= 3; dx++) w.type[idx(x + dx, y, z + dz)] = Cell.LEAF;
     for (let dz = -3; dz <= 3; dz++) for (let dx = -3; dx <= 3; dx++) w.moist[idx(x + dx, w.surface[(z + dz) * X + x + dx], z + dz)] = 0.55;
-    updateLight(w, 1);
+    updateLight(w, daylight(BANK_TICK));
     for (let k = 0; k < 200 && count(w, Cell.FERN) === 0; k++) {
       at(w, { ferns: 0 });
       updateBank(w);
