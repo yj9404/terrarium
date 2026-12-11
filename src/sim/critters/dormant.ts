@@ -44,7 +44,7 @@ export function updateDormant(w: World): void {
   const cr = w.critters;
   for (const sp of SPECIES) {
     const list = cr[sp];
-    // 흙 속 알이 아직 깨어나지 않은 종은 기다린다 (bank.ts)
+    // 흙 속 알이 있는 종(새 상자의 달팽이·거미)은 휴면 알 대신 흙 속 알이 맡는다 (bank.ts)
     if (w.bank.includes(sp as BankId)) continue;
     if (list.length > 0) {
       cr.dormant[sp] = -1;

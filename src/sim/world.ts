@@ -114,7 +114,7 @@ export interface World {
    */
   deco: DecoState;
   codexRng: Record<CodexRngId, Rng>;
-  /** 흙 속에서 나오기를 기다리는 포자·씨앗·알 (bank.ts). 새 상자에만 있고 나오면 빠진다 */
+  /** 흙 속에 포자·씨앗·알이 있는 종 (bank.ts). 새 상자에만 있고, 그 종이 모두 사라지면 다시 나온다 */
   bank: BankId[];
 }
 
@@ -275,8 +275,8 @@ export interface Counters {
   trapEscapes: number;
   /** 종별로 휴면 알이 깨어난 횟수 */
   hatched: Record<Species, number>;
-  /** 흙 속 포자·씨앗에서 돋은 횟수 (bank.ts, 처음 돋은 것 포함) */
-  sprouted: { ferns: number; clover: number };
+  /** 흙 속 포자·씨앗·알에서 나온 횟수 (bank.ts, 처음 나온 것 포함) */
+  bank: Record<BankId, number>;
   /** 결로로 맺힌 물방울 수 (도감 조건부 항목의 "습한 밤·비 온 날"에 쓴다) */
   rain: number;
   /** 종별로 태어난 새끼 수와 죽은 수 (잡아먹힘 포함) */
@@ -460,7 +460,7 @@ export function createWorld(seed: number): World {
       drowned: 0,
       trapEscapes: 0,
       hatched: { bugs: 0, spiders: 0, snails: 0, worms: 0 },
-      sprouted: { ferns: 0, clover: 0 },
+      bank: { ferns: 0, clover: 0, snails: 0, spiders: 0 },
       rain: 0,
       births: { bugs: 0, spiders: 0, snails: 0, worms: 0 },
       deaths: { bugs: 0, spiders: 0, snails: 0, worms: 0 },

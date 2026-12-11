@@ -45,7 +45,7 @@ interface SaveData {
   grid: { type: string; moist: string; nutr: string; energy: string };
   deco?: DecoState;
   codexRng?: Record<string, number>;
-  /** 흙 속에서 나오기를 기다리는 것 (6단계에 더함. 없으면 빈 목록: 이어 돌리는 옛 상자에는 아무것도 나오지 않는다) */
+  /** 흙 속에 포자·씨앗·알이 있는 종 (6단계에 더함. 없으면 빈 목록: 이어 돌리는 옛 상자에는 아무것도 나오지 않는다) */
   bank?: string[];
 }
 

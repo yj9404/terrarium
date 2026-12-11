@@ -28,23 +28,39 @@ describe('흙 속 포자·씨앗·알', () => {
 
   it('달팽이 알은 이끼가, 거미 알은 쥐며느리가 넉넉해야 깨어나고 일지에 남는다. 거미는 배부른 채 깨어난다', () => {
     const w = newWorld(2);
-    at(w, { moss: BANK.snailMoss, bugs: BANK.spiderBugs });
+    /** 쥐며느리를 n마리로 (거미 알은 지금 쥐며느리 수를 본다) */
+    const bugs = (n: number) => {
+      const b = w.critters.bugs[0];
+      w.critters.bugs = Array.from({ length: n }, () => ({ ...b }));
+    };
+    bugs(BANK.spiderBugs);
+    at(w, { moss: BANK.snailMoss });
     updateBank(w);
     expect(w.critters.snails.length + w.critters.spiders.length).toBe(0);
-    at(w, { moss: BANK.snailMoss + 1, bugs: BANK.spiderBugs + 1 });
+    bugs(BANK.spiderBugs + 1);
+    at(w, { moss: BANK.snailMoss + 1 });
     updateBank(w);
     expect(w.critters.snails.length).toBe(BANK.snails);
     expect(w.critters.spiders.length).toBe(BANK.spiders);
     for (const s of w.critters.spiders) expect(s.e).toBe(SPIDER.maxEnergy);
-    expect(w.bank).not.toContain('snails');
-    expect(w.bank).not.toContain('spiders');
     const e = w.journal.events.find((x) => x.kind === 'hatch' && x.what === 'snails')!;
     expect(eventText(e)).toBe('A snail hatched from an egg in the soil');
-    // 전멸 뒤 돌아온 횟수에는 세지 않는다
+    // 전멸 뒤 휴면 알로 돌아온 횟수에는 세지 않는다
     expect(w.counters.hatched.snails).toBe(0);
+    expect(w.counters.bank.spiders).toBe(1);
+    // 살아 있는 동안은 더 깨어나지 않고, 모두 사라지면 다시 깨어난다
+    updateBank(w);
+    at(w, { moss: BANK.snailMoss + 1 });
+    updateBank(w);
+    expect(w.critters.spiders.length).toBe(BANK.spiders);
+    w.critters.spiders = [];
+    at(w, { moss: BANK.snailMoss + 1 });
+    updateBank(w);
+    expect(w.critters.spiders.length).toBe(BANK.spiders);
+    expect(w.counters.bank.spiders).toBe(2);
   });
 
-  it('알이 깨어나기 전에는 그 종이 없어도 휴면 알을 치지 않는다', () => {
+  it('흙 속 알이 있는 종은 없어도 휴면 알을 치지 않는다', () => {
     const w = newWorld(3);
     updateDormant(w);
     expect(w.critters.dormant.snails).toBe(-1);
@@ -60,7 +76,7 @@ describe('흙 속 포자·씨앗·알', () => {
     updateBank(w);
     const n = count(w, Cell.CLOVER);
     expect(n).toBeGreaterThan(0);
-    expect(w.counters.sprouted.clover).toBe(1);
+    expect(w.counters.bank.clover).toBe(1);
     expect(w.bank).toContain('clover');
     expect(eventText(w.journal.events.at(-1)!)).toBe('Clover sprouted from seeds in the soil');
     at(w, { moss: BANK.cloverMoss + 1, bugs: 0, clover: n, plants: 0 });
@@ -68,16 +84,16 @@ describe('흙 속 포자·씨앗·알', () => {
     expect(count(w, Cell.CLOVER)).toBe(n);
   });
 
-  it('고사리 포자는 풀이 자라 잎 그늘이 짙은 젖은 맨흙이 생겨야 돋는다', () => {
+  it('고사리 포자는 잎 그늘이 알맞은 젖은 흙 지표가 넉넉히 생겨야 돋는다', () => {
     const w = newWorld(5);
     while (w.tick % 600 !== 150) w.tick++;
     w.bank = ['ferns'];
     updateLight(w, 1);
-    at(w, { plants: BANK.fernPlants + 1, ferns: 0 });
+    at(w, { ferns: 0 });
     updateBank(w);
     // 그늘이 없는 황무지에는 돋지 않는다
     expect(count(w, Cell.FERN)).toBe(0);
-    // 한 곳 위에 잎 지붕을 두 겹 씌운다 (한 겹 그늘 L/햇빛 0.64는 짙은 그늘 0.5에 못 미친다)
+    // 한 곳 위에 잎 지붕을 두 겹 씌운다 (한 겹 그늘 L/햇빛 0.64는 찾는 그늘 0.6보다 밝다)
     const x = 20;
     const z = 40;
     const sy = w.surface[z * X + x];
@@ -86,10 +102,12 @@ describe('흙 속 포자·씨앗·알', () => {
     for (let dz = -3; dz <= 3; dz++) for (let dx = -3; dx <= 3; dx++) w.moist[idx(x + dx, w.surface[(z + dz) * X + x + dx], z + dz)] = 0.55;
     updateLight(w, 1);
     for (let k = 0; k < 200 && count(w, Cell.FERN) === 0; k++) {
-      at(w, { plants: BANK.fernPlants + 1, ferns: 0 });
+      at(w, { ferns: 0 });
       updateBank(w);
     }
-    expect(count(w, Cell.FERN)).toBeGreaterThan(0);
-    expect(count(w, Cell.FERN)).toBeLessThanOrEqual(BANK.fernPatches * BANK.ferns);
+    expect(count(w, Cell.FERN)).toBe(BANK.ferns);
+    // 그늘 밖에는 돋지 않는다
+    for (let i = 0; i < w.type.length; i++)
+      if (w.type[i] === Cell.FERN) expect(Math.abs((i % X) - x) <= 3 && Math.abs((Math.floor(i / X) % 64) - z) <= 3).toBe(true);
   });
 });

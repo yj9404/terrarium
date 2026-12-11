@@ -20,7 +20,7 @@ import { parseArgs } from 'node:util';
 import { type Census, census, waterTotal } from '../src/sim/census';
 import { BUG, SNAIL, TIME, WORM } from '../src/sim/params';
 import { newWorld } from '../src/sim/setup';
-import { Cell, type Species } from '../src/sim/world';
+import { BANK_IDS, type BankId, Cell, type Species } from '../src/sim/world';
 import { step } from '../src/sim/step';
 import { loadResults, mdTable, saveResults, seedLabel } from './results';
 
@@ -157,8 +157,8 @@ interface SeedResult {
   cloverMin: number;
   /** 종별로 휴면 알이 깨어난 횟수 */
   hatched: Record<Species, number>;
-  /** 흙 속 포자·씨앗에서 고사리·클로버가 돋은 횟수 (처음 돋은 것 포함, 6단계 전 결과에는 없다) */
-  sprouted?: { ferns: number; clover: number };
+  /** 흙 속 포자·씨앗·알에서 나온 횟수 (처음 나온 것 포함, 6단계 전 결과에는 없다) */
+  fromBank?: Record<BankId, number>;
   /** 종별로 처음 0이 된 날 (없으면 0) */
   extinct: { spiders: number; snails: number; worms: number; bugs: number; moss: number };
   /** SETTLE_DAY 이후 하루 끝 값들의 평균: 고사리·다육 칸의 그늘 비율(L/햇빛)과 뿌리 흙 수분 */
@@ -230,8 +230,9 @@ for (let s = firstSeed; !merged && s < firstSeed + seeds; s++) {
     for (const k of Object.keys(daily) as Capped[]) daily[k].push(last[k]);
     plantsDaily.push(last.plants);
     cloverMin = Math.min(cloverMin, last.clover);
+    // 처음부터 없던 종(새 상자의 달팽이·거미)은 한 번 나타난 뒤에 사라진 날을 센다
     for (const key of ['spiders', 'snails', 'worms', 'bugs', 'moss'] as const)
-      if (!extinct[key] && last[key] === 0) extinct[key] = d;
+      if (!extinct[key] && last[key] === 0 && rec[key].some((v) => v > 0)) extinct[key] = d;
     if (d >= SETTLE_DAY) {
       plants.push(last.plants);
       moss.push(last.moss);
@@ -261,7 +262,7 @@ for (let s = firstSeed; !merged && s < firstSeed + seeds; s++) {
     earlyBugPeak,
     cloverMin,
     hatched: { ...w.counters.hatched },
-    sprouted: { ...w.counters.sprouted },
+    fromBank: { ...w.counters.bank },
     extinct,
     habitat: {
       fernLight: meanOf(habitat.fernLight),
@@ -331,10 +332,11 @@ console.log(
   `# 휴면 알로 돌아온 시드 (생존에 포함됨): 쥐며느리 ${eggSeeds('bugs')}, 거미 ${eggSeeds('spiders')}, ` +
     `달팽이 ${eggSeeds('snails')}, 지렁이 ${eggSeeds('worms')}`,
 );
-const again = (k: 'ferns' | 'clover') => results.filter((r) => (r.sprouted?.[k] ?? 0) > 1).length;
+const again = (k: BankId) => results.filter((r) => (r.fromBank?.[k] ?? 0) > 1).length;
 console.log(
-  `# 흙 속 포자·씨앗으로 다시 돋은 시드 (모두 사라진 뒤, 생존에 포함됨): 고사리 ${again('ferns')}, 클로버 ${again('clover')}` +
-    ` · 시드별 돋은 횟수(고사리/클로버): ${results.map((r) => (r.sprouted ? `${r.sprouted.ferns}/${r.sprouted.clover}` : '-')).join(' ')}`,
+  `# 흙 속 포자·씨앗·알로 다시 나온 시드 (모두 사라진 뒤, 생존에 포함됨): 고사리 ${again('ferns')}, 클로버 ${again('clover')}, ` +
+    `달팽이 ${again('snails')}, 거미 ${again('spiders')} · 시드별 나온 횟수(고/클/달/거): ` +
+    results.map((r) => (r.fromBank ? BANK_IDS.map((k) => r.fromBank![k]).join('/') : '-')).join(' '),
 );
 const f2 = (v: number) => (Number.isNaN(v) ? '-' : v.toFixed(2));
 console.log(`
