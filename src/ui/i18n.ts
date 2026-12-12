@@ -13,15 +13,15 @@ const KEY = 'terrarium-lang';
 
 const ko = {
   // 상자와 패널
-  canvas: '유리 상자 속 생태계. 끌어서 돌리고 확대할 수 있습니다',
+  canvas: '유리 상자 속 생태계. 끌어서 돌리고 옮기고 확대할 수 있습니다',
   panels: '현황과 관찰 일지',
   codex: '도감',
   // 안내
   loading: '흙을 고르는 중…',
   noWorker: '이 브라우저에서는 백그라운드 계산(Web Worker)을 쓸 수 없습니다.',
   oldSave: '저장 형식이 바뀌어 새 상자로 시작합니다',
-  hintMouse: '끌어서 돌리기 · 휠로 확대',
-  hintTouch: '끌어서 돌리기 · 두 손가락으로 확대',
+  hintMouse: '왼쪽 끌기로 돌리기 · 오른쪽 끌기(Shift+왼쪽)로 옮기기 · 휠로 확대 · 두 번 눌러 가운데로',
+  hintTouch: '한 손가락으로 돌리기 · 두 손가락으로 옮기고 확대 · 두 번 탭해 가운데로',
   catchUp: '자리를 비운 사이 {days}일을 빨리 감는 중… {pct}%',
   skipping: '빨리 끝내는 중 {pct}%',
   skip: '건너뛰기',
@@ -100,14 +100,14 @@ const ko = {
 export type Key = keyof typeof ko;
 
 const en: Record<Key, string> = {
-  canvas: 'An ecosystem in a glass box. Drag to rotate and zoom in',
+  canvas: 'An ecosystem in a glass box. Drag to rotate, move and zoom in',
   panels: 'Status and journal',
   codex: 'Field guide',
   loading: 'Preparing the soil…',
   noWorker: 'This browser cannot run background work (Web Worker).',
   oldSave: 'The save format changed, so a new box begins',
-  hintMouse: 'Drag to rotate · Scroll to zoom',
-  hintTouch: 'Drag to rotate · Pinch to zoom',
+  hintMouse: 'Left-drag to rotate · Right-drag (Shift+left) to move · Scroll to zoom · Double-click to recenter',
+  hintTouch: 'One finger to rotate · Two fingers to move and zoom · Double-tap to recenter',
   catchUp: 'Fast-forwarding the {days} days you were away… {pct}%',
   skipping: 'Finishing up {pct}%',
   skip: 'Skip',

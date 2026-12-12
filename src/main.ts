@@ -38,6 +38,9 @@ const HINT_TIMEOUT = 9000;
 /** 이보다 덜 움직이고 짧게 누르면 돌리기가 아니라 '누르기'로 본다 */
 const TAP_MOVE = 6;
 const TAP_TIME = 450;
+/** 두 번 누르기: 두 누르기 사이 시간(ms)과 자리 차이(px)가 이보다 작아야 한다 */
+const DOUBLE_TAP_TIME = 350;
+const DOUBLE_TAP_MOVE = 30;
 /** 마우스를 올려 둔 칸 정보는 이 간격(ms)으로만 묻는다 */
 const HOVER_INTERVAL = 120;
 /** 처음부터 버튼은 이 시간(ms) 안에 한 번 더 눌러야 한다 */
@@ -573,6 +576,8 @@ function ask(x: number, y: number, z: number): void {
   send({ type: 'inspect', id: ++infoId, x, y, z });
 }
 let down: { x: number; y: number; t: number } | null = null;
+/** 마지막 누르기 (두 번 누르기 판정용). 두 번째 누르기로 쓰고 나면 비운다 */
+let lastTap: { x: number; y: number; t: number } | null = null;
 canvas.addEventListener('pointerdown', (e) => {
   down = e.isPrimary ? { x: e.clientX, y: e.clientY, t: performance.now() } : null;
 });
@@ -581,14 +586,25 @@ canvas.addEventListener('pointerup', (e) => {
   const tap = Math.hypot(e.clientX - down.x, e.clientY - down.y) < TAP_MOVE && performance.now() - down.t < TAP_TIME;
   down = null;
   if (!tap) return;
+  const now = performance.now();
+  // 빈 곳을 두 번 누르면 회전 중심이 상자 가운데로 부드럽게 돌아간다 (눈높이에서는 하지 않는다)
+  const double =
+    lastTap !== null && now - lastTap.t < DOUBLE_TAP_TIME && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < DOUBLE_TAP_MOVE;
+  lastTap = double ? null : { x: e.clientX, y: e.clientY, t: now };
+  const recenter = double && !view.eyeLevel();
   if (tool === 'look') {
     // 생물을 누르면 따라가고, 빈 곳을 누르면 놓는다
     const id = critters.pick(view.camera, canvas, e.clientX, e.clientY);
     if (id !== null) return startFollow(id);
     stopFollow();
+    if (recenter) return view.recenter();
   }
   const hit = cellAt(e.clientX, e.clientY);
-  if (!hit) return;
+  // 도구를 쥐고 있을 때는 상자 밖(아무 칸도 없는 곳)을 두 번 눌러야 가운데로 돌아간다
+  if (!hit) {
+    if (recenter) view.recenter();
+    return;
+  }
   if (tool === 'look') ask(hit.x, hit.y, hit.z);
   else send({ type: 'tool', tool, x: hit.x, y: hit.y, z: hit.z });
 });

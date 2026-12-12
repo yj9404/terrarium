@@ -1,11 +1,16 @@
 /**
- * 카메라와 조작 (SPEC 8절): 회전·확대(OrbitControls), 90° 스냅, 아이소메트릭/원근 전환,
+ * 카메라와 조작 (SPEC 8절): 회전·이동·확대(OrbitControls), 90° 스냅, 아이소메트릭/원근 전환,
  * 도트 배율, 단면 보기, 개체 따라가기(SPEC-v2 3절).
  *
- * 회전 중심(pivot): 화면 이동(pan)은 없고, 중심은 확대·축소로만 옮겨 간다.
+ * 입력 (OrbitControls 기본 배치): 마우스는 왼쪽 끌기 회전, 오른쪽 끌기나 Shift(Ctrl·⌘)+왼쪽 끌기 이동, 휠 확대·축소.
+ * 터치는 한 손가락 회전, 두 손가락은 한 제스처에서 끌면 이동, 벌리고 오므리면 확대·축소.
+ *
+ * 회전 중심(pivot):
+ * - 이동: 화면을 끄는 만큼 중심과 카메라를 같이 옮긴다 (OrbitControls가 옮긴 만큼을 syncPan이 중심에 더한다).
  * - 확대: 커서·손가락(두 손가락 가운데) 아래 지점을 찾아(setAim) 그 지점이 화면에서 제자리에 있도록 중심과 카메라를
  *   같은 프레임에 옮긴다 (지도 앱처럼). 확대는 중심을 기준으로 한 닮음이라, 닮음 중심을 그 지점으로 바꾸는 이동이다.
  * - 축소: 중심이 상자 가운데(home)로 돌아간다. 축소한 정도에 비례해 끝까지 축소하면 정확히 가운데다.
+ * - 가운데로(recenter, 빈 곳 두 번 누르기): 중심이 상자 가운데로 부드럽게 돌아간다. 배율은 그대로다.
  * - 중심은 상자 안을 벗어나지 않는다. 회전은 늘 지금 중심을 기준으로 한다.
  * 따라가는 동안에는 중심이 개체이고, 놓으면 따라가기 전 중심과 배율로 부드럽게 돌아온다.
  *
@@ -89,6 +94,8 @@ export interface ViewControls {
   setGround(fn: (x: number, z: number) => number): void;
   /** 눈높이 시점의 초점 (오가는 동안 amount가 0~1). 눈높이가 아니면 null. mode는 품질에 따라 부르는 쪽이 고른다 */
   focus(): Omit<DofState, 'mode'> | null;
+  /** 회전 중심을 상자 가운데로 부드럽게 돌린다 (배율은 그대로). 따라가는 중이거나 눈높이면 아무 일도 하지 않는다 */
+  recenter(): void;
 }
 
 export function createControls(
@@ -125,6 +132,11 @@ export function createControls(
   let unzoomFrames = 0;
   /** 따라가지 않을 때의 회전 중심 */
   const pivot = home.clone();
+  /**
+   * 이 파일이 아는 orbit.target 자리. 이 파일이 중심을 옮길 때는 같이 옮기고, 이것과 달라진 만큼은
+   * OrbitControls가 화면 이동(pan)으로 옮긴 것이다 (syncPan)
+   */
+  const known = home.clone();
   function findAnchor(x: number, y: number): void {
     anchor = null;
     if (!aim || !orbit.enabled || following) return;
@@ -170,8 +182,10 @@ export function createControls(
   function makeOrbit(at: THREE.Vector3): OrbitControls {
     const c = new OrbitControls(camera, canvas);
     c.target.copy(at);
-    // 회전 중심은 이 파일만 옮긴다: 끌어서 옮기기를 끈다. 커서 쪽 확대도 여기서 한다 (zoomPivot: 실제 지표 지점 기준)
-    c.enablePan = false;
+    // 끌어서 옮기기는 OrbitControls에 맡기고(화면 평면으로) 옮긴 만큼을 syncPan이 회전 중심에 반영한다.
+    // 커서 쪽 확대는 여기서 한다 (zoomPivot: 실제 지표 지점 기준)
+    c.enablePan = true;
+    c.screenSpacePanning = true;
     c.zoomToCursor = false;
     c.enableDamping = true;
     c.dampingFactor = 0.12;
@@ -188,6 +202,7 @@ export function createControls(
     // 휠·두 손가락으로 배율이 바뀌었다 (OrbitControls가 이벤트 안에서 바로 바꾼다): 확대 지점이 제자리에 있게 중심을 옮긴다.
     // 처음 맞추는 update 뒤에 붙인다
     c.addEventListener('change', () => {
+      syncPan();
       const z = zoomLevel();
       if (z === lastZoom) return;
       // 카메라를 바꿔(lastZoom 0) 비교할 배율이 없으면 기억만 한다
@@ -273,6 +288,27 @@ export function createControls(
     }
   }
 
+  const panMove = new THREE.Vector3();
+  const panClamp = new THREE.Vector3();
+  /**
+   * OrbitControls가 화면 이동으로 옮긴 중심을 받아들인다: 상자 밖으로 나가지 않게 막고(카메라도 같은 만큼 되돌린다),
+   * 따라가지 않으면 옮긴 만큼 회전 중심(pivot)도 옮긴다. 이동은 이벤트 안과 감속(damping) 중 매 프레임에 일어난다
+   */
+  function syncPan(): void {
+    const t = orbit.target;
+    if (t.equals(known)) return;
+    BOUNDS.clampPoint(t, panClamp);
+    if (!panClamp.equals(t)) {
+      camera.position.add(panMove.copy(panClamp).sub(t));
+      t.copy(panClamp);
+    }
+    panMove.copy(t).sub(known);
+    known.copy(t);
+    if (following) return;
+    pivot.add(panMove);
+    BOUNDS.clampPoint(pivot, pivot);
+  }
+
   const shift = new THREE.Vector3();
   /** 중심을 따라가는 개체 쪽으로, 따라가지 않으면 회전 중심(pivot)으로 옮긴다. 카메라도 같이 옮겨 보는 방향은 그대로다 */
   function stepFollow(): void {
@@ -282,6 +318,7 @@ export function createControls(
     if (following || shift.lengthSq() >= HOME_DONE * HOME_DONE) shift.multiplyScalar(FOLLOW_EASE);
     orbit.target.add(shift);
     camera.position.add(shift);
+    known.add(shift);
     if (following && zoomFrames > 0) {
       zoomFrames--;
       easeZoom(camera === ortho ? FOLLOW_ZOOM : FOLLOW_DISTANCE, true);
@@ -312,6 +349,7 @@ export function createControls(
       zoomShift.sub(orbit.target);
       orbit.target.add(zoomShift);
       camera.position.add(zoomShift);
+      known.add(zoomShift);
       camera.updateMatrixWorld();
       pivot.copy(orbit.target);
       return;
@@ -423,6 +461,10 @@ export function createControls(
       focusNdc.copy(eye.focus()).project(eye.camera);
       return { amount: eye.amount(), distance: eye.focusDistance(), centerY: THREE.MathUtils.clamp((focusNdc.y + 1) / 2, 0, 1) };
     },
+    recenter() {
+      if (following || eye.active()) return;
+      pivot.copy(home);
+    },
     setAzimuth(a) {
       snapTarget = null;
       const offset = camera.position.clone().sub(orbit.target);
@@ -439,6 +481,8 @@ export function createControls(
       // 따라가기·스냅이 바꾼 배율은 사용자 확대가 아니다
       lastZoom = zoomLevel();
       orbit.update();
+      // 감속 중 이동이 아주 작아 change가 오지 않은 프레임도 받아들인다
+      syncPan();
       lastZoom = zoomLevel();
       eye.update(overviewPose(), following ? followAt : null);
       return cutOn ? updateClip() : false;
