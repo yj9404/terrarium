@@ -241,7 +241,10 @@ export type LogEvent =
   /** 도감에 없던 항목을 처음 발견했다. 같은 기록에서 함께 발견한 것은 한 사건으로 묶는다 (id는 sim/codex.ts의 CODEX) */
   | { day: number; kind: 'discover'; ids: string[] }
   | { day: number; kind: 'tool'; tool: Tool }
-  | { day: number; kind: 'lid'; open: boolean }
+  /** tick은 연 틱 (하루 넘게 열려 있는지 볼 때 쓴다. 예전 저장에는 없다) */
+  | { day: number; kind: 'lid'; open: boolean; tick?: number }
+  /** 뚜껑이 하루 넘게 열려 있다 (연 뒤 한 번) */
+  | { day: number; kind: 'drying' }
   /** 다시 열었을 때 자리 비운 동안을 따라잡은 날 수 */
   | { day: number; kind: 'away'; days: number };
 

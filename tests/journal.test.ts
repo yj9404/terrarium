@@ -63,6 +63,25 @@ describe('개입 도구', () => {
     expect(w.journal.events.filter((e) => e.kind === 'lid').map((e) => e.kind === 'lid' && e.open)).toEqual([true, false]);
   });
 
+  it('뚜껑이 하루 넘게 열려 있으면 마른다는 사건을 한 번 남긴다', () => {
+    const w = newWorld(6);
+    setLid(w, true);
+    const drying = () => w.journal.events.filter((e) => e.kind === 'drying').length;
+    run(w, 30);
+    expect(drying()).toBe(0);
+    // 하루를 건너뛴 것처럼 시계만 옮긴다 (일지 판정만 본다)
+    w.tick += TIME.dayTicks;
+    run(w, 60);
+    expect(drying()).toBe(1);
+    run(w, 60);
+    expect(drying()).toBe(1);
+    // 닫았다가 다시 열면 새로 센다
+    setLid(w, false);
+    setLid(w, true);
+    run(w, 30);
+    expect(drying()).toBe(1);
+  });
+
   it('칸 정보에 그 칸에 있는 생물이 나온다', () => {
     const w = newWorld(7);
     const b = w.critters.bugs[0];

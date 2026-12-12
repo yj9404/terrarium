@@ -75,6 +75,7 @@ const ko = {
   'tool.spider': '거미',
   lidOpen: '뚜껑 열기',
   lidClose: '뚜껑 닫기',
+  lidNote: '열면 상자가 서서히 마릅니다',
   // 현황과 관찰 일지
   chartAria: '최근 12일 개체 수 추이. 숫자는 위 목록에 있습니다',
   chartCap: '최근 12일 추이 · 선마다 자기 최댓값 기준 · 색 표시가 없는 종은 숫자만',
@@ -157,6 +158,7 @@ const en: Record<Key, string> = {
   'tool.spider': 'Spider',
   lidOpen: 'Open lid',
   lidClose: 'Close lid',
+  lidNote: 'The box slowly dries out while open',
   chartAria: 'Population over the last 12 days. The numbers are in the list above',
   chartCap: 'Last 12 days · each line scaled to its own peak · species without a color key are listed only',
   meta: 'Total water {water} · Lid {lid}. Small numbers show the change since a day ago.',

@@ -100,7 +100,7 @@ export function applyTool(w: World, tool: Tool, x: number, y: number, z: number)
 export function setLid(w: World, open: boolean): void {
   if (w.lidOpen === open) return;
   w.lidOpen = open;
-  note(w, { day: dayOf(w.tick), kind: 'lid', open });
+  note(w, { day: dayOf(w.tick), kind: 'lid', open, tick: w.tick });
 }
 
 /** 칸 정보 (관찰 도구). 비율 값은 0~1 */

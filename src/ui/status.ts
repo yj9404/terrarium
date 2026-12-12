@@ -192,7 +192,9 @@ export function createStatus(root: HTMLElement): StatusPanel {
           rows[i].delta.textContent = d === 0 ? '±0' : d > 0 ? `+${d}` : `−${-d}`;
         } else rows[i].delta.textContent = '';
       });
-      meta.textContent = t('meta', { water: s.now.water.toFixed(0), lid: t(s.lidOpen ? 'lidIsOpen' : 'lidIsClosed') });
+      // 뚜껑이 열려 있으면 물 총량이 줄어드는 중이라 옆에 내려가는 화살표를 붙인다
+      const water = s.now.water.toFixed(0) + (s.lidOpen ? ' ↓' : '');
+      meta.textContent = t('meta', { water, lid: t(s.lidOpen ? 'lidIsOpen' : 'lidIsClosed') });
       log.replaceChildren(
         ...s.events
           .slice(-JOURNAL_SHOWN)

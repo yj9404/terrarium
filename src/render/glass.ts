@@ -38,6 +38,13 @@ const FOG_COLOR = new THREE.Color('#ebf5f7');
 const NIGHT_TINT = new THREE.Color('#5d7099');
 /** 보이는 김이 목표를 따라가는 시간 상수 (초) */
 const FOG_EASE = 1.2;
+/**
+ * 뚜껑이 열려 있을 때 (시뮬레이션은 습도를 조금씩 내보내지만 낮에는 증발이 따라와 김이 거의 그대로라 화면에서 더 걷는다):
+ * - clear: 김 목표를 이만큼 덜어 낸다. top: 위쪽(입구 가까이)은 이만큼 더 걷힌다
+ * - ease: 열린 정도가 따라가는 시간 상수(초). fogEase: 열린 동안 김이 걷히는 쪽으로 따라가는 시간 상수(초, 평소보다 빠르다)
+ * - beads: 맺힌 물방울 크기를 이만큼 줄인다. refog: 닦인 자국이 다시 흐려지는 빠르기 배율
+ */
+const LID = { clear: 0.55, top: 0.5, ease: 3, fogEase: 0.45, beads: 0.45, refog: 0.35 };
 
 const VERT = /* glsl */ `
 attribute vec2 aUV;
@@ -58,6 +65,8 @@ const FRAG = /* glsl */ `
 #define DROPS ${RUN.max}
 uniform float uFog;
 uniform float uBeadScale;
+uniform float uLid;
+uniform float uLidGap;
 uniform vec3 uLight;
 uniform sampler2D uTrail;
 uniform sampler2D uBeads;
@@ -91,11 +100,15 @@ vec3 gBeads(vec2 p, float cell, float dens, float rad, float seed) {
 void main() {
   #include <clipping_planes_fragment>
   bool ceil = vFace > 3.5;
+  // 천장(뚜껑 안쪽)은 뚜껑이 미끄러져 열린 −x 쪽에는 없다
+  if (ceil && vUV.x < ${(CENTER + 0.5 - HALF).toFixed(3)} + uLidGap) discard;
   float h = ceil ? 1.0 : clamp(vUV.y / ${HEIGHT.toFixed(2)}, 0.0, 1.0);
   // 위쪽이 더 뿌옇다
   float prof = ceil ? ${CEILING.fog.toFixed(2)} : mix(0.06, 1.0, smoothstep(0.15, 1.0, h));
   float blot = gNoise(vUV * 0.16 + vFace * 13.0) * 0.7 + gNoise(vUV * 0.6 - vFace * 7.0) * 0.3;
   float fog = clamp(uFog * prof * (0.55 + 0.9 * blot), 0.0, 1.0);
+  // 뚜껑이 열려 있으면 입구 가까운 위쪽부터 더 걷힌다
+  fog *= 1.0 - uLid * ${LID.top.toFixed(2)} * smoothstep(0.35, 1.0, h);
   if (!ceil) {
     float v = (vFace + clamp(h, 0.004, 0.996)) / 4.0;
     fog *= 1.0 - texture2D(uTrail, vec2(vUV.x / ${SPAN.toFixed(1)}, v)).r;
@@ -153,6 +166,8 @@ export interface Condensation {
   fog(): number;
   /** 개발용(bench): 김 세기를 습도와 상관없이 고정한다. null이면 습도를 따른다 */
   forceFog(v: number | null): void;
+  /** 뚜껑: 열려 있는지와 입구가 열린 폭 (칸, −x 쪽 벽부터) */
+  setLid(open: boolean, gap: number): void;
 }
 
 interface RunDrop {
@@ -226,6 +241,8 @@ export function createCondensation(scene: THREE.Scene, clipPlanes: THREE.Plane[]
   const uniforms = {
     uFog: { value: 0 },
     uBeadScale: { value: 0 },
+    uLid: { value: 0 },
+    uLidGap: { value: 0 },
     uLight: { value: light },
     uTrail: { value: trail },
     uBeads: { value: beads },
@@ -257,6 +274,11 @@ export function createCondensation(scene: THREE.Scene, clipPlanes: THREE.Plane[]
   let last = 0;
   let lastRefog = 0;
   let trailLive = false;
+  let lidOpen = false;
+  /** 뚜껑이 열린 정도 (0~1, 열면 LID.ease로 따라간다) */
+  let lid = 0;
+  /** 습도로 정한 물방울 크기 (뚜껑으로 줄이기 전) */
+  let beadScale = 0;
   const running: RunDrop[] = [];
   /** 천장 칸마다 마지막으로 물방울이 떨어진 틱 (처음에는 제각각 맺히는 중) */
   const release = new Float64Array(X * Z);
@@ -308,7 +330,7 @@ export function createCondensation(scene: THREE.Scene, clipPlanes: THREE.Plane[]
     if (!trailLive || now - lastRefog < REFOG.interval) return;
     const dt = Math.min(1, (now - lastRefog) / 1000);
     lastRefog = now;
-    const keep = Math.exp(-dt * (0.3 + shown) / REFOG.tau);
+    const keep = Math.exp((-dt * (0.3 + shown) * (1 - LID.refog * lid)) / REFOG.tau);
     const out = trail.image.data as Uint8Array;
     let live = false;
     for (let i = 0; i < trailF.length; i++) {
@@ -386,7 +408,7 @@ export function createCondensation(scene: THREE.Scene, clipPlanes: THREE.Plane[]
       warm = warm < 0 ? startWarmth(snap.tick) : warmGlass(warm, warmTick, snap.tick);
       warmTick = snap.tick;
       target = fogLevel(snap.humidity, warm);
-      uniforms.uBeadScale.value = Math.max(target, Math.min(1, Math.max(0, (humidityLevel(snap.humidity) - 0.3) / 0.6)));
+      beadScale = Math.max(target, Math.min(1, Math.max(0, (humidityLevel(snap.humidity) - 0.3) / 0.6)));
       if (!mesh.visible) return;
       measureGround(snap.cells);
       updateBeads(snap.tick, snap.rain);
@@ -398,8 +420,14 @@ export function createCondensation(scene: THREE.Scene, clipPlanes: THREE.Plane[]
     update(now) {
       const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
       last = now;
-      shown = forced ?? shown + (target - shown) * (1 - Math.exp(-dt / FOG_EASE));
+      lid += ((lidOpen ? 1 : 0) - lid) * (1 - Math.exp(-dt / LID.ease));
+      const goal = target * (1 - LID.clear * lid);
+      // 열린 동안 걷히는 쪽은 평소보다 빨리 따라간다
+      const ease = lid > 0.05 && goal < shown ? FOG_EASE + (LID.fogEase - FOG_EASE) * lid : FOG_EASE;
+      shown = forced ?? shown + (goal - shown) * (1 - Math.exp(-dt / ease));
       uniforms.uFog.value = shown;
+      uniforms.uLid.value = lid;
+      uniforms.uBeadScale.value = beadScale * (1 - LID.beads * lid);
       if (!mesh.visible) return;
       moveDrops(now, dt);
       refog(now);
@@ -407,6 +435,10 @@ export function createCondensation(scene: THREE.Scene, clipPlanes: THREE.Plane[]
     fog: () => shown,
     forceFog(v) {
       forced = v;
+    },
+    setLid(open, gap) {
+      lidOpen = open;
+      uniforms.uLidGap.value = gap;
     },
   };
 }

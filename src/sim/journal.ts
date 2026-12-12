@@ -74,9 +74,26 @@ export function openJournal(w: World): void {
 
 const WATCHED = ['bugs', 'spiders', 'snails', 'worms', 'moss', 'plants', 'ferns', 'succulents', 'clover'] as const;
 
+/**
+ * 뚜껑이 하루 넘게 열려 있으면 일지에 한 번 남긴다. 연 사건(틱이 적힌 것) 뒤에 이미 남겼으면 다시 남기지 않는다.
+ * 일지만 읽고 쓴다 (난수·격자를 건드리지 않아 생태계에는 영향이 없다)
+ */
+function noteDrying(w: World): void {
+  if (!w.lidOpen) return;
+  const ev = w.journal.events;
+  for (let k = ev.length - 1; k >= 0; k--) {
+    const e = ev[k];
+    if (e.kind === 'drying') return;
+    if (e.kind !== 'lid') continue;
+    if (e.open && e.tick !== undefined && w.tick - e.tick > TIME.dayTicks) note(w, { day: dayOf(w.tick), kind: 'drying' });
+    return;
+  }
+}
+
 export function updateJournal(w: World): void {
   const j = w.journal;
   if (w.tick % JOURNAL.sampleTicks === 0) {
+    noteDrying(w);
     const s = sample(w);
     const prev = j.samples[j.samples.length - 1];
     if (prev) for (const k of WATCHED) if (prev[k] > 0 && s[k] === 0) note(w, { day: dayOf(w.tick), kind: 'extinct', what: k });

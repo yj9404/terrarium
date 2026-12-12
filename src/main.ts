@@ -8,6 +8,7 @@ import { preview } from './render/preview';
 import { AUTO_MEASURE_MS, AUTO_WATCH_MS, FpsMeter, PROFILES, type Quality, type QualityChoice, fpsOk, pickByFps, stepDown } from './render/quality';
 import { CENTER, createStage, nightness } from './render/scene';
 import { createCondensation } from './render/glass';
+import { createLid } from './render/lid';
 import { createTerrain } from './render/terrain';
 import { createVoxels } from './render/voxels';
 import { createWebs } from './render/webs';
@@ -82,12 +83,14 @@ const terrain = createTerrain(stage.scene);
 const voxels = createVoxels(stage.scene, stage.clipPlanes, terrain.lift, terrain.ground);
 // 실사풍 유리 결로
 const glass = createCondensation(stage.scene, stage.clipPlanes);
+// 뚜껑 유리판과 열린 동안 빠져나가는 김 (화면 전용)
+const lidView = createLid(stage.scene, stage.clipPlanes);
 // 물 위의 생물은 화면의 수면 높이에 세운다
 const critters = createCritters(stage.scene, stage.clipPlanes, voxels.waterLevel, terrain.lift);
 // 거미가 머문 유리벽·줄기 곁의 거미줄 (화면 전용)
 const webs = createWebs(stage.scene, stage.clipPlanes, terrain.lift);
 critters.setWebs(webs.find);
-const view = createControls(stage.renderer, canvas, stage.clipPlanes, [...stage.materials, ...voxels.materials]);
+const view = createControls(stage.renderer, canvas, stage.clipPlanes, [...stage.materials, ...voxels.materials, ...lidView.materials]);
 
 let snap: Snapshot | null = null;
 // 확대하면 커서·손가락 아래 칸 윗면 쪽으로 회전 중심이 다가간다
@@ -125,6 +128,7 @@ function applySky(tick: number): void {
   sunTick = sunTick < 0 || Math.abs(tick - sunTick) > SUN_JUMP ? tick : sunTick + (tick - sunTick) * SUN_EASE;
   stage.setTime(sunTick);
   glass.setDaylight(dl);
+  lidView.setDaylight(dl);
   terrain.setNight(nightness(dl));
   voxels.setDaylight(dl, nightness(dl));
   critters.setNight(nightness(dl));
@@ -157,9 +161,15 @@ applySky(morningTick());
 logToggle.addEventListener('click', () => setPanel(panel.hidden === true));
 
 const lid = $<HTMLButtonElement>('lid');
+/** 뚜껑 상태를 처음 받았는지: 처음(불러온 상자)에는 뚜껑을 움직이지 않고 그 자리에 둔다 */
+let lidKnown = false;
+let lidIsOpen = false;
 function showLid(open: boolean): void {
   lid.setAttribute('aria-pressed', String(open));
   setText(lid, open ? 'lidClose' : 'lidOpen');
+  lidView.setOpen(open, !lidKnown);
+  lidKnown = true;
+  lidIsOpen = open;
 }
 
 // ---------- 칸 정보 ----------
@@ -250,6 +260,7 @@ function showSnapshot(m: Snapshot): void {
   // 생물이 서는 높이가 매끄러운 지표를 따르도록 지형을 먼저 맞춘다
   terrain.sync(m, view.cutPlane());
   glass.setSnapshot(m);
+  lidView.setHumidity(m.humidity);
   webs.setSnapshot(m);
   critters.setSnapshot(m, performance.now());
   refreshFollow();
@@ -761,6 +772,8 @@ function frame(): void {
   voxels.update(now);
   critters.setView(view.camera, canvas.height);
   critters.update(now);
+  lidView.update(now, canvas.height);
+  glass.setLid(lidIsOpen, lidView.gap());
   glass.update(now);
   webs.update(now, glass.fog(), view.cellPixels());
   followFrame();

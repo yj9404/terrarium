@@ -476,6 +476,11 @@ button.corner {
   color: var(--mute);
   padding: 0 4px 0 6px;
 }
+/* 뚜껑 버튼 옆 한 줄 안내 */
+.lid-note {
+  max-width: 14em;
+  line-height: 1.3;
+}
 /* 언어 전환 "EN · 한": 보기 설정 끝에 작은 글씨로. 고른 쪽만 진하게 하고 칠하지 않는다 */
 .lang {
   font-size: 12px;

@@ -11,6 +11,8 @@ import type { QualityProfile } from './quality';
 
 /** 격자 좌표 → 장면 좌표 이동량. 상자 가운데가 원점에 오도록 x·z를 민다 */
 export const CENTER = (X - 1) / 2;
+/** 유리 상자 크기 (장면 좌표): 한 변 w, 높이 h, 바닥 y. 뚜껑(lid.ts)과 결로(glass.ts)가 같은 값을 쓴다 */
+export const GLASS = { w: X - 1.8, h: TOP + 0.4, bottom: 0.5 } as const;
 
 // physically correct 조명이라 프로토타입(r128 legacy) 세기에 π를 곱해 맞춘다
 const PI = Math.PI;
@@ -120,10 +122,16 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
 
   const clipPlanes: THREE.Plane[] = [];
 
-  // 유리: 반투명 상자 + 모서리 선. 내부(1..X-2) 바깥면에 딱 맞춘다
-  const gw = X - 1.8;
-  const gh = TOP + 0.4;
+  // 유리: 반투명 상자 + 모서리 선. 내부(1..X-2) 바깥면에 딱 맞춘다.
+  // 윗면은 비워 두고 따로 그린 뚜껑(lid.ts)이 덮는다. 모서리 선은 윗면 테두리(상자 입구)까지 그대로 그린다
+  const gw = GLASS.w;
+  const gh = GLASS.h;
   const glassGeo = new THREE.BoxGeometry(gw, gh, gw);
+  const boxEdges = new THREE.EdgesGeometry(glassGeo);
+  // BoxGeometry 면 순서: +x, −x, +y, −y, +z, −z (면마다 인덱스 6개). +y(윗면)를 뺀다
+  const fullIndex = glassGeo.getIndex()!.array;
+  glassGeo.setIndex([...Array.from(fullIndex.slice(0, 12)), ...Array.from(fullIndex.slice(18))]);
+  glassGeo.clearGroups();
   const glassMat = new THREE.MeshPhongMaterial({
     color: 0xcfe8ee,
     transparent: true,
@@ -134,7 +142,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     clippingPlanes: clipPlanes,
   });
   const glass = new THREE.Mesh(glassGeo, glassMat);
-  glass.position.y = 0.5 + gh / 2;
+  glass.position.y = GLASS.bottom + gh / 2;
   glass.renderOrder = 2;
   const edgeMat = new THREE.LineBasicMaterial({
     color: 0x7f9a9f,
@@ -142,7 +150,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     opacity: 0.7,
     clippingPlanes: clipPlanes,
   });
-  const edges = new THREE.LineSegments(new THREE.EdgesGeometry(glassGeo), edgeMat);
+  const edges = new THREE.LineSegments(boxEdges, edgeMat);
   edges.position.copy(glass.position);
   scene.add(glass, edges);
 

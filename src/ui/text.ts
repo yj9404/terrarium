@@ -171,6 +171,8 @@ export function eventText(e: LogEvent): string {
     case 'lid':
       if (k) return e.open ? '뚜껑을 열었다' : '뚜껑을 닫았다';
       return e.open ? 'Opened the lid' : 'Closed the lid';
+    case 'drying':
+      return k ? '상자가 마르고 있습니다' : 'The box is drying out';
     case 'away':
       if (k) return e.days >= 1 ? `자리를 비운 사이 ${Math.round(e.days)}일이 지났다` : '자리를 비운 사이 하루가 채 지나지 않았다';
       return e.days >= 1 ? `${days(Math.round(e.days))} passed while you were away` : 'Less than a day passed while you were away';
