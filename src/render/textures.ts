@@ -3,6 +3,7 @@
  * soilPx·mossPx를 따른다. 캔버스 없이 DataTexture로 만들어 DOM에 기대지 않는다.
  */
 import * as THREE from 'three';
+import { MEGA } from './mega-tex';
 
 export const TEX = 16;
 
@@ -121,8 +122,47 @@ export interface TerrainTextures {
   cloverTop: THREE.Texture;
 }
 
+/**
+ * 실험: ?tex=photo 또는 ?tex=palette(또는 #tex-photo, #tex-palette)면 흙·이끼·돌을 Megascans 사진에서 만든 도트 텍스처(mega-tex.ts)로 바꾼다.
+ * ?soil=alt(해시는 끝에 -alt)면 흙을 숲 바닥 대신 사막 자갈 사진으로. 주소에 없으면 지금 텍스처 그대로.
+ */
+function megaChoice(): { mode: string; soil: string } | null {
+  if (typeof location === 'undefined') return null;
+  const q = new URLSearchParams(location.search);
+  // 주소 #tex-photo, #tex-palette-alt 형식도 받는다 (미리보기 페이지는 해시만 넘긴다)
+  const h = /^#tex-(photo|palette)(-alt)?$/.exec(location.hash);
+  const mode = h ? h[1] : q.get('tex');
+  if (mode !== 'photo' && mode !== 'palette') return null;
+  return { mode, soil: (h ? h[2] : q.get('soil') === 'alt') ? 'soilAlt' : 'soil' };
+}
+/** mega-tex.ts 항목의 화소 색 (y는 위에서부터) */
+function megaPx(key: string): Px {
+  const t = MEGA[key];
+  return (x, y) => t.colors[t.px.charCodeAt(y * TEX + x) - 48];
+}
+
 export function createTerrainTextures(): TerrainTextures {
   const n = TEX;
+  const mega = megaChoice();
+  if (mega) {
+    const soil = megaPx(`${mega.soil}-${mega.mode}`);
+    const moss = megaPx(`moss-${mega.mode}`);
+    const rock = megaPx(`rock-${mega.mode}`);
+    return {
+      soilSide: texture(soil, 1),
+      soilTop: texture(soil, 2),
+      mossTop: texture(moss, 3),
+      mossSide: texture((x, y, v, pv) => {
+        const e = Math.round(((2 + hash(Math.floor((x * 8) / n), 9, 4) * 3) * n) / 8);
+        return y < e ? moss(x, y, v, pv) : soil(x, y, v, pv);
+      }, 4),
+      rockSide: texture(rock, 5),
+      rockTop: texture(rock, 6),
+      clay: texture(clayPx, 7),
+      litter: texture(litterPx, 8),
+      cloverTop: texture(cloverPx, 9),
+    };
+  }
   return {
     soilSide: texture(soilPx, 1),
     soilTop: texture(soilPx, 2),

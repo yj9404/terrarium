@@ -626,6 +626,8 @@ segmented<Projection>($('cam'), [['iso', { t: 'iso' }], ['persp', { t: 'persp' }
 // 한 단계 내린다 (다시 올리지 않는다). 직접 고르면 자동 조정은 멈춘다 ----------
 const QUALITY_NAME: Record<Quality, Key> = { low: 'qLow', medium: 'qMedium', high: 'qHigh' };
 function readQuality(): QualityChoice {
+  // 실험: Megascans 도트 텍스처 비교(?tex=)는 도트 텍스처가 보이는 낮음으로 연다 (저장하지 않는다)
+  if (new URLSearchParams(location.search).has('tex') || location.hash.startsWith('#tex-')) return 'low';
   try {
     const v = localStorage.getItem(QUALITY_KEY);
     if (v === 'low' || v === 'medium' || v === 'high' || v === 'auto') return v;
